@@ -192,7 +192,7 @@ public final class CraftPlanning {
         Station st;
         int ticks = 0;
         if (r instanceof CraftingRecipe c && type == RecipeType.CRAFTING) {
-            if (c.isSpecial() || c.getIngredients().isEmpty()) return;
+            if (c.getIngredients().isEmpty()) return; // dyeing, fireworks: what comes out depends on what goes in
             // a plain grid, or anything else that lists its ingredients one per slot
             st = fitsHand(c) ? Station.HAND : Station.TABLE;
         } else if (r instanceof AbstractCookingRecipe c && (type == RecipeType.SMELTING || type == RecipeType.BLASTING || type == RecipeType.SMOKING)) {

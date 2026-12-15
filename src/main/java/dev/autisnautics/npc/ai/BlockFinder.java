@@ -29,6 +29,7 @@ import java.util.function.Predicate;
 final class BlockFinder {
     /** Looking through a section costs this many times more than skipping it. */
     private static final int BUDGET = 64, SCAN_COST = 16;
+    private static final double REACH_UP = 3;
 
     /**
      * @param column  look at all heights, not only within the radius
@@ -158,6 +159,10 @@ final class BlockFinder {
                     double b = Math.sqrt(d) * 2 + 6; // digging is slower than walking, and so is anything under water
                     d = b * b;
                     if (d >= bestScore) continue;
+                } else if (!mode.toUse && wy > from.y + REACH_UP && high(level, m)) {
+                    double b = Math.sqrt(d) * 2 + 24; // a branch in the air: any block within reach of the ground is better
+                    d = b * b;
+                    if (d >= bestScore) continue;
                 }
                 if (!(mode.toUse ? Protection.canUse(bot, m) : Protection.canBreak(bot, m)) || mode.natural && st.is(BlockTags.LOGS) && !onTree(level, m)) continue;
                 bestScore = d;
@@ -167,6 +172,22 @@ final class BlockFinder {
         if (index < secs.size()) return false;
         sections = null;
         return true;
+    }
+
+    /** Out of reach from the ground below it, so that the bot would have to build its way up. */
+    static boolean high(ServerLevel level, BlockPos pos) {
+        BlockPos.MutableBlockPos p = pos.mutable();
+        for (int i = 0; i < 6; i++) {
+            p.move(0, -1, 0);
+            BlockState st = level.getBlockState(p);
+            if (!st.is(BlockTags.LOGS) && !(st.getBlock() instanceof LeavesBlock) && !st.getCollisionShape(level, p).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** The bot could not get to this block: nor will it get to those around it that are no lower. */
+    void giveUpAround(BlockPos pos) {
+        for (BlockPos p : BlockPos.betweenClosed(pos.offset(-2, 0, -2), pos.offset(2, 3, 2))) blacklist.add(p.asLong());
     }
 
     /** 2: has a free side, 1: only towards water, 0: shut in. */

@@ -70,6 +70,8 @@ public final class Navigator {
     @Nullable private Path path;
     private Vec3 pos = Vec3.ZERO; // the bot's feet in the frame, updated each tick
     private int idx;
+    /** Where jumps were to land that did not work out. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet badJumps = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown, sinceSearch;
     private int waitTicks;
     private boolean jumped, runUp, overMovingShip;
@@ -89,6 +91,10 @@ public final class Navigator {
 
     public State state() {
         return state;
+    }
+
+    boolean jumpFailed(int x, int y, int z) {
+        return !badJumps.isEmpty() && badJumps.contains(BlockPos.asLong(x, y, z));
     }
 
     public boolean busy() {
@@ -292,6 +298,10 @@ public final class Navigator {
 
     private void fail() {
         if (NpcDebug.ON) NpcDebug.log("{} step failed at idx {} pos {} (failures {})", bot.getGameProfile().getName(), idx, pos, failures + 1);
+        if (path != null && frame == null && idx < path.length() && path.move(idx) == Move.PARKOUR) {
+            if (badJumps.size() > 32) badJumps.clear(); // not for ever: the place may change
+            badJumps.add(BlockPos.asLong(path.x[idx], path.y[idx], path.z[idx]));
+        }
         if (++failures > MAX_FAILURES || target == null) {
             state = State.FAILED;
             path = null;
@@ -468,7 +478,7 @@ public final class Navigator {
             return;
         }
         if (far && !runUp) {
-            if (speed < 0.2 && along > -0.35) { // take a short run-up, without leaving the block
+            if (speed < 0.2 && along > -0.35 && !bot.horizontalCollision) { // take a short run-up, without leaving the block
                 face(px + 0.5 - dx * 2, py, pz + 0.5 - dz * 2);
                 bot.zza = 0.5f;
                 return;

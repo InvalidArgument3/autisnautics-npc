@@ -258,6 +258,10 @@ public final class AStar {
         }
     }
 
+    private void jump(int x, int y, int z, int from, double cost) {
+        if (!world.jumpFailed(x, y, z)) open(x, y, z, from, Move.PARKOUR, cost);
+    }
+
     /**
      * Sprint-jump over a gap of one to three blocks in a straight line, landing level, one up, or up to two
      * down. Every cell the body passes through must be empty, including the one above the head.
@@ -274,21 +278,21 @@ public final class AStar {
             byte feet = w.type(tx, y, tz);
             if (PathWorld.solid(feet)) {
                 if (k < Costs.MAX_JUMP && 1 + floorOffset(w.type(tx, y + 1, tz), feet) - floor <= 1.05 && clear3(tx, y + 1, tz)) {
-                    open(tx, y + 1, tz, cur, Move.PARKOUR, cost + 2);
+                    jump(tx, y + 1, tz, cur, cost + 2);
                 }
                 return;
             }
             if (!clear3(tx, y, tz)) return;
             byte below = w.type(tx, y - 1, tz);
             if (supports(below) || feet == PathWorld.LOW) {
-                if (floorOffset(feet, below) - floor <= 0.6) open(tx, y, tz, cur, Move.PARKOUR, cost);
+                if (floorOffset(feet, below) - floor <= 0.6) jump(tx, y, tz, cur, cost);
                 return;
             }
             if (below != PathWorld.AIR) return;
             for (int d = 1; d <= 2; d++) {
                 byte under = w.type(tx, y - d - 1, tz);
                 if (PathWorld.solid(under)) {
-                    open(tx, y - d, tz, cur, Move.PARKOUR, cost + d);
+                    jump(tx, y - d, tz, cur, cost + d);
                     break;
                 }
                 if (under != PathWorld.AIR) break;

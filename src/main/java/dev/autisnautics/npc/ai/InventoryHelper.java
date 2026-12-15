@@ -104,6 +104,12 @@ public final class InventoryHelper {
         return -1;
     }
 
+    static int scaffolds(Player p) {
+        int n = 0;
+        for (ItemStack s : p.getInventory().items) if (isScaffold(s)) n += s.getCount();
+        return n;
+    }
+
     public static boolean isScaffold(ItemStack s) {
         return !s.isEmpty() && s.getItem() instanceof BlockItem && s.is(NpcTags.SCAFFOLD);
     }

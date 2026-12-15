@@ -37,6 +37,11 @@ public interface PathWorld {
         return true;
     }
 
+    /** Whether a jump that should land here has just gone wrong. */
+    default boolean jumpFailed(int x, int y, int z) {
+        return false;
+    }
+
     /** The deepest drop onto solid ground the bot accepts. Past {@link Costs#MAX_FALL} it hurts. */
     default int maxFall() {
         return Costs.MAX_FALL;

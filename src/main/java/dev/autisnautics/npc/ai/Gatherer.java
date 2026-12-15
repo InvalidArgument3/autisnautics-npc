@@ -65,6 +65,8 @@ public final class Gatherer {
     }
 
     public void reset() {
+        climbNeed = 0;
+        if (climb != null) climb.reset();
         phase = Phase.FIND;
         current = null;
         spec = null;
@@ -72,6 +74,11 @@ public final class Gatherer {
         clearing = null;
         finder.reset();
     }
+
+    /** Fetches blocks to pillar up with, for what is too high to reach. */
+    @Nullable private Gatherer climb;
+    private int climbNeed;
+    private boolean forClimbing; // this one is the fetcher: takes only what it can reach
 
     /** Has mined something it has not finished picking up. */
     boolean collecting() {
@@ -151,6 +158,18 @@ public final class Gatherer {
             predicate = parse(blocks);
         }
         if (predicate == null) return Result.NONE;
+        if (climbNeed > 0) {
+            if (climb == null) {
+                climb = new Gatherer(bot, nav, miner, brain);
+                climb.forClimbing = true;
+            }
+            Result r = climb.work("#minecraft:dirt", bot.blockPosition(), 16, BlockFinder.Mode.SURFACE, () -> InventoryHelper.scaffolds(bot) >= climbNeed);
+            if (r == Result.RUNNING) return r;
+            climb.reset();
+            climbNeed = 0;
+            if (r != Result.DONE) giveUpOn(current);
+            return Result.RUNNING;
+        }
         if (phase == Phase.FIND) { // only after the last drop is collected
             if (enough.getAsBoolean()) return Result.DONE;
             if (InventoryHelper.isFull(bot) && !Packs.stowExtra(bot)) return Result.FULL;
@@ -163,6 +182,10 @@ public final class Gatherer {
             current = finder.result();
             if (current == null) return finder.tooHard() != null ? Result.NO_TOOL : Result.NONE;
             phase = Phase.GOTO;
+            if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
+                int need = Math.min(32, current.getY() - bot.getBlockY());
+                if (InventoryHelper.scaffolds(bot) < need) climbNeed = need;
+            }
         }
         return act();
     }
@@ -188,6 +211,7 @@ public final class Gatherer {
                 }
                 Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(current), 3.5), current.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(current, 0.5)) {
+                    if (current.getY() > bot.getEyeY() + 2) finder.giveUpAround(current);
                     giveUpOn(current);
                     break;
                 }

@@ -221,6 +221,18 @@ class PlannerTest {
     }
 
     @Test
+    void explainsWithPartsThatExist() {
+        // a craftable block that drops itself, of which every part is out of reach; one tag has a dead-end option first
+        RecipeBook book = vanilla().machine("brass_sheet", "create:pressing")
+            .recipe("controller", Station.TABLE, "controller", 1, 0, slots(List.of("dead_end_plate", "brass_sheet"), 4, "precision_mechanism", 1))
+            .drop("controller", "controller", 1).build();
+        Plan p = new World(book).has(TABLE, 1).plan("controller", 1);
+        assertEquals(Plan.Status.MISSING, p.status());
+        assertEquals(Set.of("brass_sheet", "precision_mechanism"), p.missing().stream().map(Plan.Missing::item).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(p.missing().stream().allMatch(m -> m.why() == Plan.Why.MACHINE), p.missing().toString());
+    }
+
+    @Test
     void bannedRecipeIsNotUsed() {
         World w = new World(vanilla().build()).forest().has("iron_block", 1).has("iron_nugget", 27).has("stick", 2).has(TABLE, 1);
         w.banned.add("iron_from_block");

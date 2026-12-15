@@ -116,6 +116,11 @@ final class McPathWorld implements PathWorld {
         lastChunkKey = Long.MIN_VALUE;
     }
 
+    @Override
+    public boolean jumpFailed(int x, int y, int z) {
+        return frame == null && bot.brain.nav.jumpFailed(x, y, z);
+    }
+
     /** Whether the answers of this search go out of date because something in it is moving. */
     boolean moving() {
         return anyMoves;

@@ -175,7 +175,10 @@ public final class Planner {
         }
         for (int i = 0; i < q.sources.size(); i++) if (q.sources.get(i).tools < 0) offerSource(queue, i);
         if (assume != Assume.NOTHING) {
-            for (int i = 0; i < n; i++) if (assume == Assume.ANYTHING || leaf(i)) offer(queue, i, MISSING, Way.MISSING, 0);
+            IntSet asked = new IntOpenHashSet(q.goal); // "you lack the thing itself" explains nothing
+            for (int i = 0; i < n; i++) {
+                if (!asked.contains(i) && (assume == Assume.ANYTHING || leaf(i))) offer(queue, i, missingCost(i), Way.MISSING, 0);
+            }
         }
         for (int s : done) settleSet(queue, s, -1, 0);
 
@@ -185,12 +188,20 @@ public final class Planner {
             Entry e = queue.poll();
             if (settled[e.item]) continue;
             settled[e.item] = true;
-            if (goals.contains(e.item) && way[e.item] != Way.MISSING) return e.item;
+            if (goals.contains(e.item)) return e.item;
             if ((++polled & 255) == 0 && (System.nanoTime() - start) / 1000 > q.maxMicros) return -2;
             for (int s : book.setsOf[e.item]) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
             for (int s : extraOf.get(e.item)) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
         }
         return -1;
+    }
+
+    /** Of the things to be told they lack, people would rather hear one that can be had somehow. */
+    private double missingCost(int i) {
+        if (!craftedNormally(i)) return MISSING;
+        if (!book.machines(i).isEmpty()) return 1.2 * MISSING;
+        return !book.dropsOf(i).isEmpty() ? 12 * MISSING // only found as itself: perhaps a natural block, perhaps the storage block of an unknown metal
+            : book.made[i] ? 2 * MISSING : 20 * MISSING;
     }
 
     /** Something that can only be assumed: it has no recipe, or is meant to be dug up. */
@@ -418,6 +429,7 @@ public final class Planner {
     private Plan.Missing missing(int item, int n) {
         List<String> blocks = book.dropsOf(item).stream().map(d -> RecipeBook.blockId(d.block())).distinct().toList();
         // not "obsidian, from an ender chest", unless there is nothing better to say
+        if (blocks.contains(book.items[item])) blocks = List.of(book.items[item]);
         List<String> natural = blocks.stream().filter(b -> book.id(b) < 0 || !book.made[book.id(b)]).toList();
         blocks = (natural.isEmpty() ? blocks : natural).stream().limit(4).toList();
         boolean self = blocks.size() == 1 && blocks.get(0).equals(book.items[item]);
