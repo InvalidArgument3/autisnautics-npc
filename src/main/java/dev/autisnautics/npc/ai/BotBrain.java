@@ -8,6 +8,7 @@ import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
+import dev.autisnautics.npc.think.Metrics;
 import net.minecraft.world.entity.player.Player;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
@@ -153,7 +154,9 @@ public final class BotBrain {
         } else {
             if (--scanTimer <= 0) {
                 scanTimer = 10;
+                long t = System.nanoTime();
                 threat = findThreat(o, owner);
+                BotManager.get().metrics.part(Metrics.Part.TARGETS, t);
             }
             if (threat != null && (!threat.isAlive() || threat.distanceToSqr(bot) > 32 * 32 || !combat.isThreat(threat, owner))) threat = null;
             target = threat;

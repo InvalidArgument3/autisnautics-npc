@@ -7,6 +7,7 @@ import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.item.CommandStaffItem;
 import dev.autisnautics.npc.menu.BotInventoryMenu;
+import dev.autisnautics.npc.think.Metrics;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -49,11 +50,17 @@ public final class BotPlayer extends ServerPlayer {
 
     @Override
     public void tick() {
+        Metrics m = BotManager.get().metrics;
+        m.botTick();
+        long t = System.nanoTime();
         Ships.tick(this, super::tick); // game mode (block breaking), open menu, criteria
+        t = m.part(Metrics.Part.PLAYER, t);
         if (!isRemoved() && isAlive()) {
             brain.tick(); // sets movement inputs, attacks, uses items
         }
+        t = m.part(Metrics.Part.BRAIN, t);
         doTick(); // Player.tick: physics, item pickup, food, attack cooldown, item use
+        t = m.part(Metrics.Part.BODY, t);
         long section = SectionPos.asLong(blockPosition());
         if (section != lastSection || ++moveTick >= 40) {
             // a client's move packet would do this; it updates entity tracking for the bot
@@ -61,6 +68,7 @@ public final class BotPlayer extends ServerPlayer {
             moveTick = 0;
             serverLevel().getChunkSource().move(this);
         }
+        m.part(Metrics.Part.TRACKING, t);
     }
 
     @Override

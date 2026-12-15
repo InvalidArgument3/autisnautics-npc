@@ -1,8 +1,10 @@
 package dev.autisnautics.npc.ai;
 
+import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.think.Metrics;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap;
 import net.minecraft.core.BlockPos;
@@ -114,6 +116,13 @@ final class BlockFinder {
 
     /** Looks at a few sections. True when finished. */
     boolean step() {
+        long t = System.nanoTime();
+        boolean done = look();
+        BotManager.get().metrics.part(Metrics.Part.BLOCK_SCAN, t);
+        return done;
+    }
+
+    private boolean look() {
         List<long[]> secs = sections;
         if (secs == null || predicate == null) return true;
         ServerLevel level = bot.serverLevel();

@@ -169,6 +169,15 @@ public final class NpcCommands {
                     Component in = p.describe(b.record);
                     return in != null ? in : Component.translatable("autisnautics_npc.party.none", b.getName());
                 })))))
+            .then(Commands.literal("stats").requires(s -> s.hasPermission(2))
+                .executes(c -> {
+                    for (String line : BotManager.get().stats()) c.getSource().sendSuccess(() -> Component.literal(line), false);
+                    return 1;
+                })
+                .then(Commands.literal("json").executes(c -> {
+                    c.getSource().sendSuccess(() -> Component.literal(BotManager.get().statsJson()), false);
+                    return 1;
+                })))
             .then(Commands.literal("recipes").requires(s -> s.hasPermission(2)).executes(c -> {
                 CommandSourceStack src = c.getSource();
                 BotManager.get().crafting.stats(src.getServer()).thenAccept(s -> src.getServer().execute(() -> src.sendSuccess(() -> Component.literal(s), false)));

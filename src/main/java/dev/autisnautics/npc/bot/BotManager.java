@@ -8,6 +8,7 @@ import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
+import dev.autisnautics.npc.think.Metrics;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -46,7 +47,8 @@ public final class BotManager {
 
     public final MinecraftServer server;
     public final BotRegistry registry;
-    public final PathService paths = new PathService();
+    public final Metrics metrics = new Metrics();
+    public final PathService paths = new PathService(metrics);
     public final CraftPlanning crafting = new CraftPlanning();
     private int tickCount, lastCraft;
 
@@ -305,7 +307,10 @@ public final class BotManager {
 
     public void tick() {
         tickCount++;
+        metrics.tick(paths.queued());
+        long t = System.nanoTime();
         paths.tick();
+        t = metrics.part(Metrics.Part.PATHS, t);
         boolean slow = tickCount % 20 == 0;
         for (BotRecord r : registry.all().toArray(new BotRecord[0])) {
             BotPlayer bot = r.entity;
@@ -334,6 +339,7 @@ public final class BotManager {
                 }
             }
         }
+        metrics.part(Metrics.Part.MANAGER, t);
     }
 
     /** One bot may craft per tick. True if it is the caller's turn. */
@@ -382,6 +388,33 @@ public final class BotManager {
             if (!(p instanceof BotPlayer) && !p.isSpectator() && p.distanceToSqr(pos) <= d2) return true;
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------ figures
+
+    /** What {@code /npc stats} shows: the last ten seconds. */
+    public List<String> stats() {
+        Metrics.Window w = metrics.recent();
+        List<String> out = new ArrayList<>();
+        long awake = registry.all().stream().filter(r -> r.entity != null).count();
+        out.add(String.format("%d bots, %d awake. Server thread: %.2f ms per tick for bots", registry.all().size(), awake, w.botMillisPerTick()));
+        StringBuilder parts = new StringBuilder();
+        for (Metrics.Part p : Metrics.Part.values()) {
+            if (parts.length() > 0) parts.append(", ");
+            parts.append(String.format(p.nested() ? "(%s %.2f)" : "%s %.2f", p.label, w.perTickMillis(p)));
+        }
+        out.add(parts.toString());
+        out.add(String.format("Paths: %d waiting (average %.1f, most %d), %.1f searches/s, %.1f%% partial, %.1f%% failed, %d cancelled",
+            paths.queued(), w.ticks == 0 ? 0.0 : (double) w.queueSum / w.ticks, w.queueMax, w.finished() / w.seconds(),
+            100.0 * w.ends[Metrics.End.PARTIAL.ordinal()] / Math.max(1, w.finished()), 100.0 * w.ends[Metrics.End.FAILED.ordinal()] / Math.max(1, w.finished()),
+            w.ends[Metrics.End.CANCELLED.ordinal()]));
+        out.add(String.format("Wait: mean %.1f, 95%% %.1f, most %.1f ms. Search: mean %.2f, 95%% %.2f, most %.2f ms, %d nodes each", w.wait.meanMillis(),
+            w.wait.millis(0.95), w.wait.maxMillis(), w.search.meanMillis(), w.search.millis(0.95), w.search.maxMillis(), w.nodes / Math.max(1, w.finished())));
+        return out;
+    }
+
+    public String statsJson() {
+        return metrics.json(paths.queued(), "");
     }
 
     // ------------------------------------------------------------------ messages
