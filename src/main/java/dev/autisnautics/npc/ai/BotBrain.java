@@ -164,7 +164,9 @@ public final class BotBrain {
             return;
         }
         toldTooFar = false;
-        if (!following && d > FOLLOW_START) following = true;
+        double dy = Math.abs(bot.getY() - owner.getY());
+        // a ledge above or a pit below the owner is not "next to" them, however close in 3D
+        if (!following && (d > FOLLOW_START || dy >= FOLLOW_STOP && owner.onGround())) following = true;
         if (following && d < FOLLOW_STOP && bot.onGround()) {
             following = false;
             nav.stop();

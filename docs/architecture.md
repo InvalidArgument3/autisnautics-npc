@@ -1,0 +1,122 @@
+# Architecture
+
+Mod id `autisnautics_npc`, Minecraft 1.21.1, NeoForge 21.1.265, Java 21, ModDevGradle. Licence GPL-3.0-or-later.
+
+The goal is NPC bots that *are* players on the server, so every mod's items, guns, spells, curios, backpacks and
+harnesses work through normal player code paths. On top of that sits Warhost / Ancient Warfare 2-style hiring,
+command staff, army control and formations.
+
+## 1. The bot is a real server-side player
+
+`BotPlayer extends ServerPlayer` (Carpet-style, not NeoForge `FakePlayer`):
+
+| Piece | What it does |
+|---|---|
+| `BotConnection` | A `Connection` on an `EmbeddedChannel` that never sends or receives. |
+| `BotPacketListener` | `ServerGamePacketListenerImpl` subclass swapped in by `PlayerListMixin` that drops outgoing packets without encoding them (no per-tick allocation for packets nobody reads). |
+| `PlayerList.placeNewPlayer` | Bots join through the normal login path, so they are in the player list, the tab list, entity tracking, and clients render them as players with equipment and a skin (copied from a named Mojang profile when `/npc hire` is given one, otherwise the default skin for the bot's UUID). |
+| `BotPlayer.tick()` | Runs `ServerPlayer.tick()` (game mode, block breaking, menus), then the brain (sets the same inputs a client would: `zza/xxa`, jumping, sprinting, look, selected slot), then `Player.doTick()` (physics, item pickup, food, attack cooldown, item use). A real player gets the last part from its connection tick; we call it directly. |
+| Actions | Only player calls: `attack`, `swing`, `gameMode.handleBlockBreakAction`, `gameMode.useItemOn`, `gameMode.useItem`, inventory slot changes, `openMenu`. That is why other mods' items should work unchanged: they see a `ServerPlayer` doing what a client asked for. |
+
+Why not `FakePlayer`: NeoForge's FakePlayer is not in the player list, is not ticked, is not tracked by clients and
+is explicitly treated as "not a real player" by many mods (they skip it). We want the opposite.
+
+### Decisions about "being a player"
+
+| Topic | Decision | Where |
+|---|---|---|
+| Player count / max players | Bots do **not** count towards `max-players`; a full server still admits real players. They do show in the tab list (they are players, and the owner wants to see them). The server list ping count includes them; revisit if the owner minds. | `PlayerListMixin.countRealPlayers` |
+| Join/leave chat | No "joined the game" broadcast for bots (they wake/sleep often); the owner gets a private message instead. | `PlayerListMixin.noJoinMessage` |
+| Sleeping | Bots never block skipping the night. | `SleepStatusMixin` |
+| Advancements | Bots earn none (no announcements, no recipe-unlock spam, no files). | `PlayerAdvancementsMixin` |
+| Stats | Not recorded (`awardStat` is a no-op). | `BotPlayer` |
+| Chunk loading | Bots do **not** load view-distance chunks like a player and do not drive mob spawning. An awake, working bot holds a small chunk ticket (`ticketRadius`, default 3 → 3x3 chunks). | `ChunkMapMixin`, `BotManager` |
+| Ticking when far away | A bot is either **awake** (a `BotPlayer` in the world) or **asleep** (only its `BotRecord` + playerdata file; costs nothing). Idle bots (stay, or follow with the owner far away) sleep when no real player is within `idleSleepDistance` (128), and all of a player's bots sleep while the owner is offline (`sleepWhenOwnerOffline`). They wake when a player comes near / the owner logs in. | `BotManager` |
+| Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns next to its owner after `respawnDelayTicks`. **Owner decision pending** (open question 3). | `BotManager.respawn` |
+| Ownership | Each bot has one owner UUID; only the owner commands it, opens its inventory or dismisses it. Ops can list all bots. | `BotRecord.isOwner` |
+| Limit | `maxBotsPerPlayer` (default 4). | `NpcConfig` |
+
+### Persistence
+
+`BotRegistry` (a `SavedData` in the overworld) holds a `BotRecord` per bot: id, name, skin, owner, current `Order`,
+asleep/awake, last position/dimension. The player itself (inventory, armour, curios attachments, health, food,
+effects, position) is saved by vanilla's playerdata (`world/playerdata/<uuid>.dat`) exactly like a real player's,
+so any mod that stores data on players (attachments, capabilities) gets it saved for free.
+
+## 2. Controller: task layer ("script mode")
+
+`BotBrain` runs once per tick per awake bot. Each tick it clears the inputs, then exactly one behaviour drives
+them, in priority order: **eat** (when hungry or hurt and safe) → **fight** (an attack order, or a threat found
+for the current order) → **the standing order**.
+
+`Order` is plain data and *is* the task-call API: `follow`, `stay(pos)`, `goTo(pos)`, `guard(pos, r)`,
+`attack(uuid, resumeOrder)`, `gather(blockOrTag, pos, radius, count)`. Commands, the staff and (later) LLM mode
+only produce `Order`s through `BotBrain.accept(Order)`; nothing else touches inputs. Orders are saved, so a
+restart resumes them. When an order finishes or is impossible the bot says why in chat ("smart dog": "No more
+#minecraft:logs I can reach within 24 blocks (mined 11). Coming back.") and returns to following.
+
+Skills under the brain:
+
+- `Navigator`: follows a path; walk, sprint, jump, swim, climb, break blocks in the way, place blocks to tower/bridge.
+- `Miner`: player-paced block breaking through `ServerPlayerGameMode` (correct tool chosen from inventory, break speed, drops).
+- `Combat`: melee with the best weapon in inventory; looks at the target, waits for full attack charge, jump-crits, retargets whoever hit it or its owner. Threats: anything `Enemy`, mobs targeting the bot or owner, players who just hurt either; neutral mobs and tamed animals are left alone.
+- `Gatherer`: finds the nearest matching block (palette check skips whole sections; scan spread over ticks), paths to it, mines it, collects drops; repeats until count/radius exhausted or inventory full.
+- `InventoryHelper`: best tool/weapon/food/scaffold block, slot selection.
+
+## 3. Pathfinder (our own; Baritone read for ideas only, no code)
+
+Baritone is LGPL-3.0 and client-side; we wrote our own.
+
+- `path/AStar`: block-grid A* with a binary heap and a primitive `long → int` open-addressing map (`LongIntMap`); node arrays are preallocated and reused, so a search allocates nothing per node.
+- Moves (`Move`): `WALK`, `DIAGONAL`, `ASCEND` (jump up 1), `FALL` (safe drop), `SWIM`, `CLIMB_UP`/`CLIMB_DOWN` (ladders, vines, scaffolding), `DIG_DOWN`, `PILLAR` (jump-place below), `BRIDGE` (place against a side). Any move may first break the blocks in its way, costed by the bot's best tool's break time. Costs in `Costs` are in ticks, so the heuristic is admissible.
+- `PathWorld` is the interface the search sees; `McPathWorld` implements it over the live level (reads chunk sections directly, never loads chunks, treats unloaded as solid) and `AStarTest` uses an in-memory one, which is how the core has plain JUnit tests.
+- `PathService`: all searches run on the server thread under a shared per-tick budget: `nodesPerTick` (4000) and a hard `maxMicrosPerTick` (2500 µs) across *all* bots. Two reusable search slots; more requests wait in a queue. A search that hits `maxNodes` returns the best partial path and the bot continues from its end. Memory and per-tick cost do not grow with the number of bots.
+- Safety: never breaks a block with a block entity (chests, machines, anything holding data) or one in `#autisnautics_npc:never_break` (beds, doors, trapdoors, gates, rails, glass, torches, lanterns, spawners, farmland, infested blocks), never places anything but `#autisnautics_npc:scaffold_blocks` (dirt, cobble and friends, `#c:cobblestones`), both switchable off in config (`allowBreaking`, `allowPlacing`).
+
+Planned (core, after MVP): moving-frame pathing on Sable ships (path in ship-local coordinates, re-anchor each tick), grapple (Yo Hooks) and Adventurer's Harness moves as path edges, door/trapdoor/fence-gate handling, parkour jumps, lava/fall-damage awareness beyond the current safe-drop rule, async search off-thread over a chunk snapshot once profiling says the main-thread budget is the bottleneck.
+
+## 4. Command item, commands, hiring
+
+- **Hiring Contract** (`hire_contract`, craftable shapeless: paper + gold ingot + 3 emeralds). Right-click to hire a bot owned by you; rename the contract in an anvil to name the bot. Op command: `/npc hire <name> [skin] [alwaysActive]`.
+- **Command Staff** (`command_staff`, Warhost/AW2 command-baton UX): right-click your bots to (de)select them; sneak + right-click cycles mode (Follow, Stay, Move, Guard, Attack, Gather, Clear selection); right-click a block or creature (up to 64 blocks away, like AW2's baton ray-trace) gives the order to the selection, or to all your awake bots within 64 blocks if none are selected. Move/Guard spread several bots on a square spiral around the clicked block (the start of formations). Feedback on the action bar.
+- **Commands** (owner-only per bot; `all` targets every bot you own): `/npc list | info | follow | stay | come | goto <pos> | guard [pos] [radius] | attack <entity> | gather [tag] <block> [radius] [count] | inventory | dismiss`.
+- **Inventory**: right-click the bot with an empty hand (or `/npc inventory`) opens a chest-style view of its full 36 slots + 4 armour + offhand; take and give items like a chest. Bots also pick up items like players.
+
+## 5. Warhost / Ancient Warfare 2 reuse decision
+
+**Warhost's source is not published.** The CurseForge page (project 1763188, author LlaGuiT0, GPL-3.0-or-later,
+latest NeoForge file `warhost-1.21.1-neoforge-21.1.259-0.0.0-beta.27.jar`) links only to the author group's GitHub
+organisation (`codex-skd`), and no Warhost repository exists there or under any name we could find. We did not
+decompile the jar to reuse code: GPL obliges them to provide source, and the clean route is to ask for it.
+
+Warhost is a port of **Ancient Warfare 2** (`P3pp3rF1y/AncientWarfare2`, GPL-3.0, 1.12.2), which *is* public, so
+that is our reference:
+
+| AW2/Warhost part | Decision |
+|---|---|
+| Command baton (`ItemCommandBaton`, `NpcCommand`: MOVE / ATTACK / ATTACK_AREA / GUARD / SET_HOME, ray-traced targets, selection of commanded NPCs) | **UX copied, code written ourselves** (`CommandStaffItem`). AW2's code is tied to its NPC entity class, 1.12 networking and key-bind packets; ours is a plain item with server-side ray-trace and `Order`s. |
+| Formations / army control | Ours for now (spiral spacing). AW2 has no real formation system beyond per-NPC targets; the owner's ask is "formations and all that", so lines/columns/wedges are our own design (later phase). |
+| Hiring (AW2: player-owned NPCs made from an item, upkeep at a town hall) | Ours: contract item + config limit. Upkeep/payment is an open question for the owner. |
+| Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, compatible with our licence) and, if the Warhost author publishes source, their block converter. The bot builds a template by placing blocks itself, as a player would. |
+| NPC AI, worksites, vehicles, factions | Not reused: our bots are players with their own controller; worksites map onto our gather/craft orders later. |
+
+Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or-later from the first commit
+(`LICENSE`), so there is no conflict. No Baritone code is used.
+
+## 6. Server cost rules (hot paths)
+
+- Sleeping bots cost nothing; awake idle bots run a few comparisons per tick.
+- Threat scans every 10 ticks, block scans spread over ticks (4 chunk sections per tick, palette pre-check).
+- Pathfinding budgeted globally (above). No per-tick allocation in the brain, navigator or A*.
+- Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
+
+## 7. Roadmap
+
+- **Phase 0** (done): design, this document, scaffold, pathfinder core with tests.
+- **Phase 1 MVP** (done): hire (item + op command), ownership, staff + commands (follow, stay, come, goto, guard, attack, gather), pathfinder with walk/jump/swim/ladder/break/tower/bridge, melee, gather (mine/chop), full inventory + give/take, persistence, sleep/wake cost model, gametests.
+- **Phase 2 — movement core:** Sable ship pathing, Yo Hooks grapple, Adventurer's Harness, doors/gates, parkour, smarter descents.
+- **Phase 3 — player tasks:** craft from the recipe graph with auto-gather, Curios/accessory slots, backpacks (pack mule), eat/heal management, chests (deposit/withdraw).
+- **Phase 4 — combat breadth:** Iron's Arms & Artifice guns (aim, reload), Iron's Spellbooks casting, Better Combat / Simply Swords combos, shields, bows; Warhost-style formations and army orders, selection groups.
+- **Phase 5 — building:** AW2 `.aws` template port, hut/house presets, "build shelter" order.
+- **Phase 6 — LLM mode:** natural-language → `Order` calls through an allow-listed task API, consult-on-failure, token budget and caching, per-bot mode switch.
+- **Phase 7 — stretch:** Cobblemon capture/train/battle, radial command wheel UI, bot-to-bot trading.
