@@ -1,6 +1,8 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Ships;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action;
@@ -64,8 +66,10 @@ public final class Miner {
             InventoryHelper.select(bot, tool);
         }
         Vec3 c = Vec3.atCenterOf(target);
-        Look.at(bot, c.x, c.y, c.z);
-        Direction face = Direction.getNearest(bot.getEyePosition().subtract(c));
+        SubLevelAccess ship = Ships.at(level, target);
+        Vec3 w = Ships.toWorld(ship, c);
+        Look.at(bot, w.x, w.y, w.z);
+        Direction face = Direction.getNearest(Ships.toLocal(ship, bot.getEyePosition()).subtract(c));
         int maxY = level.getMaxBuildHeight();
         float perTick = st.getDestroyProgress(bot, level, target);
         if (!started) {

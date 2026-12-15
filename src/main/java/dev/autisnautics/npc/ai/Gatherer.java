@@ -1,7 +1,8 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
-import dev.autisnautics.npc.path.Goal;
+import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.compat.Ships;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -130,7 +131,7 @@ public final class Gatherer {
                     return;
                 }
                 Vec3 c = Vec3.atCenterOf(current);
-                Navigator.State s = nav.moveTo(Goal.near(c.x, c.y, c.z, 3.5), current.asLong());
+                Navigator.State s = nav.moveTo(Target.near(c, 3.5), current.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(current, 0.5)) {
                     blacklist.add(current.asLong());
                     nav.stop();
@@ -172,7 +173,7 @@ public final class Gatherer {
                     phase = Phase.FIND;
                     return;
                 }
-                nav.moveTo(Goal.feet(item.getX(), item.getY(), item.getZ(), 0.9), item.blockPosition().asLong());
+                nav.moveTo(Target.feet(Ships.nativePos(item), 0.9), item.getId());
                 nav.tick();
                 if (nav.state() == Navigator.State.ARRIVED || nav.state() == Navigator.State.FAILED) {
                     // walk straight onto it
@@ -186,7 +187,7 @@ public final class Gatherer {
 
     @Nullable
     private ItemEntity nearestDrop(ServerLevel level, BlockPos around) {
-        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, new AABB(around).inflate(6), e -> e.isAlive() && !e.getItem().isEmpty());
+        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, AABB.ofSize(Ships.toWorld(level, Vec3.atCenterOf(around)), 13, 13, 13), e -> e.isAlive() && !e.getItem().isEmpty());
         ItemEntity best = null;
         double bd = Double.MAX_VALUE;
         for (ItemEntity e : items) {
@@ -208,7 +209,9 @@ public final class Gatherer {
         int lowY = Math.max(bot.level().getMinBuildHeight(), anchor.getY() - radius);
         int highY = Math.min(bot.level().getMaxBuildHeight() - 1, anchor.getY() + radius);
         int minY = SectionPos.blockToSectionCoord(lowY), maxY = SectionPos.blockToSectionCoord(highY);
-        double bx = bot.getX(), by = bot.getY(), bz = bot.getZ();
+        // distances are measured where the blocks are: in the ship's plot when gathering on a ship
+        Vec3 from = Ships.toLocal(Ships.at(bot.level(), anchor), bot.position());
+        double bx = from.x, by = from.y, bz = from.z;
         for (int sx = minS; sx <= maxS; sx++) {
             for (int sy = minY; sy <= maxY; sy++) {
                 for (int sz = minZ; sz <= maxZ; sz++) {
@@ -228,6 +231,7 @@ public final class Gatherer {
     private boolean scanStep(ServerLevel level, BlockPos anchor, int radius) {
         List<long[]> secs = scanSections;
         int r2 = radius * radius;
+        Vec3 from = Ships.toLocal(Ships.at(level, anchor), bot.getEyePosition());
         BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
         for (int n = 0; n < SECTIONS_PER_TICK && scanIndex < secs.size(); n++) {
             long[] s = secs.get(scanIndex++);
@@ -253,11 +257,11 @@ public final class Gatherer {
                         int wx = ox + x, wy = oy + y, wz = oz + z;
                         int ax = wx - anchor.getX(), ay = wy - anchor.getY(), az = wz - anchor.getZ();
                         if (ax * ax + ay * ay + az * az > r2) continue;
-                        double dx = wx + 0.5 - bot.getX(), dy = wy + 0.5 - bot.getEyeY(), dz = wz + 0.5 - bot.getZ();
+                        double dx = wx + 0.5 - from.x, dy = wy + 0.5 - from.y, dz = wz + 0.5 - from.z;
                         double d = dx * dx + dy * dy * 2 + dz * dz; // prefer blocks at eye level over digging down
                         if (d >= scanBestDist) continue;
                         m.set(wx, wy, wz);
-                        if (blacklist.contains(m.asLong()) || !exposed(level, m)) continue;
+                        if (blacklist.contains(m.asLong()) || !exposed(level, m) || !Protection.canBreak(bot, m)) continue;
                         scanBestDist = d;
                         scanBest = m.immutable();
                     }

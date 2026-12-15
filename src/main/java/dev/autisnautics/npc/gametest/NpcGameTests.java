@@ -5,10 +5,14 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Zombie;
@@ -16,11 +20,16 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -211,6 +220,161 @@ public final class NpcGameTests {
         BotRecord copy = BotRecord.load(r.save());
         h.assertTrue(copy.order.type == Order.Type.GUARD && copy.owner.equals(OWNER), "record round trip");
         done(again);
+        h.succeed();
+    }
+
+    // ------------------------------------------------------------------ doors, jumps, ways down
+
+    /** A wall across the lane with a one-wide, two-high opening at z=3. */
+    private static void wallWithOpening(GameTestHelper h, int x) {
+        fill(h, x, 1, 1, x, 5, 5, Blocks.BARRIER);
+        fill(h, x, 5, 0, x, 6, 6, Blocks.BARRIER);
+        h.setBlock(x, 1, 3, Blocks.AIR);
+        h.setBlock(x, 2, 3, Blocks.AIR);
+    }
+
+    private static void door(GameTestHelper h, int x, Direction facing) {
+        BlockState d = Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing);
+        h.setBlock(new BlockPos(x, 1, 3), d.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+        h.setBlock(new BlockPos(x, 2, 3), d.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "npc_door")
+    public static void opensDoorsAndGatesAndShutsThem(GameTestHelper h) {
+        lane(h, 0, 20, 0);
+        wallWithOpening(h, 6);
+        wallWithOpening(h, 12);
+        door(h, 6, Direction.EAST);
+        h.setBlock(new BlockPos(12, 1, 3), Blocks.OAK_FENCE_GATE.defaultBlockState().setValue(FenceGateBlock.FACING, Direction.EAST));
+        BotPlayer bot = spawn(h, 2, 1, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(17, 1, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 17, 1, 3, 1.3), "bot at " + h.relativePos(bot.blockPosition()));
+            h.assertTrue(!h.getBlockState(new BlockPos(6, 1, 3)).getValue(DoorBlock.OPEN), "left the door open");
+            h.assertTrue(!h.getBlockState(new BlockPos(12, 1, 3)).getValue(FenceGateBlock.OPEN), "left the gate open");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 300, batch = "npc_door_sideways")
+    public static void closesADoorThatBlocksWhenOpen(GameTestHelper h) {
+        lane(h, 0, 14, 0);
+        wallWithOpening(h, 6);
+        door(h, 6, Direction.NORTH); // set sideways: closed it leaves the way free, open it is across
+        for (int y = 1; y <= 2; y++) h.setBlock(new BlockPos(6, y, 3), h.getBlockState(new BlockPos(6, y, 3)).setValue(DoorBlock.OPEN, true));
+        BotPlayer bot = spawn(h, 2, 1, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(11, 1, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 11, 1, 3, 1.3), "bot at " + h.relativePos(bot.blockPosition()));
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "npc_parkour")
+    public static void jumpsGaps(GameTestHelper h) {
+        // gaps of 1, 2 and 3, then 2 with a step up; the pit is too deep to climb out of
+        fill(h, 0, 0, 0, 23, 0, 6, Blocks.BARRIER);
+        fill(h, 0, 1, 0, 23, 11, 0, Blocks.BARRIER);
+        fill(h, 0, 1, 6, 23, 11, 6, Blocks.BARRIER);
+        fill(h, 0, 5, 1, 4, 5, 5, Blocks.BEDROCK);
+        fill(h, 6, 5, 1, 7, 5, 5, Blocks.BEDROCK);
+        fill(h, 10, 5, 1, 11, 5, 5, Blocks.BEDROCK);
+        fill(h, 15, 5, 1, 16, 5, 5, Blocks.BEDROCK);
+        fill(h, 19, 6, 1, 22, 6, 5, Blocks.BEDROCK);
+        BotPlayer bot = spawn(h, 2, 6, 3);
+        float health = bot.getHealth();
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(21, 7, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 21, 7, 3, 1.3), "bot at " + h.relativePos(bot.blockPosition()));
+            h.assertTrue(bot.getHealth() >= health, "fell on the way");
+            done(bot);
+        });
+    }
+
+    private static ServerPlayer owner(GameTestHelper h, int x, int y, int z) {
+        ServerPlayer p = h.makeMockServerPlayerInLevel();
+        Vec3 at = h.absoluteVec(new Vec3(x + 0.5, y, z + 0.5));
+        p.teleportTo(at.x, at.y, at.z);
+        p.setOnGround(true);
+        return p;
+    }
+
+    private static BotPlayer spawnFor(GameTestHelper h, ServerPlayer owner, int x, int y, int z) {
+        BotPlayer bot = spawn(h, x, y, z);
+        BotRecord r = bot.record;
+        BotManager.get().sleep(r);
+        BotManager.get().registry.remove(r.id);
+        BotRecord mine = BotManager.get().hire(owner.getUUID(), "owner", r.name + "b", h.getLevel(), h.absoluteVec(new Vec3(x + 0.5, y, z + 0.5)), null, true);
+        return mine.entity;
+    }
+
+    private static void done(BotPlayer bot, ServerPlayer owner) {
+        done(bot);
+        owner.server.getPlayerList().remove(owner);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "npc_follow_up")
+    public static void followsTheOwnerUpALedge(GameTestHelper h) {
+        fill(h, 0, 0, 0, 14, 0, 12, Blocks.STONE);
+        fill(h, 5, 1, 4, 8, 4, 8, Blocks.BEDROCK);
+        ServerPlayer owner = owner(h, 6, 5, 6); // 4 up, 3 across: "near" in a straight line
+        BotPlayer bot = spawnFor(h, owner, 3, 1, 6);
+        bot.getInventory().add(new ItemStack(Items.DIRT, 16));
+        h.succeedWhen(() -> {
+            h.assertTrue(bot.getY() > owner.getY() - 1.1 && bot.onGround(), "bot at " + h.relativePos(bot.blockPosition()));
+            done(bot, owner);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "npc_follow_down")
+    public static void comesDownToTheOwnerInsteadOfBridging(GameTestHelper h) {
+        fill(h, 0, 0, 0, 20, 0, 12, Blocks.STONE);
+        fill(h, 6, 1, 6, 6, 6, 6, Blocks.DIRT); // the bot is on a pillar, as after towering up
+        BotPlayer bot;
+        ServerPlayer owner = owner(h, 9, 1, 6);
+        bot = spawnFor(h, owner, 6, 7, 6);
+        bot.getInventory().add(new ItemStack(Items.DIRT, 32));
+        h.onEachTick(() -> { // (health says nothing here: a player who just joined takes no damage)
+            if (bot.fallDistance > 3.2f) h.fail("fell " + bot.fallDistance + " blocks");
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 9, 1, 6, 3.2) && bot.onGround(), "bot at " + h.relativePos(bot.blockPosition()));
+            h.assertTrue(count(bot, Items.DIRT) >= 32, "built its way down");
+            done(bot, owner);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 100, batch = "npc_hidden")
+    public static void isHiddenFromTabListAndPlayerCount(GameTestHelper h) {
+        fill(h, 0, 0, 0, 8, 0, 8, Blocks.STONE);
+        MinecraftServer server = h.getLevel().getServer();
+        int before = server.getPlayerCount();
+        BotPlayer bot = spawn(h, 3, 1, 3);
+        h.assertTrue(server.getPlayerList().getPlayer(bot.getUUID()) == bot, "must be a real player to the server");
+        h.assertTrue(server.getPlayerCount() == before, "counted as a player");
+        for (String n : server.getPlayerNames()) h.assertTrue(!n.equals(bot.getGameProfile().getName()), "in the player names");
+        var packet = ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(bot));
+        h.assertTrue(packet.entries().size() == 1, "clients need the entry to render it");
+        h.assertTrue(!packet.entries().get(0).listed(), "listed in the tab list");
+        done(bot);
+        h.succeed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 100, batch = "npc_death_keep")
+    public static void keepsItemsOnDeathIfConfigured(GameTestHelper h) {
+        fill(h, 0, 0, 0, 8, 0, 8, Blocks.STONE);
+        for (boolean drop : new boolean[]{true, false}) {
+            NpcConfig.DROP_ITEMS_ON_DEATH.set(drop);
+            BotPlayer bot = spawn(h, 3, 1, 3);
+            bot.getInventory().add(new ItemStack(Items.DIAMOND, 5));
+            bot.hurt(bot.damageSources().genericKill(), 1000);
+            h.assertTrue(bot.isDeadOrDying(), "should be dead");
+            int kept = count(bot, Items.DIAMOND);
+            done(bot);
+            h.killAllEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class);
+            h.assertTrue(kept == (drop ? 0 : 5), "dropItemsOnDeath=" + drop + " kept " + kept);
+        }
+        NpcConfig.DROP_ITEMS_ON_DEATH.set(true);
         h.succeed();
     }
 }

@@ -5,6 +5,7 @@ import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
 import dev.autisnautics.npc.command.NpcCommands;
+import dev.autisnautics.npc.compat.Compat;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.gametest.NpcGameTests;
 import dev.autisnautics.npc.item.CommandStaffItem;
@@ -57,6 +58,7 @@ public final class NpcMod {
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> NpcCommands.register(e.getDispatcher()));
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
+        Compat.init();
         LOG.info("[autisnautics_npc] loaded");
     }
 
@@ -71,7 +73,7 @@ public final class NpcMod {
         e.register(NpcGameTests.class);
     }
 
-    /** Bots show in the tab list (clients need the entry to render them) with an [NPC] tag. */
+    /** Bots are not listed in the tab list, but mods that list players anyway get an [NPC] tag to show. */
     private static void tabName(PlayerEvent.TabListNameFormat e) {
         if (e.getEntity() instanceof BotPlayer bot) {
             e.setDisplayName(Component.literal("[NPC] ").withStyle(ChatFormatting.DARK_AQUA)

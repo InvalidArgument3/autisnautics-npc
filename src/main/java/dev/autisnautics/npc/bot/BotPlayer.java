@@ -2,6 +2,8 @@ package dev.autisnautics.npc.bot;
 
 import com.mojang.authlib.GameProfile;
 import dev.autisnautics.npc.ai.BotBrain;
+import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.item.CommandStaffItem;
 import dev.autisnautics.npc.menu.BotInventoryMenu;
 import net.minecraft.core.SectionPos;
@@ -16,11 +18,13 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.ChatVisiblity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
 
 /**
- * A bot is a real {@link ServerPlayer}: it is in the player list, clients render it as a player, and it acts
+ * A bot is a real {@link ServerPlayer}: it is in the server's player list (but not shown in the tab list), clients render it as a player, and it acts
  * only through the calls a client's packets would trigger. That is what makes other mods' items work for it.
  * <p>
  * Differences from a client-driven player: the connection is a dummy, the brain sets the movement inputs a
@@ -44,7 +48,7 @@ public final class BotPlayer extends ServerPlayer {
 
     @Override
     public void tick() {
-        super.tick(); // game mode (block breaking), open menu, criteria
+        Ships.tick(this, super::tick); // game mode (block breaking), open menu, criteria
         if (!isRemoved() && isAlive()) {
             brain.tick(); // sets movement inputs, attacks, uses items
         }
@@ -56,6 +60,18 @@ public final class BotPlayer extends ServerPlayer {
             moveTick = 0;
             serverLevel().getChunkSource().move(this);
         }
+    }
+
+    @Override
+    public void move(MoverType type, Vec3 by) {
+        super.move(type, by);
+        Ships.moved(this);
+    }
+
+    /** Off in the config: the bot keeps everything, and other mods' death drops (Curios) are not asked either. */
+    @Override
+    protected void dropAllDeathLoot(ServerLevel level, DamageSource source) {
+        if (NpcConfig.DROP_ITEMS_ON_DEATH.get()) super.dropAllDeathLoot(level, source);
     }
 
     @Override

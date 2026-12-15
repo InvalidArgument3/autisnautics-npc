@@ -6,11 +6,15 @@ public interface Goal {
     /** Estimated cost in ticks from the node to the goal. */
     double heuristic(int x, int y, int z);
 
+    /** Ranks places to stop at if the goal turns out to be out of reach (see {@link Costs#remaining}). */
+    double remaining(int x, int y, int z);
+
     /** Reach a block position exactly (feet in that block). */
     static Goal block(int gx, int gy, int gz) {
         return new Goal() {
             @Override public boolean isGoal(int x, int y, int z) { return x == gx && y == gy && z == gz; }
             @Override public double heuristic(int x, int y, int z) { return Costs.estimate(gx - x, gy - y, gz - z); }
+            @Override public double remaining(int x, int y, int z) { return Costs.remaining(gx - x, gy - y, gz - z); }
             @Override public String toString() { return "block " + gx + "," + gy + "," + gz; }
         };
     }
@@ -33,6 +37,7 @@ public interface Goal {
                 double s = (d - range) / d;
                 return Costs.estimate(dx * s, dy * s, dz * s);
             }
+            @Override public double remaining(int x, int y, int z) { return Costs.remaining(px - (x + 0.5), py - (y + 1.5), pz - (z + 0.5)); }
             @Override public String toString() { return "near " + px + "," + py + "," + pz + " r" + range; }
         };
     }
@@ -52,6 +57,7 @@ public interface Goal {
                 double s = (d - range) / d;
                 return Costs.estimate(dx * s, dy * s, dz * s);
             }
+            @Override public double remaining(int x, int y, int z) { return Costs.remaining(px - (x + 0.5), py - y, pz - (z + 0.5)); }
             @Override public String toString() { return "feet " + px + "," + py + "," + pz + " r" + range; }
         };
     }

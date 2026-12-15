@@ -3,6 +3,7 @@ package dev.autisnautics.npc.item;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.bot.BotRecord;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -183,9 +184,9 @@ public class CommandStaffItem extends Item {
         for (BotPlayer bot : bots) {
             Order o = switch (mode) {
                 case FOLLOW -> Order.follow();
-                case STAY -> Order.stay(bot.blockPosition());
+                case STAY -> Order.stay(Ships.nativeBlock(bot));
                 case MOVE -> stand == null ? null : Order.goTo(formation(stand, i));
-                case GUARD -> Order.guard(stand != null ? formation(stand, i) : sp.blockPosition(), GUARD_RADIUS);
+                case GUARD -> Order.guard(stand != null ? formation(stand, i) : Ships.nativeBlock(sp), GUARD_RADIUS);
                 case ATTACK -> entity == null ? null : Order.attack(entity.getUUID(), bot.record.order);
                 case GATHER -> block == null ? null
                     : Order.gather(BuiltInRegistries.BLOCK.getKey(sp.level().getBlockState(block).getBlock()).toString(), block, GATHER_RADIUS, 0);

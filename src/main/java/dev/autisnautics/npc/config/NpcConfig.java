@@ -15,6 +15,8 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue IDLE_SLEEP_DISTANCE;
     public static final ModConfigSpec.BooleanValue SLEEP_WHEN_OWNER_OFFLINE;
     public static final ModConfigSpec.IntValue RESPAWN_DELAY_TICKS;
+    public static final ModConfigSpec.BooleanValue DROP_ITEMS_ON_DEATH;
+    public static final ModConfigSpec.BooleanValue USE_GRAPPLES;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -28,6 +30,9 @@ public final class NpcConfig {
         SLEEP_WHEN_OWNER_OFFLINE = b.comment("Save and remove a player's bots while that player is offline.")
             .define("sleepWhenOwnerOffline", true);
         RESPAWN_DELAY_TICKS = b.comment("Ticks after death before a bot respawns next to its owner.").defineInRange("respawnDelayTicks", 100, 20, 72000);
+        DROP_ITEMS_ON_DEATH = b.comment("true: a dying bot drops its items and experience like a player (the keepInventory gamerule still applies).",
+                "false: it keeps everything, including Curios and other accessory slots, and respawns with it.")
+            .define("dropItemsOnDeath", true);
         b.pop();
         b.push("pathfinding");
         PATH_NODES_PER_TICK = b.comment("Search nodes expanded per server tick across all bots.").defineInRange("nodesPerTick", 4000, 100, 200000);
@@ -35,6 +40,8 @@ public final class NpcConfig {
         PATH_MAX_MICROS_PER_TICK = b.comment("Hard time budget for pathfinding per tick, in microseconds.").defineInRange("maxMicrosPerTick", 2500, 100, 50000);
         ALLOW_BREAKING = b.comment("Bots may break blocks that are in their way.").define("allowBreaking", true);
         ALLOW_PLACING = b.comment("Bots may tower up and bridge with scaffold blocks from their inventory.").define("allowPlacing", true);
+        USE_GRAPPLES = b.comment("Bots that carry a Yo Hooks hook or wear a fuelled Adventurer's Harness may use it to reach places",
+                "they cannot walk to, or that are much quicker to grapple to.").define("useGrapples", true);
         b.pop();
         SPEC = b.build();
     }

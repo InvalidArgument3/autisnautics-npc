@@ -2,51 +2,79 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.path.Goal;
 import dev.autisnautics.npc.path.Move;
 import dev.autisnautics.npc.path.Path;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Follows a {@link Path} by setting the inputs a player's client would: look direction, forward, jump, sneak,
  * sprint; and by breaking, placing and opening blocks through the same server calls a client's packets make.
+ * <p>
+ * A path belongs to a frame: the world, or the plot of the ship the bot stood on when it searched. Node and bot
+ * positions are compared in that frame, so a path across a moving ship stays valid while the ship moves. Only
+ * looking happens in world coordinates.
  */
 public final class Navigator {
-    public enum State { IDLE, SEARCHING, MOVING, ARRIVED, FAILED }
+    public enum State { IDLE, SEARCHING, MOVING, GRAPPLING, ARRIVED, FAILED }
+
+    /** Collision this low (carpet, thin snow, a closed trapdoor) is walked over. */
+    static final double LOW_TOP = 0.2;
 
     private static final int MAX_STEP_TICKS = 160;
     private static final int MAX_FAILURES = 4;
     private static final int MAX_PARTIALS = 40;
+    /** Ticks between new searches for a goal that moves, while the old path is still being followed. */
+    private static final int REFRESH_TICKS = 10;
+    /** A way around this long (in ticks) makes a grapple worth trying first. */
+    private static final double LONG_WAY = 250;
+    private static final double REACH = 4.5;
 
     private final BotPlayer bot;
     private final Miner miner;
+    private final GrappleTravel grapple;
     private State state = State.IDLE;
+    @Nullable private Target target;
+    /** The goal as last searched for, and its position, in {@link #frame} coordinates. */
     @Nullable private Goal goal;
+    private Vec3 goalPos = Vec3.ZERO;
+    @Nullable private SubLevelAccess frame;
     private long goalKey = Long.MIN_VALUE;
     @Nullable private PathService.Request request;
     @Nullable private Path path;
+    private Vec3 pos = Vec3.ZERO; // the bot's feet in the frame, updated each tick
     private int idx;
-    private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown;
+    private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown, sinceSearch;
+    private boolean jumped, runUp;
+    private final List<BlockPos> openedDoors = new ArrayList<>();
     private final BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
 
     Navigator(BotPlayer bot, Miner miner) {
         this.bot = bot;
         this.miner = miner;
+        this.grapple = new GrappleTravel(bot);
     }
 
     public State state() {
@@ -54,26 +82,34 @@ public final class Navigator {
     }
 
     public boolean busy() {
-        return state == State.SEARCHING || state == State.MOVING;
+        return state == State.SEARCHING || state == State.MOVING || state == State.GRAPPLING;
     }
 
-    /** Head for the goal. Calls with the same key keep the current path instead of searching again. */
-    public State moveTo(Goal g, long key) {
+    /**
+     * Head for the target. Calls with the same key only update a moving target; another key is a new errand.
+     * Either way the bot keeps walking its current path until a better one is found.
+     */
+    public State moveTo(Target t, long key) {
+        target = t;
         if (key != goalKey || state == State.IDLE) {
-            goal = g;
+            boolean walking = state == State.MOVING && path != null;
             goalKey = key;
             failures = 0;
             partials = 0;
-            search();
+            if (walking) sinceSearch = Math.max(sinceSearch, REFRESH_TICKS); // looked at in the next tick
+            else if (state != State.GRAPPLING) search();
         }
         return state;
     }
 
     public void stop() {
         if (request != null) BotManager.get().paths.cancel(bot);
+        grapple.stop();
         request = null;
         path = null;
+        target = null;
         goal = null;
+        frame = null;
         goalKey = Long.MIN_VALUE;
         state = State.IDLE;
         miner.reset(bot);
@@ -89,49 +125,129 @@ public final class Navigator {
         idx = 0;
         stepTicks = 0;
         miner.reset(bot);
-        BlockPos start = startNode();
-        request = BotManager.get().paths.submit(bot, goal, start.getX(), start.getY(), start.getZ(),
-            NpcConfig.ALLOW_BREAKING.get(), NpcConfig.ALLOW_PLACING.get());
+        submit();
         state = State.SEARCHING;
     }
 
-    /** Feet block, moved up one if the bot stands on a partial block (slab, path, soul sand). */
+    private void submit() {
+        ServerLevel level = bot.serverLevel();
+        SubLevelAccess f = Ships.under(bot);
+        if (f != frame) path = null; // its coordinates mean nothing in the new frame
+        frame = f;
+        pos = Ships.toLocal(frame, bot.position());
+        goalPos = target.in(level, frame);
+        goal = target.goal(goalPos);
+        BlockPos start = startNode();
+        request = BotManager.get().paths.submit(bot, goal, frame, Ships.toWorld(frame, goalPos), start.getX(), start.getY(), start.getZ(),
+            NpcConfig.ALLOW_BREAKING.get(), NpcConfig.ALLOW_PLACING.get());
+        sinceSearch = 0;
+    }
+
+    /** The cell the bot stands in: above a partial block it stands on (slab, soul sand), and on the ground if in mid-air. */
     private BlockPos startNode() {
-        BlockPos feet = BlockPos.containing(bot.getX(), bot.getY() + 0.01, bot.getZ());
+        // a hair of rounding or tilt on a deck must not mean the block below
+        BlockPos feet = BlockPos.containing(pos.x, pos.y + (frame == null ? 0.01 : 0.1), pos.z);
         BlockState st = bot.level().getBlockState(feet);
         VoxelShape shape = st.getCollisionShape(bot.level(), feet);
-        if (!shape.isEmpty() && !st.is(BlockTags.CLIMBABLE) && feet.getY() + shape.max(Direction.Axis.Y) <= bot.getY() + 0.05) {
-            return feet.above();
+        if (!shape.isEmpty() && !st.is(BlockTags.CLIMBABLE) && !isDoor(st)) {
+            double top = shape.max(Direction.Axis.Y);
+            return top > LOW_TOP && feet.getY() + top <= pos.y + 0.1 ? feet.above() : feet;
+        }
+        if (!bot.onGround() && !bot.isInWater() && !st.is(BlockTags.CLIMBABLE)) {
+            for (int d = 0; d < 4; d++) {
+                if (hasCollision(feet.getX(), feet.getY() - d - 1, feet.getZ())) return feet.below(d);
+            }
         }
         return feet;
     }
 
     public void tick() {
-        if (state == State.SEARCHING) {
-            if (request == null || !request.done()) return;
-            path = request.result();
-            request = null;
-            if (NpcDebug.ON) NpcDebug.log("{} path to {}: {}", bot.getGameProfile().getName(), goal, path);
-            if (path == null) {
-                fail();
-                return;
+        if (state == State.GRAPPLING) {
+            if (!grapple.tick()) {
+                failures = 0;
+                search();
             }
-            if (path.length() < 2) {
-                BlockPos s = startNode();
-                state = goal.isGoal(s.getX(), s.getY(), s.getZ()) ? State.ARRIVED : State.FAILED;
-                path = null;
-                return;
-            }
-            idx = 1;
-            stepTicks = 0;
-            state = State.MOVING;
+            return;
         }
-        if (state == State.MOVING) execute();
+        if (state != State.SEARCHING && state != State.MOVING) return;
+        pos = Ships.toLocal(frame, bot.position());
+        if (request != null && request.done()) {
+            if (!searched()) return;
+        }
+        if (state == State.MOVING) {
+            followTarget();
+            if (state == State.MOVING && path != null) execute();
+        }
+    }
+
+    /** Takes over a finished search. False if there is nothing to walk along now. */
+    private boolean searched() {
+        Path found = request.result();
+        request = null;
+        if (NpcDebug.ON) NpcDebug.log("{} path to {}{}: {}", bot.getGameProfile().getName(), goal, frame == null ? "" : " on a ship", found);
+        boolean refresh = state == State.MOVING && path != null;
+        if (found == null) {
+            if (refresh) return true; // stay on the old path; its end decides
+            if (tryGrapple()) return false;
+            fail();
+            return false;
+        }
+        if (!refresh && (!found.complete || found.cost > LONG_WAY) && tryGrapple()) return false;
+        if (found.length() < 2) {
+            BlockPos s = startNode();
+            path = null;
+            state = goal.isGoal(s.getX(), s.getY(), s.getZ()) ? State.ARRIVED : State.FAILED;
+            return false;
+        }
+        int at = 0;
+        if (refresh) { // the bot has walked on since the search began: join the new path where it is now
+            double best = Double.MAX_VALUE;
+            for (int k = 0; k < Math.min(8, found.length() - 1); k++) {
+                double dx = found.x[k] + 0.5 - pos.x, dy = found.y[k] - pos.y, dz = found.z[k] + 0.5 - pos.z;
+                double d = dx * dx + dy * dy + dz * dz;
+                if (d < best) {
+                    best = d;
+                    at = k;
+                }
+            }
+        }
+        path = found;
+        enter(at + 1);
+        state = State.MOVING;
+        return true;
+    }
+
+    private void enter(int node) {
+        idx = node;
+        stepTicks = 0;
+        placeFails = 0;
+        jumped = false;
+        runUp = false;
+        miner.reset(bot);
+    }
+
+    /** Searches again, without stopping, when the target has moved or the bot has stepped onto or off a ship. */
+    private void followTarget() {
+        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround()) return;
+        if (Ships.under(bot) != frame) {
+            search();
+            return;
+        }
+        Move m = path.move(idx);
+        if (m == Move.PARKOUR || m == Move.PILLAR || m == Move.BRIDGE) return;
+        if (target.in(bot.level(), frame).distanceToSqr(goalPos) > 1) submit();
+    }
+
+    private boolean tryGrapple() {
+        if (target == null || !grapple.start(Ships.toWorld(bot.level(), target.pos()))) return false;
+        path = null;
+        state = State.GRAPPLING;
+        return true;
     }
 
     private void fail() {
-        if (NpcDebug.ON) NpcDebug.log("{} step failed at idx {} pos {} (failures {})", bot.getGameProfile().getName(), idx, bot.position(), failures + 1);
-        if (++failures > MAX_FAILURES || goal == null) {
+        if (NpcDebug.ON) NpcDebug.log("{} step failed at idx {} pos {} (failures {})", bot.getGameProfile().getName(), idx, pos, failures + 1);
+        if (++failures > MAX_FAILURES || target == null) {
             state = State.FAILED;
             path = null;
         } else {
@@ -146,21 +262,19 @@ public final class Navigator {
         int len = p.length();
         for (int k = idx; k < Math.min(idx + 4, len); k++) {
             if (atNode(p, k)) {
-                idx = k + 1;
-                stepTicks = 0;
-                placeFails = 0;
-                miner.reset(bot);
+                enter(k + 1);
                 break;
             }
+            Move next = p.move(k);
+            if (next == Move.PARKOUR || next == Move.PILLAR || next == Move.BRIDGE) break; // no skipping these
         }
         if (idx >= len) {
             BlockPos s = startNode();
+            path = null;
             if (p.complete || goal.isGoal(s.getX(), s.getY(), s.getZ())) {
-                state = State.ARRIVED;
-                path = null;
+                state = request != null ? State.SEARCHING : State.ARRIVED; // a pending search means the target moved on
             } else if (++partials > MAX_PARTIALS) {
                 state = State.FAILED;
-                path = null;
             } else {
                 search(); // partial path done: continue from here
             }
@@ -173,9 +287,11 @@ public final class Navigator {
         int tx = p.x[idx], ty = p.y[idx], tz = p.z[idx];
         int px = p.x[idx - 1], py = p.y[idx - 1], pz = p.z[idx - 1];
         Move m = p.move(idx);
-        double ox = bot.getX() - (tx + 0.5), oz = bot.getZ() - (tz + 0.5);
-        if (ox * ox + oz * oz > 36 || Math.abs(bot.getY() - ty) > 6) {
-            search(); // knocked off the path
+        double ox = pos.x - (tx + 0.5), oz = pos.z - (tz + 0.5);
+        double low = Math.min(py, ty) - 1.2, high = Math.max(py, ty) + 1.3;
+        if (ox * ox + oz * oz > 36 || Math.abs(pos.y - ty) > 8 || bot.onGround() && (pos.y < low || pos.y > high)) {
+            if (NpcDebug.ON) NpcDebug.log("{} off the path at {} ({} to {},{},{})", bot.getGameProfile().getName(), pos, m, tx, ty, tz);
+            fail();
             return;
         }
 
@@ -193,6 +309,16 @@ public final class Navigator {
                 }
                 bot.setShiftKeyDown(true);
             }
+            case PARKOUR -> {
+                leap(px, py, pz, tx, ty, tz);
+                return;
+            }
+            case FALL, DIG_DOWN -> {
+                if (!bot.onGround() && !bot.isInWater() && !bot.onClimbable()) {
+                    steerInAir(tx + 0.5, ty, tz + 0.5);
+                    return;
+                }
+            }
             default -> {
             }
         }
@@ -200,33 +326,42 @@ public final class Navigator {
     }
 
     private boolean atNode(Path p, int k) {
-        if (Math.floor(bot.getX()) != p.x[k] || Math.floor(bot.getZ()) != p.z[k]) return false;
-        double dy = bot.getY() - p.y[k];
-        if (dy < -0.2 || dy > 0.7) return false;
+        if (Math.floor(pos.x) != p.x[k] || Math.floor(pos.z) != p.z[k]) return false;
+        double dy = pos.y - p.y[k];
+        if (dy < -0.65 || dy > 0.7) return false; // floors may be half a block off the grid: slabs, other frames
         Move m = p.move(k);
         return bot.onGround() || bot.isInWater() || bot.onClimbable() || m == Move.SWIM || m == Move.CLIMB_UP || m == Move.CLIMB_DOWN;
     }
 
     private void walk(Path p, Move m, int tx, int ty, int tz, int py) {
         double cx = tx + 0.5, cz = tz + 0.5;
-        double dx = cx - bot.getX(), dz = cz - bot.getZ();
+        double dx = cx - pos.x, dz = cz - pos.z;
         double dist = Math.sqrt(dx * dx + dz * dz);
-        Look.face(bot, cx, cz);
+        face(cx, ty, cz);
         float forward = (float) Math.min(1.0, Math.max(0.25, dist * 2.0));
         if (m == Move.CLIMB_DOWN && dist < 0.3) forward = 0;
+        if (m == Move.DIG_DOWN && dist < 0.15) forward = 0;
+        if (m == Move.FALL && py - ty > 1) forward = Math.min(forward, 0.5f); // step off, do not run off
         if (bot.isShiftKeyDown()) forward *= 0.3f; // what a client does to sneaking input
         bot.zza = forward;
 
         boolean jump = false;
-        if (m == Move.ASCEND && dist < 1.4 && bot.onGround()) jump = true;
+        if (m == Move.ASCEND && dist < 1.4 && bot.onGround() && floorAt(tx, ty, tz) - pos.y > 0.6) jump = true;
         if (m == Move.CLIMB_UP) jump = true;
-        if (bot.horizontalCollision && bot.onGround() && m != Move.CLIMB_DOWN) jump = true;
-        if (bot.isInWater() && (ty >= bot.getY() - 0.3 || bot.horizontalCollision)) jump = true;
+        if (bot.horizontalCollision && bot.onGround() && m != Move.CLIMB_DOWN && m != Move.DIG_DOWN && m != Move.FALL) jump = true;
+        if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision)) jump = true;
         bot.setJumping(jump);
 
         if ((m == Move.WALK || m == Move.DIAGONAL) && !bot.isShiftKeyDown() && bot.getFoodData().getFoodLevel() > 6 && straightAhead(p, ty)) {
             bot.setSprinting(true);
         }
+    }
+
+    /** Where the feet will stand in this cell. */
+    private double floorAt(int x, int y, int z) {
+        BlockPos below = mpos.set(x, y - 1, z);
+        VoxelShape s = bot.level().getBlockState(below).getCollisionShape(bot.level(), below);
+        return s.isEmpty() ? y : y - 1 + s.max(Direction.Axis.Y);
     }
 
     private boolean straightAhead(Path p, int y) {
@@ -239,37 +374,109 @@ public final class Navigator {
         return true;
     }
 
+    /** Look along the ground towards a point of the frame. */
+    private void face(double x, double y, double z) {
+        if (frame == null) {
+            Look.face(bot, x, z);
+        } else {
+            Vec3 w = Ships.toWorld(frame, new Vec3(x, y, z));
+            Look.face(bot, w.x, w.z);
+        }
+    }
+
+    // ------------------------------------------------------------------ jumping gaps and falling
+
+    /** Sprint-jump from one cell to another in a straight line over a gap. */
+    private void leap(int px, int py, int pz, int tx, int ty, int tz) {
+        int dx = Integer.signum(tx - px), dz = Integer.signum(tz - pz);
+        int blocks = Math.abs(tx - px) + Math.abs(tz - pz);
+        double ax = pos.x - (px + 0.5), az = pos.z - (pz + 0.5);
+        double along = ax * dx + az * dz;            // past the middle of the take-off block
+        double aside = Math.abs(ax * dz) + Math.abs(az * dx);
+        if (!bot.onGround()) {
+            bot.setSprinting(true);
+            steerInAir(tx + 0.5, ty, tz + 0.5);
+            return;
+        }
+        if (jumped && along > blocks - 1.4) { // landed on the near edge: step to the middle
+            face(tx + 0.5, ty, tz + 0.5);
+            bot.zza = 0.6f;
+            return;
+        }
+        Vec3 v = velocity();
+        double speed = v.x * dx + v.z * dz;
+        boolean far = blocks >= 4 || blocks == 3 && ty > py;
+        if (aside > 0.2 && along < 0.4) {
+            face(px + 0.5, py, pz + 0.5);
+            bot.zza = 0.4f;
+            return;
+        }
+        if (far && !runUp) {
+            if (speed < 0.2 && along > -0.35) { // take a short run-up, without leaving the block
+                face(px + 0.5 - dx * 2, py, pz + 0.5 - dz * 2);
+                bot.zza = 0.5f;
+                return;
+            }
+            runUp = true;
+        }
+        face(tx + 0.5, ty, tz + 0.5);
+        bot.zza = 1f;
+        bot.setSprinting(true);
+        double edge = far ? 0.6 : blocks == 3 ? 0.4 : 0.2;
+        if (along >= edge || along + speed > 0.78) {
+            bot.setJumping(true);
+            jumped = true;
+        }
+    }
+
+    /** The bot's own motion per tick in the frame. */
+    private Vec3 velocity() {
+        Vec3 v = bot.getDeltaMovement();
+        return frame == null ? v : Ships.toLocal(frame, bot.position().add(v)).subtract(pos);
+    }
+
+    /** Push against the drift so that the bot comes down in the middle of the cell. */
+    private void steerInAir(double x, double y, double z) {
+        Vec3 off = Air.miss(pos, velocity(), new Vec3(x, y, z));
+        double ex = off.x, ez = off.z, miss = off.horizontalDistance();
+        if (miss < 0.05) return;
+        face(pos.x + ex, pos.y, pos.z + ez);
+        bot.zza = (float) Math.min(1.0, miss * 4);
+    }
+
     // ------------------------------------------------------------------ obstacles
 
     /** Breaks or opens what is in the way. True while busy with it. */
     private boolean clearObstacles(Move m, int px, int py, int pz, int tx, int ty, int tz) {
+        if (px != tx || pz != tz) { // leaving a doorway sideways may need the door the other way round
+            if (door(px, py, pz, px, pz, tx, tz)) return true;
+        }
         return switch (m) {
-            case ASCEND -> obstacle(px, py + 2, pz) || obstacle(tx, ty, tz) || obstacle(tx, ty + 1, tz);
-            case PILLAR, CLIMB_UP -> obstacle(tx, ty + 1, tz);
-            case DIG_DOWN -> obstacle(tx, ty, tz);
-            case CLIMB_DOWN, START -> false;
-            default -> obstacle(tx, ty + 1, tz) || obstacle(tx, ty, tz);
+            case ASCEND -> obstacle(px, py + 2, pz, px, pz, tx, tz) || obstacle(tx, ty, tz, px, pz, tx, tz) || obstacle(tx, ty + 1, tz, px, pz, tx, tz);
+            case PILLAR, CLIMB_UP -> obstacle(tx, ty + 1, tz, px, pz, tx, tz);
+            case DIG_DOWN -> obstacle(px, py - 1, pz, px, pz, tx, tz);
+            case FALL -> (Math.floor(pos.x) != tx || Math.floor(pos.z) != tz) && pos.y > py - 0.7
+                && (obstacle(tx, py + 1, tz, px, pz, tx, tz) || obstacle(tx, py, tz, px, pz, tx, tz));
+            case CLIMB_DOWN, START, PARKOUR -> false;
+            default -> obstacle(tx, ty + 1, tz, px, pz, tx, tz) || obstacle(tx, ty, tz, px, pz, tx, tz);
         };
     }
 
-    private boolean obstacle(int x, int y, int z) {
+    private boolean obstacle(int x, int y, int z, int px, int pz, int tx, int tz) {
         ServerLevel level = bot.serverLevel();
-        BlockPos pos = mpos.set(x, y, z);
-        BlockState st = level.getBlockState(pos);
+        BlockPos at = mpos.set(x, y, z);
+        BlockState st = level.getBlockState(at);
         if (st.isAir() || st.is(BlockTags.CLIMBABLE)) return false;
-        if (st.getBlock() instanceof DoorBlock || st.getBlock() instanceof FenceGateBlock) {
-            if (st.getValue(BlockStateProperties.OPEN)) return false;
-            if (doorCooldown-- <= 0) {
-                doorCooldown = 10;
-                use(pos.immutable(), Direction.UP, Vec3.atCenterOf(pos), false);
-            }
-            bot.zza = 0;
-            return true;
-        }
-        if (st.getCollisionShape(level, pos).isEmpty()) return false;
+        if (isDoor(st)) return door(x, y, z, px, pz, tx, tz);
+        VoxelShape shape = st.getCollisionShape(level, at);
+        if (shape.isEmpty() || shape.max(Direction.Axis.Y) <= LOW_TOP) return false;
         bot.zza = 0;
         bot.setSprinting(false);
-        if (miner.tick(bot, pos.immutable())) return false;
+        if (frame != null) { // the search breaks nothing on a ship: something was put here since
+            fail();
+            return true;
+        }
+        if (miner.tick(bot, at.immutable())) return false;
         if (miner.failed()) {
             miner.reset(bot);
             fail();
@@ -277,9 +484,91 @@ public final class Navigator {
         return true;
     }
 
+    private static boolean isDoor(BlockState st) {
+        return st.getBlock() instanceof DoorBlock || st.getBlock() instanceof FenceGateBlock;
+    }
+
+    /**
+     * A door only blocks one way: closed it lies across the direction it faces, open it lies along it. A gate
+     * must simply be open. True while waiting for it.
+     */
+    private boolean door(int x, int y, int z, int px, int pz, int tx, int tz) {
+        BlockPos at = mpos.set(x, y, z);
+        BlockState st = bot.level().getBlockState(at);
+        if (!isDoor(st)) return false;
+        boolean open = st.getValue(BlockStateProperties.OPEN);
+        boolean wanted = true;
+        if (st.getBlock() instanceof DoorBlock) {
+            Direction.Axis way = px != tx ? Direction.Axis.X : pz != tz ? Direction.Axis.Z : null;
+            if (way == null) return false;
+            wanted = st.getValue(BlockStateProperties.HORIZONTAL_FACING).getAxis() == way;
+        }
+        if (open == wanted) return false;
+        bot.zza = 0;
+        bot.setSprinting(false);
+        if (doorCooldown-- > 0) return true;
+        doorCooldown = 5;
+        BlockPos door = at.immutable();
+        if (!Protection.canUse(bot, door) || !toggle(door, st)) {
+            fail();
+            return true;
+        }
+        BlockPos base = doorBase(door, st);
+        if (wanted && !openedDoors.contains(base)) openedDoors.add(base);
+        return false;
+    }
+
+    private static BlockPos doorBase(BlockPos at, BlockState st) {
+        return st.getBlock() instanceof DoorBlock
+            && st.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER ? at.below() : at;
+    }
+
+    /** Right-click a door or gate with an empty-handed look at it. True if it moved. */
+    private boolean toggle(BlockPos at, BlockState st) {
+        Vec3 c = Vec3.atCenterOf(at);
+        Vec3 w = Ships.toWorld(Ships.at(bot.level(), at), c);
+        Look.at(bot, w.x, w.y, w.z);
+        boolean sneaking = bot.isShiftKeyDown();
+        bot.setShiftKeyDown(false);
+        use(at, Direction.UP, c, false);
+        bot.setShiftKeyDown(sneaking);
+        BlockState now = bot.level().getBlockState(at);
+        return now.getBlock() == st.getBlock() && now.getValue(BlockStateProperties.OPEN) != st.getValue(BlockStateProperties.OPEN);
+    }
+
+    /** Shut the doors this bot opened once it is through and nobody stands in them. Called every tick. */
+    void closeDoors() {
+        for (int i = openedDoors.size() - 1; i >= 0; i--) {
+            BlockPos at = openedDoors.get(i);
+            BlockState st = bot.level().getBlockState(at);
+            if (!isDoor(st) || !st.getValue(BlockStateProperties.OPEN)) {
+                openedDoors.remove(i);
+                continue;
+            }
+            SubLevelAccess ship = Ships.at(bot.level(), at);
+            Vec3 c = Ships.toWorld(ship, Vec3.atCenterOf(at));
+            double d = bot.getEyePosition().distanceTo(c);
+            if (d > REACH) { // gone too fast: leave it, like anybody would
+                openedDoors.remove(i);
+                continue;
+            }
+            if (needed(at) || !bot.level().getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(0.8, 1, 0.8)).isEmpty()) continue;
+            if (Protection.canUse(bot, at)) toggle(at, st);
+            openedDoors.remove(i);
+        }
+    }
+
+    private boolean needed(BlockPos door) {
+        if (path == null) return false;
+        for (int k = Math.max(0, idx - 1); k < Math.min(path.length(), idx + 4); k++) {
+            if (path.x[k] == door.getX() && path.z[k] == door.getZ() && Math.abs(path.y[k] - door.getY()) <= 1) return k >= idx;
+        }
+        return false;
+    }
+
     private boolean hasCollision(int x, int y, int z) {
-        BlockPos pos = mpos.set(x, y, z);
-        return !bot.level().getBlockState(pos).getCollisionShape(bot.level(), pos).isEmpty();
+        BlockPos at = mpos.set(x, y, z);
+        return !bot.level().getBlockState(at).getCollisionShape(bot.level(), at).isEmpty();
     }
 
     // ------------------------------------------------------------------ placing

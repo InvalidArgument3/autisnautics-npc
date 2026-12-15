@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AStarTest {
     /** Sparse test world: AIR everywhere unless set; y < 0 is solid bedrock-like floor. */
-    static final class GridWorld implements PathWorld {
+    static class GridWorld implements PathWorld {
         final Map<Long, Byte> blocks = new HashMap<>();
         final Map<Long, Float> breakable = new HashMap<>();
         boolean place;

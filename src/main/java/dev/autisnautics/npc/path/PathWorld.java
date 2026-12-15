@@ -13,6 +13,9 @@ public interface PathWorld {
     byte UNLOADED = 5; // not loaded: impassable, never searched through
     byte TALL = 6;     // fence, wall: blocks the body, cannot be stepped onto
     byte DOOR = 7;     // door or gate the bot can open by hand
+    byte LOW = 8;      // carpet, closed trapdoor, thin snow: walked over as if empty, but can be stood on
+    byte SLAB = 9;     // like SOLID, but the top is about half a block lower
+    byte RAISED = 10;  // empty enough to stand in, with the floor up to half a block above the cell's bottom
 
     float INF = Float.POSITIVE_INFINITY;
 
@@ -24,7 +27,32 @@ public interface PathWorld {
     /** Whether the bot may place scaffold blocks (allowed by config and has some in its inventory). */
     boolean canPlace();
 
+    /** Whether a scaffold block may be placed at this position (land protection). */
+    default boolean canPlace(int x, int y, int z) {
+        return canPlace();
+    }
+
+    /** Whether the bot can sprint-jump over gaps right now (too hungry to sprint: no). */
+    default boolean canParkour() {
+        return true;
+    }
+
+    /** The deepest drop onto solid ground the bot accepts. Past {@link Costs#MAX_FALL} it hurts. */
+    default int maxFall() {
+        return Costs.MAX_FALL;
+    }
+
     static boolean passable(byte t) {
-        return t == AIR || t == WATER || t == CLIMB || t == DOOR;
+        return t == AIR || t == WATER || t == CLIMB || t == DOOR || t == LOW || t == RAISED;
+    }
+
+    /** Can be stood on at (about) the top of the cell. */
+    static boolean solid(byte t) {
+        return t == SOLID || t == SLAB;
+    }
+
+    /** Standing in this cell needs no support from the cell below. */
+    static boolean selfSupporting(byte t) {
+        return t == WATER || t == CLIMB || t == LOW || t == RAISED;
     }
 }

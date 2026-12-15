@@ -1,7 +1,8 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
-import dev.autisnautics.npc.path.Goal;
+import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.compat.Ships;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
@@ -42,7 +43,7 @@ public final class Combat {
 
     /** Whether the bot should fight this entity without being told to. */
     public boolean isThreat(LivingEntity e, @Nullable ServerPlayer owner) {
-        if (e == bot || !e.isAlive() || e == owner || e instanceof ArmorStand) return false;
+        if (e == bot || !e.isAlive() || e == owner || e instanceof ArmorStand || !Protection.canAttack(bot, e)) return false;
         if (e instanceof BotPlayer other && other.record.owner.equals(bot.record.owner)) return false;
         if (e instanceof Player p) {
             // only players who just hurt the bot or its owner
@@ -107,7 +108,7 @@ public final class Combat {
             } else {
                 if (repathCooldown-- <= 0) {
                     repathCooldown = 10;
-                    nav.moveTo(Goal.near(target.getX(), target.getY() + 0.5, target.getZ(), 2.0), target.blockPosition().asLong());
+                    nav.moveTo(Target.near(Ships.nativePos(target).add(0, 0.5, 0), 2.0), target.getId());
                 }
                 nav.tick();
             }

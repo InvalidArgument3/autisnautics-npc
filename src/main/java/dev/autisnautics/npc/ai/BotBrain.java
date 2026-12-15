@@ -3,7 +3,8 @@ package dev.autisnautics.npc.ai;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
-import dev.autisnautics.npc.path.Goal;
+import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.compat.Ships;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -12,6 +13,9 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
@@ -34,7 +38,8 @@ public final class BotBrain {
     @Nullable private LivingEntity threat;
     private int scanTimer;
     private boolean following;
-    @Nullable private BlockPos followAnchor;
+    @Nullable private Vec3 followSpot; // native
+    private int followRetry, retryTimer;
     private boolean toldTooFar;
     private int eatCooldown;
     private String lastSaid = "";
@@ -61,7 +66,9 @@ public final class BotBrain {
         gatherer.reset();
         threat = null;
         following = false;
-        followAnchor = null;
+        followSpot = null;
+        followRetry = 0;
+        retryTimer = 0;
         toldTooFar = false;
     }
 
@@ -102,6 +109,7 @@ public final class BotBrain {
         bot.setShiftKeyDown(false);
         bot.setSprinting(false);
 
+        nav.closeDoors();
         if (eating()) return;
 
         Order o = rec().order;
@@ -113,6 +121,10 @@ public final class BotBrain {
             Entity e = bot.serverLevel().getEntity(o.target);
             if (!(e instanceof LivingEntity le) || !le.isAlive() || e.distanceToSqr(bot) > 96 * 96) {
                 finish(Component.translatable("autisnautics_npc.msg.target_gone"));
+                return;
+            }
+            if (!Protection.canAttack(bot, le)) {
+                finish(Component.translatable("autisnautics_npc.msg.target_protected", le.getDisplayName()));
                 return;
             }
             target = le;
@@ -144,7 +156,7 @@ public final class BotBrain {
     @Nullable
     private LivingEntity findThreat(Order o, @Nullable ServerPlayer owner) {
         return switch (o.type) {
-            case GUARD -> combat.findThreat(Vec3.atCenterOf(o.pos), o.radius + 4, owner);
+            case GUARD -> combat.findThreat(Ships.toWorld(bot.level(), Vec3.atCenterOf(o.pos)), o.radius + 4, owner);
             case FOLLOW -> combat.findThreat(owner != null ? owner.position() : bot.position(), 12, owner);
             case GATHER -> combat.findThreat(bot.position(), 8, owner);
             default -> combat.findThreat(bot.position(), 6, owner); // stay / goto: only what comes close
@@ -167,7 +179,7 @@ public final class BotBrain {
         double dy = Math.abs(bot.getY() - owner.getY());
         // a ledge above or a pit below the owner is not "next to" them, however close in 3D
         if (!following && (d > FOLLOW_START || dy >= FOLLOW_STOP && owner.onGround())) following = true;
-        if (following && d < FOLLOW_STOP && bot.onGround()) {
+        if (following && d < FOLLOW_STOP && (dy < 1.5 || !owner.onGround()) && bot.onGround()) {
             following = false;
             nav.stop();
         }
@@ -175,39 +187,58 @@ public final class BotBrain {
             Look.at(bot, owner.getX(), owner.getEyeY(), owner.getZ());
             return;
         }
-        BlockPos at = owner.blockPosition();
-        if (followAnchor == null || followAnchor.distSqr(at) > 9 || nav.state() == Navigator.State.FAILED || nav.state() == Navigator.State.ARRIVED) {
-            followAnchor = at;
-            nav.moveTo(Goal.feet(owner.getX(), owner.getY(), owner.getZ(), 2.5), at.asLong() ^ bot.tickCount);
+        Vec3 spot = standingSpot(owner);
+        if (spot != null) followSpot = spot;
+        if (followSpot == null) return;
+        if (nav.state() == Navigator.State.FAILED || nav.state() == Navigator.State.ARRIVED) {
+            if (++followRetry < (nav.state() == Navigator.State.FAILED ? 40 : 10)) return; // do not search every tick for what is not there
+            nav.invalidate();
         }
+        followRetry = 0;
+        nav.moveTo(Target.feet(followSpot, 2.0), owner.getId());
         nav.tick();
     }
 
+    /** Where the owner stands, on a ship or not; for one who jumps or flies, the ground below. Null if there is none. */
+    @Nullable
+    private Vec3 standingSpot(ServerPlayer owner) {
+        if (owner.onGround() || owner.isInWater() || owner.onClimbable() || Ships.under(owner) != null) return Ships.nativePos(owner);
+        Vec3 p = owner.position();
+        BlockHitResult hit = owner.level().clip(new ClipContext(p, p.add(0, -32, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, owner));
+        return hit.getType() == HitResult.Type.BLOCK ? hit.getLocation() : null;
+    }
+
     private void holdPosition(BlockPos pos, double slack) {
-        Vec3 c = Vec3.atBottomCenterOf(pos);
-        if (bot.position().distanceToSqr(c) <= slack * slack) {
-            if (nav.busy()) nav.stop();
+        Vec3 c = Vec3.atBottomCenterOf(pos); // of a ship's block, if the order was given on a ship
+        if (bot.position().distanceToSqr(Ships.toWorld(bot.level(), c)) <= slack * slack) {
+            if (nav.state() != Navigator.State.IDLE) nav.stop();
             return;
         }
-        Navigator.State s = nav.moveTo(Goal.feet(c.x, c.y, c.z, 0.6), pos.asLong());
+        if (retryTimer > 0) {
+            retryTimer--;
+            return;
+        }
+        Navigator.State s = nav.moveTo(Target.feet(c, 0.6), pos.asLong());
         if (s == Navigator.State.FAILED) {
             say(Component.translatable("autisnautics_npc.msg.cant_reach", pos.toShortString()));
             nav.stop();
+            retryTimer = 100;
+            return;
         }
+        if (s == Navigator.State.ARRIVED) nav.stop(); // and since pushed or carried off: go back
         nav.tick();
     }
 
     private void goTo(BlockPos pos) {
-        Vec3 c = Vec3.atBottomCenterOf(pos);
-        Navigator.State s = nav.moveTo(Goal.feet(c.x, c.y, c.z, 0.6), pos.asLong());
+        Navigator.State s = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(pos), 0.6), pos.asLong());
         if (s == Navigator.State.ARRIVED) {
             say(Component.translatable("autisnautics_npc.msg.arrived"));
-            accept(Order.stay(bot.blockPosition()));
+            accept(Order.stay(Ships.nativeBlock(bot)));
             return;
         }
         if (s == Navigator.State.FAILED) {
             say(Component.translatable("autisnautics_npc.msg.cant_reach", pos.toShortString()));
-            accept(Order.stay(bot.blockPosition()));
+            accept(Order.stay(Ships.nativeBlock(bot)));
             return;
         }
         nav.tick();

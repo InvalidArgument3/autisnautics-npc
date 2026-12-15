@@ -42,6 +42,7 @@
   "autisnautics_npc.msg.cant_reach": "I can't get to %s.",
   "autisnautics_npc.msg.arrived": "I'm there.",
   "autisnautics_npc.msg.target_gone": "Target's gone.",
+  "autisnautics_npc.msg.target_protected": "I'm not allowed to attack %s here.",
   "autisnautics_npc.msg.hungry": "I'm starving and have nothing to eat.",
   "autisnautics_npc.msg.unknown_block": "I don't know what %s is.",
   "autisnautics_npc.msg.gather_done": "Done: mined %s of %s.",

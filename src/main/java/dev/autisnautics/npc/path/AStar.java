@@ -14,6 +14,8 @@ public final class AStar {
     private static final int[] DZ4 = {0, 0, 1, -1};
     /** A partial path is only worth following if it gets meaningfully closer. */
     private static final double MIN_PARTIAL_IMPROVEMENT = Costs.WALK * 3;
+    /** How high a jump gets a player, a little less than the real 1.25. */
+    private static final double MAX_RISE = 1.2;
 
     // node storage, indexed by node id
     private int[] nx, ny, nz, parent, heapPos;
@@ -33,8 +35,8 @@ public final class AStar {
     private int maxNodes;
     private Status status = Status.IDLE;
     private int bestNode = -1;
-    private double bestH;
-    private double startH;
+    private double bestScore;
+    private double startScore;
     private int found = -1;
     private int expanded;
 
@@ -66,9 +68,9 @@ public final class AStar {
         this.found = -1;
         this.expanded = 0;
         int s = addNode(sx, sy, sz, -1, Move.START, 0);
-        startH = goal.heuristic(sx, sy, sz);
+        startScore = goal.remaining(sx, sy, sz);
         bestNode = s;
-        bestH = startH;
+        bestScore = startScore;
         status = Status.RUNNING;
     }
 
@@ -92,8 +94,10 @@ public final class AStar {
             }
             closed[cur] = true;
             expanded++;
-            double h = f[cur] - g[cur];
-            if (h < bestH) { bestH = h; bestNode = cur; }
+            if (move[cur] != Move.BRIDGE.ordinal()) { // the middle of a bridge to nowhere is no place to stop
+                double score = goal.remaining(nx[cur], ny[cur], nz[cur]) + g[cur] * 0.1;
+                if (score < bestScore) { bestScore = score; bestNode = cur; }
+            }
             expand(cur);
             if (expanded >= maxNodes) {
                 finishPartial();
@@ -104,7 +108,7 @@ public final class AStar {
     }
 
     private void finishPartial() {
-        if (bestNode > 0 && startH - bestH >= MIN_PARTIAL_IMPROVEMENT) {
+        if (bestNode > 0 && startScore - bestScore >= MIN_PARTIAL_IMPROVEMENT) {
             found = bestNode;
             status = Status.PARTIAL;
         } else {
@@ -147,7 +151,8 @@ public final class AStar {
         final byte below = placedBelow ? PathWorld.SOLID : w.type(x, y - 1, z);
         final boolean inWater = feet == PathWorld.WATER;
         final boolean onClimb = feet == PathWorld.CLIMB;
-        final boolean solidBelow = below == PathWorld.SOLID;
+        final boolean solidBelow = PathWorld.solid(below);
+        final double floor = floorOffset(feet, below);
         final double base = g[cur];
 
         for (int d = 0; d < 4; d++) {
@@ -160,21 +165,26 @@ public final class AStar {
                 byte tBelow = w.type(tx, y - 1, tz);
                 double stepCost = (inWater || tFeet == PathWorld.WATER) ? Costs.SWIM : Costs.WALK;
                 if (tFeet == PathWorld.DOOR) stepCost += Costs.DOOR;
-                if (supports(tBelow) || tFeet == PathWorld.WATER || tFeet == PathWorld.CLIMB) {
-                    open(tx, y, tz, cur, inWater || tFeet == PathWorld.WATER ? Move.SWIM : Move.WALK, base + stepCost + clear);
+                if (supports(tBelow) || PathWorld.selfSupporting(tFeet)) {
+                    if (floorOffset(tFeet, tBelow) - floor <= MAX_RISE) {
+                        open(tx, y, tz, cur, inWater || tFeet == PathWorld.WATER ? Move.SWIM : Move.WALK, base + stepCost + clear);
+                    }
                 } else if (tBelow == PathWorld.AIR || tBelow == PathWorld.WATER) {
-                    if (solidBelow && w.canPlace() && clear == 0 && tBelow == PathWorld.AIR) {
+                    if (solidBelow && w.canPlace() && clear == 0 && tBelow == PathWorld.AIR && w.canPlace(tx, y - 1, tz)) {
                         open(tx, y, tz, cur, Move.BRIDGE, base + stepCost + Costs.PLACE);
                     }
-                    if (clear == 0) fall(cur, tx, y, tz, base + stepCost);
+                    fall(cur, tx, y, tz, base + stepCost + clear);
                 }
             }
 
             // jump up one block (also climbing out of water onto a ledge)
-            if (w.type(tx, y, tz) == PathWorld.SOLID) {
+            byte step = w.type(tx, y, tz);
+            if (PathWorld.solid(step) && 1 + floorOffset(w.type(tx, y + 1, tz), step) - floor <= MAX_RISE) {
                 double up = clearCost(x, y + 2, z) + clearCost(tx, y + 1, tz) + clearCost(tx, y + 2, tz);
                 if (up < PathWorld.INF) open(tx, y + 1, tz, cur, Move.ASCEND, base + Costs.JUMP_UP + up);
             }
+
+            if (solidBelow && !inWater && !onClimb && feet != PathWorld.DOOR) parkour(cur, x, y, z, DX4[d], DZ4[d], floor, base);
         }
 
         // diagonals: only when both corner columns are open, never breaking
@@ -182,7 +192,8 @@ public final class AStar {
             for (int dx = -1; dx <= 1; dx += 2) {
                 for (int dz = -1; dz <= 1; dz += 2) {
                     int tx = x + dx, tz = z + dz;
-                    if (open2(x + dx, y, z) && open2(x, y, z + dz) && open2(tx, y, tz) && supports(w.type(tx, y - 1, tz))) {
+                    if (open2(x + dx, y, z) && open2(x, y, z + dz) && open2(tx, y, tz)
+                        && (supports(w.type(tx, y - 1, tz)) || w.type(tx, y, tz) == PathWorld.LOW)) {
                         open(tx, y, tz, cur, Move.DIAGONAL, base + Costs.DIAGONAL);
                     }
                 }
@@ -197,60 +208,138 @@ public final class AStar {
                 if (onClimb) open(x, y + 1, z, cur, Move.CLIMB_UP, base + Costs.LADDER + c);
                 else open(x, y + 1, z, cur, Move.SWIM, base + Costs.SWIM + c);
             }
-        } else if (solidBelow && w.canPlace() && feet == PathWorld.AIR) {
+        } else if (below == PathWorld.SOLID && w.canPlace() && feet == PathWorld.AIR && w.canPlace(x, y, z)) {
             double c = clearCost(x, y + 2, z);
             if (c < PathWorld.INF) open(x, y + 1, z, cur, Move.PILLAR, base + Costs.JUMP_UP + Costs.PLACE + c);
         }
 
         // down: ladder, water, or dig the block under the feet
         if (onClimb || inWater || below == PathWorld.CLIMB || below == PathWorld.WATER) {
-            if (PathWorld.passable(below)) {
+            if (PathWorld.passable(below) && below != PathWorld.DOOR) {
                 open(x, y - 1, z, cur, below == PathWorld.WATER || inWater ? Move.SWIM : Move.CLIMB_DOWN, base + Costs.LADDER);
             }
         } else if (solidBelow) {
             float bt = w.breakTicks(x, y - 1, z);
-            byte under = w.type(x, y - 2, z);
-            if (bt < PathWorld.INF && supports(under)) {
-                open(x, y - 1, z, cur, Move.DIG_DOWN, base + bt + Costs.BREAK_OVERHEAD + Costs.fall(1));
+            if (bt < PathWorld.INF) digDown(cur, x, y, z, base + bt + Costs.BREAK_OVERHEAD);
+        }
+    }
+
+    /** Break the block under the feet and drop, at most the safe distance, onto what is below it. */
+    private void digDown(int cur, int x, int y, int z, double cost) {
+        final PathWorld w = world;
+        for (int d = 1; d <= Costs.MAX_FALL; d++) {
+            byte under = w.type(x, y - d - 1, z);
+            if (supports(under) || d > 1 && PathWorld.selfSupporting(w.type(x, y - d, z))) {
+                open(x, y - d, z, cur, Move.DIG_DOWN, cost + Costs.fall(d));
+                return;
             }
+            if (under != PathWorld.AIR) return;
         }
     }
 
     /** Walk off an edge into column (tx,tz) at height y and drop to the first support. */
     private void fall(int cur, int tx, int y, int tz, double cost) {
         final PathWorld w = world;
+        final int max = w.maxFall();
         for (int d = 1; d <= Costs.MAX_FALL_INTO_WATER; d++) {
             int ty = y - d;
             byte t = w.type(tx, ty, tz);
             if (t == PathWorld.WATER) {
-                open(tx, ty, tz, cur, Move.FALL, cost + Costs.fall(d));
+                open(tx, ty, tz, cur, Move.FALL, cost + 2.0 + d * 1.5);
                 return;
             }
-            if (!PathWorld.passable(t)) return; // hit something solid/dangerous with no landing found
+            if (!PathWorld.passable(t) || t == PathWorld.DOOR) return; // hit something with no landing on it
             byte under = w.type(tx, ty - 1, tz);
-            if (supports(under) || t == PathWorld.CLIMB) {
-                if (d <= Costs.MAX_FALL || t == PathWorld.CLIMB) open(tx, ty, tz, cur, Move.FALL, cost + Costs.fall(d));
+            if (supports(under) || PathWorld.selfSupporting(t)) {
+                if (d <= max || t == PathWorld.CLIMB) open(tx, ty, tz, cur, Move.FALL, cost + Costs.fall(t == PathWorld.CLIMB ? Math.min(d, Costs.MAX_FALL) : d));
                 return;
             }
-            if (under == PathWorld.DANGER || under == PathWorld.UNLOADED) return;
-            if (d >= Costs.MAX_FALL && under != PathWorld.AIR && under != PathWorld.WATER) return;
+            if (under != PathWorld.AIR && under != PathWorld.WATER && !PathWorld.selfSupporting(under)) return;
         }
     }
 
+    /**
+     * Sprint-jump over a gap of one to three blocks in a straight line, landing level, one up, or up to two
+     * down. Every cell the body passes through must be empty, including the one above the head.
+     */
+    private void parkour(int cur, int x, int y, int z, int dx, int dz, double floor, double base) {
+        final PathWorld w = world;
+        if (!air(x + dx, y - 1, z + dz) || !clear3(x + dx, y, z + dz)) return; // no gap here, or it is blocked
+        if (!w.canParkour() || !air(x, y + 2, z)) return;
+        double risk = risk(x + dx, y - 1, z + dz);
+        for (int k = 2; k <= Costs.MAX_JUMP; k++) {
+            int tx = x + dx * k, tz = z + dz * k;
+            if (risk == PathWorld.INF) return;
+            double cost = base + Costs.JUMP_UP + (k - 1) * Costs.WALK + Costs.PARKOUR + risk * (k - 1);
+            byte feet = w.type(tx, y, tz);
+            if (PathWorld.solid(feet)) {
+                if (k < Costs.MAX_JUMP && 1 + floorOffset(w.type(tx, y + 1, tz), feet) - floor <= 1.05 && clear3(tx, y + 1, tz)) {
+                    open(tx, y + 1, tz, cur, Move.PARKOUR, cost + 2);
+                }
+                return;
+            }
+            if (!clear3(tx, y, tz)) return;
+            byte below = w.type(tx, y - 1, tz);
+            if (supports(below) || feet == PathWorld.LOW) {
+                if (floorOffset(feet, below) - floor <= 0.6) open(tx, y, tz, cur, Move.PARKOUR, cost);
+                return;
+            }
+            if (below != PathWorld.AIR) return;
+            for (int d = 1; d <= 2; d++) {
+                byte under = w.type(tx, y - d - 1, tz);
+                if (PathWorld.solid(under)) {
+                    open(tx, y - d, tz, cur, Move.PARKOUR, cost + d);
+                    break;
+                }
+                if (under != PathWorld.AIR) break;
+            }
+            risk = Math.max(risk, risk(tx, y - 1, tz));
+        }
+    }
+
+    /** What missing a jump would mean: nothing much, a nasty fall, or (INF) lava and the like. */
+    private double risk(int x, int y, int z) {
+        for (int d = 0; d < 6; d++) {
+            byte t = world.type(x, y - d, z);
+            if (t == PathWorld.DANGER) return PathWorld.INF;
+            if (t != PathWorld.AIR) return d < 4 || t == PathWorld.WATER ? 0 : 3;
+        }
+        return 6;
+    }
+
+    private boolean air(int x, int y, int z) {
+        return world.type(x, y, z) == PathWorld.AIR;
+    }
+
+    private boolean clear3(int x, int y, int z) {
+        byte t = world.type(x, y, z);
+        return (t == PathWorld.AIR || t == PathWorld.LOW) && air(x, y + 1, z) && air(x, y + 2, z);
+    }
+
     private static boolean supports(byte t) {
-        return t == PathWorld.SOLID || t == PathWorld.CLIMB || t == PathWorld.WATER;
+        return PathWorld.solid(t) || t == PathWorld.CLIMB || t == PathWorld.WATER;
+    }
+
+    /** Where the floor really is, relative to the bottom of the feet cell. */
+    private static double floorOffset(byte feet, byte below) {
+        return switch (feet) {
+            case PathWorld.LOW -> 0.15;
+            case PathWorld.RAISED -> 0.5;
+            case PathWorld.WATER, PathWorld.CLIMB -> 0;
+            default -> below == PathWorld.SLAB ? -0.5 : 0;
+        };
     }
 
     private boolean open2(int x, int y, int z) {
         byte a = world.type(x, y, z), b = world.type(x, y + 1, z);
-        return (a == PathWorld.AIR || a == PathWorld.CLIMB) && (b == PathWorld.AIR || b == PathWorld.CLIMB);
+        return (a == PathWorld.AIR || a == PathWorld.CLIMB || a == PathWorld.LOW) && (b == PathWorld.AIR || b == PathWorld.CLIMB);
     }
 
     /** 0 if the body can pass, break ticks if it can be mined, INF otherwise. */
     private double clearCost(int x, int y, int z) {
         byte t = world.type(x, y, z);
         if (PathWorld.passable(t)) return 0;
-        if (t == PathWorld.SOLID || t == PathWorld.TALL) {
+        if (PathWorld.solid(t) || t == PathWorld.TALL) {
             float b = world.breakTicks(x, y, z);
             return b < PathWorld.INF ? b + Costs.BREAK_OVERHEAD : PathWorld.INF;
         }
@@ -263,6 +352,7 @@ public final class AStar {
         if (feet == PathWorld.DANGER || feet == PathWorld.UNLOADED) return;
         byte below = world.type(x, y - 1, z);
         if (below == PathWorld.DANGER && feet != PathWorld.WATER) return;
+        if (feet == PathWorld.RAISED && !PathWorld.passable(world.type(x, y + 2, z))) return; // head would not fit
         long key = pack(x, y, z);
         int id = index.get(key);
         if (id < 0) {

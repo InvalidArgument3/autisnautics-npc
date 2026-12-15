@@ -5,7 +5,10 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "ChunkMapMixin",
+    "ListPlayersCommandMixin",
+    "MinecraftServerMixin",
     "PlayerAdvancementsMixin",
+    "PlayerInfoPacketMixin",
     "PlayerListMixin",
     "SleepStatusMixin"
   ],

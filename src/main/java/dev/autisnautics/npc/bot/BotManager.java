@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.ai.PathService;
+import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -334,7 +335,11 @@ public final class BotManager {
         if (d <= 0) return true;
         ServerLevel level = server.getLevel(r.dimension);
         // wake a bit closer than we sleep, so a player on the border does not flip it every second
-        return level != null && realPlayerNear(level, Vec3.atCenterOf(r.lastPos), d * 3 / 4);
+        if (level == null) return false;
+        if (realPlayerNear(level, Vec3.atCenterOf(r.lastPos), d * 3 / 4)) return true;
+        // told to stay on a ship: the ship may have moved on since the bot fell asleep
+        return r.order.pos != null && Ships.at(level, r.order.pos) != null
+            && realPlayerNear(level, Ships.toWorld(level, Vec3.atCenterOf(r.order.pos)), d * 3 / 4);
     }
 
     private static boolean realPlayerNear(ServerLevel level, Vec3 pos, double dist) {

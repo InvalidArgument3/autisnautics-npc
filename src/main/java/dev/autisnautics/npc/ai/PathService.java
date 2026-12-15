@@ -6,6 +6,9 @@ import dev.autisnautics.npc.path.AStar;
 import dev.autisnautics.npc.path.Goal;
 import dev.autisnautics.npc.path.Path;
 
+import dev.ryanhcode.sable.companion.SubLevelAccess;
+import net.minecraft.world.phys.Vec3;
+
 import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 
@@ -20,14 +23,16 @@ public final class PathService {
     public static final class Request {
         final BotPlayer bot;
         final Goal goal;
+        @Nullable final SubLevelAccess frame;
+        final Vec3 goalInWorld;
         final int sx, sy, sz;
         final boolean allowBreak, allowPlace;
         @Nullable Path result;
         boolean done, cancelled;
         int slot = -1;
 
-        Request(BotPlayer bot, Goal goal, int sx, int sy, int sz, boolean allowBreak, boolean allowPlace) {
-            this.bot = bot; this.goal = goal; this.sx = sx; this.sy = sy; this.sz = sz;
+        Request(BotPlayer bot, Goal goal, @Nullable SubLevelAccess frame, Vec3 goalInWorld, int sx, int sy, int sz, boolean allowBreak, boolean allowPlace) {
+            this.bot = bot; this.goal = goal; this.frame = frame; this.goalInWorld = goalInWorld; this.sx = sx; this.sy = sy; this.sz = sz;
             this.allowBreak = allowBreak; this.allowPlace = allowPlace;
         }
 
@@ -47,9 +52,15 @@ public final class PathService {
         }
     }
 
-    public Request submit(BotPlayer bot, Goal goal, int sx, int sy, int sz, boolean allowBreak, boolean allowPlace) {
+    /**
+     * Queue a search, replacing the bot's previous one.
+     *
+     * @param frame the ship whose plot coordinates the goal and start are in, null for the world
+     */
+    public Request submit(BotPlayer bot, Goal goal, @Nullable SubLevelAccess frame, Vec3 goalInWorld, int sx, int sy, int sz,
+                          boolean allowBreak, boolean allowPlace) {
         cancel(bot);
-        Request r = new Request(bot, goal, sx, sy, sz, allowBreak, allowPlace);
+        Request r = new Request(bot, goal, frame, goalInWorld, sx, sy, sz, allowBreak, allowPlace);
         queue.add(r);
         return r;
     }
@@ -109,7 +120,7 @@ public final class PathService {
             r = queue.poll();
         } while (r != null && (r.cancelled || r.bot.isRemoved()));
         if (r == null) return;
-        worlds[i].reset(r.bot.serverLevel(), r.bot, r.allowBreak, r.allowPlace);
+        worlds[i].reset(r.bot, r.frame, r.goalInWorld, r.allowBreak, r.allowPlace);
         searches[i].start(worlds[i], r.goal, r.sx, r.sy, r.sz, NpcConfig.PATH_MAX_NODES.get());
         r.slot = i;
         active[i] = r;

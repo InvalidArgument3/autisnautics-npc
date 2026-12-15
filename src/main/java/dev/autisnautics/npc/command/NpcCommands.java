@@ -14,6 +14,7 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.compat.Ships;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -85,9 +86,9 @@ public final class NpcCommands {
                 return 1;
             }))
             .then(bots("follow", c -> order(c, b -> Order.follow())))
-            .then(bots("stay", c -> order(c, b -> Order.stay(b.blockPosition()))))
+            .then(bots("stay", c -> order(c, b -> Order.stay(Ships.nativeBlock(b)))))
             .then(bots("come", c -> {
-                BlockPos here = BlockPos.containing(c.getSource().getPosition());
+                BlockPos here = here(c);
                 return order(c, b -> Order.goTo(here));
             }))
             .then(Commands.literal("goto").then(botArg().then(Commands.argument("pos", BlockPosArgument.blockPos())
@@ -97,7 +98,7 @@ public final class NpcCommands {
                 }))))
             .then(Commands.literal("guard").then(botArg()
                 .executes(c -> {
-                    BlockPos here = BlockPos.containing(c.getSource().getPosition());
+                    BlockPos here = here(c);
                     return order(c, b -> Order.guard(here, 8));
                 })
                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
@@ -133,10 +134,16 @@ public final class NpcCommands {
                     .executes(c -> gather(c, arg, tag, IntegerArgumentType.getInteger(c, "radius"), IntegerArgumentType.getInteger(c, "count")))));
     }
 
+    /** Where the command's source stands; on a ship, the spot on the ship. */
+    private static BlockPos here(CommandContext<CommandSourceStack> c) {
+        Entity e = c.getSource().getEntity();
+        return e != null && e.position().equals(c.getSource().getPosition()) ? Ships.nativeBlock(e) : BlockPos.containing(c.getSource().getPosition());
+    }
+
     private static int gather(CommandContext<CommandSourceStack> c, String arg, boolean tag, int radius, int count) throws CommandSyntaxException {
         String spec = (tag ? "#" : "") + ResourceLocationArgument.getId(c, arg);
         if (Gatherer.parse(spec) == null) throw BAD_BLOCK.create();
-        return order(c, b -> Order.gather(spec, b.blockPosition(), radius, count));
+        return order(c, b -> Order.gather(spec, Ships.nativeBlock(b), radius, count));
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> botArg() {

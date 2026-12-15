@@ -1,0 +1,55 @@
+package dev.autisnautics.npc.compat;
+
+import dev.autisnautics.npc.bot.BotPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+
+import javax.annotation.Nullable;
+
+/**
+ * What land protection lets a bot do, asked before it tries. The protection mod still enforces its own rules
+ * when the bot acts; asking first is what keeps the pathfinder, gatherer and fighter from picking things they
+ * would only be refused.
+ */
+public final class Protection {
+    public interface Rules {
+        /** True when nothing in the chunk is off limits for the bot (the common case, answered once per chunk). */
+        boolean fullAccess(BotPlayer bot, int chunkX, int chunkZ);
+        boolean canBreak(BotPlayer bot, BlockPos pos);
+        boolean canPlace(BotPlayer bot, BlockPos pos);
+        boolean canUse(BotPlayer bot, BlockPos pos);
+        boolean canAttack(BotPlayer bot, Entity target);
+    }
+
+    @Nullable private static Rules rules;
+
+    private Protection() {}
+
+    static void install(Rules r) {
+        rules = r;
+    }
+
+    public static boolean active() {
+        return rules != null;
+    }
+
+    public static boolean fullAccess(BotPlayer bot, int chunkX, int chunkZ) {
+        return rules == null || rules.fullAccess(bot, chunkX, chunkZ);
+    }
+
+    public static boolean canBreak(BotPlayer bot, BlockPos pos) {
+        return rules == null || rules.canBreak(bot, pos);
+    }
+
+    public static boolean canPlace(BotPlayer bot, BlockPos pos) {
+        return rules == null || rules.canPlace(bot, pos);
+    }
+
+    public static boolean canUse(BotPlayer bot, BlockPos pos) {
+        return rules == null || rules.canUse(bot, pos);
+    }
+
+    public static boolean canAttack(BotPlayer bot, Entity target) {
+        return rules == null || rules.canAttack(bot, target);
+    }
+}
