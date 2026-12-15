@@ -77,7 +77,7 @@ Skills under the brain:
 - `Combat`: melee with the best weapon in inventory; looks at the target, waits for full attack charge, jump-crits, retargets whoever hit it, its owner or anyone in the owner's party. Threats: anything `Enemy`, mobs targeting one of those, players who just hurt one of them (if PvP is on and claims allow it); neutral mobs and tamed animals are left alone.
 - `Gatherer`: finds the nearest matching block (a worker looks through snapshots and names the best eight, the server thread takes the first that is still there and allowed), paths to it, mines it, collects drops; repeats until count/radius exhausted or inventory full.
 - `Crafter`: carries out a craft plan (below). `Hauler`: deposits to and withdraws from any container a player can open and shift-click, with the backpack's contents included.
-- `Breath`: floats when there is nothing else to do, surfaces when air runs low, and looks for the nearest air pocket under a roof.
+- `Breath`: floats when there is nothing else to do, turns back for air while there is still enough of it for the way, and looks for the nearest air pocket under a roof, or else goes back to where it last breathed.
 - `InventoryHelper`: best tool/weapon/food/scaffold block, slot selection.
 
 ### Crafting on request
@@ -129,7 +129,7 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 - Parkour: sprint jumps over gaps, only where the landing and the flight path are clear.
 - Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. The bot digs or drops down to a target below it instead of bridging in the air.
 
-- Water: the bot climbs out onto banks up to 2 above the surface, by jumping, digging a step or placing a block.
+- Water: the bot climbs out onto banks up to 2 above the surface, by jumping, digging a step or placing a block. It dives for what lies at the bottom, one breath at a time, and gives a block up after two dives without success.
 - Failed steps: a step that keeps failing (a jump once, most others twice) is left out of that bot's searches for 30 seconds, so it finds another way instead of repeating it.
 
 ### Moving frames (Sable)
@@ -231,6 +231,8 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 - Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
 
 ## 8. Roadmap
+
+What is left is planned task by task in [handoff.md](handoff.md).
 
 - **Phase 0** (done): design, this document, scaffold, pathfinder core with tests.
 - **Phase 1 MVP** (done): hire (item + op command), ownership, staff + commands (follow, stay, come, goto, guard, attack, gather), pathfinder with walk/jump/swim/ladder/break/tower/bridge, melee, gather (mine/chop), full inventory + give/take, persistence, sleep/wake cost model, gametests.
