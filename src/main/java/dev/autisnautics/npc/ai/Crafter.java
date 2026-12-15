@@ -78,6 +78,7 @@ public final class Crafter {
     private int made, wait, stalls;
     @Nullable private BlockPos station;
     private boolean searched, goingBack, wentBack;
+    @Nullable private BlockPos land, back; // where it last stood on dry ground; where it goes back to
     private int loaded, smelted;   // smelt: in the furnace now, taken out so far
     private int smeltTicks;
 
@@ -104,6 +105,7 @@ public final class Crafter {
         asked = null;
         plan = null;
         replans = 0;
+        land = null;
         announced = false;
         report = null;
         bannedRecipes.clear();
@@ -119,6 +121,7 @@ public final class Crafter {
         station = null;
         searched = false;
         goingBack = false;
+        back = null;
         wentBack = false;
         loaded = 0;
         smelted = 0;
@@ -128,6 +131,7 @@ public final class Crafter {
     }
 
     void tick(Order o) {
+        if (bot.onGround() && !bot.isInWater()) land = Ships.nativeBlock(bot);
         switch (phase) {
             case SURVEY -> {
                 if (o.count > 0 && o.progress >= o.count) {
@@ -361,9 +365,11 @@ public final class Crafter {
             if (p != null && Protection.canUse(bot, p) && (s == Station.TABLE || empty(p))) station = p;
         }
         if (goingBack) { // no room where it is (a shaft, under water): try where it was asked
-            Navigator.State st = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(o.pos), 3), o.pos.asLong());
+            if (back == null) back = land != null && bot.level().isLoaded(o.pos) && !bot.level().getFluidState(o.pos).isEmpty() ? land : o.pos;
+            Navigator.State st = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(back), back == land ? 0.9 : 3), back.asLong());
             if (st == Navigator.State.ARRIVED || st == Navigator.State.FAILED) {
                 goingBack = false;
+                back = null;
                 nav.stop();
                 stalls = 0;
             } else {
@@ -376,7 +382,7 @@ public final class Crafter {
                 goingBack = wentBack = true;
                 return false;
             }
-            if (bot.onGround() && --wait <= 0) {
+            if ((bot.onGround() || bot.isInWater()) && --wait <= 0) { // afloat there is no place either, but it must not wait for ground
                 wait = 10;
                 station = putDown(o, b);
                 if (station == null && ++stalls > 3) {

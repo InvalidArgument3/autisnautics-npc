@@ -649,7 +649,7 @@ Not planned. Take one on only if the owner asks.
 | Names of some missing Create parts in the craft report do not help | `craft/Plan` |
 | A used backpack is not taken as an ingredient | `ai/Crafter` |
 | Climbing out of a deep mine takes about a second a block | `path/Costs`, PILLAR in `ai/Navigator` |
-| Under water a bot works one breath at a time and gives a block up after two dives; it does not use doors, potions or conduits for air, and the path finder does not know about air | `ai/Breath`, `MAX_DIVES` in `ai/Gatherer` |
+| Under water a bot works one breath at a time and gives a block up after two dives; it does not use doors, potions or conduits for air, and the path finder does not know about air. Deep flooded caves still drown a bot now and then | `ai/Breath`, `MAX_DIVES` in `ai/Gatherer` |
 | FTB Teams cannot mark enemies | `compat/FtbTeams` |
 | Accessories' slots have no names in the give/take screen | `menu/BotInventoryMenu` |
 | `/npc party join` when an officer, not the owner, invites: not tested | `compat/FtbTeams` |

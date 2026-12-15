@@ -215,6 +215,45 @@ public final class NpcGameTests {
         });
     }
 
+    private static BotPlayer craftsAfloat(GameTestHelper h) {
+        pool(h, false);
+        BotPlayer bot = spawn(h, 2, 11, 3);
+        for (ItemStack s : List.of(new ItemStack(Items.CRAFTING_TABLE), new ItemStack(Items.OAK_PLANKS, 3), new ItemStack(Items.STICK, 2))) bot.getInventory().add(s);
+        return bot;
+    }
+
+    private static void floatAway(GameTestHelper h, BotPlayer bot) {
+        BlockPos p = h.absolutePos(new BlockPos(14, 10, 3));
+        bot.teleportTo(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
+    }
+
+    private static Order craftAfloat(GameTestHelper h, BotPlayer bot) {
+        return Order.craft("minecraft:wooden_pickaxe", 1, h.absolutePos(new BlockPos(12, 10, 3)), 12, Order.stay(bot.blockPosition()));
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_craft_afloat")
+    public static void swimsAshoreToCraft(GameTestHelper h) {
+        BotPlayer bot = craftsAfloat(h);
+        bot.brain.accept(craftAfloat(h, bot));
+        h.runAfterDelay(1, () -> floatAway(h, bot));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.WOODEN_PICKAXE) == 1, "bot at " + h.relativePos(bot.blockPosition()));
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_craft_adrift")
+    public static void craftsFromTheWaterWhenItCannotGetOut(GameTestHelper h) {
+        BotPlayer bot = craftsAfloat(h);
+        fill(h, 4, 11, 1, 4, 12, 5, Blocks.BARRIER); // no way ashore
+        floatAway(h, bot);
+        bot.brain.accept(craftAfloat(h, bot));
+        h.succeedWhen(() -> {
+            h.assertTrue(bot.record.order.type == Order.Type.STAY && count(bot, Items.WOODEN_PICKAXE) == 1, "still at it"); // the table goes on the rim
+            done(bot);
+        });
+    }
+
     @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_swim")
     public static void swimsAcross(GameTestHelper h) {
         lane(h, 0, 20, 3);
