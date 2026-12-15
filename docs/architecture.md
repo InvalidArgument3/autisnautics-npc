@@ -33,7 +33,8 @@ is explicitly treated as "not a real player" by many mods (they skip it). We wan
 | Chunk loading | Bots do **not** load view-distance chunks like a player and do not drive mob spawning. An awake, working bot holds a small chunk ticket (`ticketRadius`, default 3 → 3x3 chunks). | `ChunkMapMixin`, `BotManager` |
 | Ticking when far away | A bot is either **awake** (a `BotPlayer` in the world) or **asleep** (only its `BotRecord` + playerdata file; costs nothing). Idle bots (stay, or follow with the owner far away) sleep when no real player is within `idleSleepDistance` (128), and all of a player's bots sleep while the owner is offline (`sleepWhenOwnerOffline`). They wake when a player comes near / the owner logs in. | `BotManager` |
 | Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns next to its owner after `respawnDelayTicks`. **Owner decision pending** (open question 3). | `BotManager.respawn` |
-| Ownership | Each bot has one owner UUID; only the owner commands it, opens its inventory or dismisses it. Ops can list all bots. | `BotRecord.isOwner` |
+| Ownership | Each bot has one owner UUID; only the owner commands it, opens its inventory or dismisses it. Ops (permission 2, including the console) can list and command any bot by name. | `BotRecord.isOwner`, `NpcCommands.resolve` |
+| Client-mod checks and kicks | A bot has no client, so it claims every network channel (`hasChannel` is always true; whatever mods then send it is dropped) and ignores kicks while the server runs. Found on the full pack: Aeronautics Player Tilt kicks any player that doesn't negotiate its channel, which kicked bots every second. Vanilla `/kick` therefore doesn't remove a bot; use `/npc dismiss`. Kicks during shutdown still save the bot and put it to sleep. | `BotPacketListener` |
 | Limit | `maxBotsPerPlayer` (default 4). | `NpcConfig` |
 
 ### Persistence
@@ -77,7 +78,7 @@ Planned (core, after MVP): moving-frame pathing on Sable ships (path in ship-loc
 
 ## 4. Command item, commands, hiring
 
-- **Hiring Contract** (`hire_contract`, craftable shapeless: paper + gold ingot + 3 emeralds). Right-click to hire a bot owned by you; rename the contract in an anvil to name the bot. Op command: `/npc hire <name> [skin] [alwaysActive]`.
+- **Hiring Contract** (`hire_contract`, craftable shapeless: paper + gold ingot + 3 emeralds). Right-click to hire a bot owned by you; rename the contract in an anvil to name the bot. Op commands: `/npc hire <name> [skin] [alwaysActive]` (you become the owner), and `/npc spawn <owner> <name> <pos>` (console/admin: hires for a named, possibly offline owner; the bot stays awake).
 - **Command Staff** (`command_staff`, Warhost/AW2 command-baton UX): right-click your bots to (de)select them; sneak + right-click cycles mode (Follow, Stay, Move, Guard, Attack, Gather, Clear selection); right-click a block or creature (up to 64 blocks away, like AW2's baton ray-trace) gives the order to the selection, or to all your awake bots within 64 blocks if none are selected. Move/Guard spread several bots on a square spiral around the clicked block (the start of formations). Feedback on the action bar.
 - **Commands** (owner-only per bot; `all` targets every bot you own): `/npc list | info | follow | stay | come | goto <pos> | guard [pos] [radius] | attack <entity> | gather [tag] <block> [radius] [count] | inventory | dismiss`.
 - **Inventory**: right-click the bot with an empty hand (or `/npc inventory`) opens a chest-style view of its full 36 slots + 4 armour + offhand; take and give items like a chest. Bots also pick up items like players.
@@ -103,14 +104,20 @@ that is our reference:
 Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or-later from the first commit
 (`LICENSE`), so there is no conflict. No Baritone code is used.
 
-## 6. Server cost rules (hot paths)
+## 6. Pack compatibility notes (from the full Autisnautics boot)
+
+- The jar loads with the full pack on a dedicated server with no errors or warnings from this mod (409 mods; the 41 client-only mods in the client instance must be left out of a dedicated server, e.g. Sodium, Iris, IAS, Better Clouds, TeamsOffline, Certain Questing Additions).
+- Bots are treated as players by other mods, which is the goal. Seen in the full-pack log: EnigmaticLegacy grants starter gear, Sable starts its player authentication, OPAC refreshes forceload tickets, Artifacts sends configs, iPortal logs a player login.
+- Before bots claimed every channel, EMI warned "can't send EMI packet ... missing the channel" on each bot login; with the claim it is silent.
+
+## 7. Server cost rules (hot paths)
 
 - Sleeping bots cost nothing; awake idle bots run a few comparisons per tick.
 - Threat scans every 10 ticks, block scans spread over ticks (4 chunk sections per tick, palette pre-check).
 - Pathfinding budgeted globally (above). No per-tick allocation in the brain, navigator or A*.
 - Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
 
-## 7. Roadmap
+## 8. Roadmap
 
 - **Phase 0** (done): design, this document, scaffold, pathfinder core with tests.
 - **Phase 1 MVP** (done): hire (item + op command), ownership, staff + commands (follow, stay, come, goto, guard, attack, gather), pathfinder with walk/jump/swim/ladder/break/tower/bridge, melee, gather (mine/chop), full inventory + give/take, persistence, sleep/wake cost model, gametests.

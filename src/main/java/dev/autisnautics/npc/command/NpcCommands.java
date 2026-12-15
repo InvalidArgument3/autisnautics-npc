@@ -65,6 +65,11 @@ public final class NpcCommands {
                         .executes(c -> hire(c, StringArgumentType.getString(c, "skin"), false))
                         .then(Commands.argument("alwaysActive", BoolArgumentType.bool())
                             .executes(c -> hire(c, StringArgumentType.getString(c, "skin"), BoolArgumentType.getBool(c, "alwaysActive")))))))
+            .then(Commands.literal("spawn").requires(s -> s.hasPermission(2)) // console/admin: hire on behalf of a named owner
+                .then(Commands.argument("owner", StringArgumentType.word())
+                    .then(Commands.argument("name", StringArgumentType.word())
+                        .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                            .executes(NpcCommands::spawn)))))
             .then(Commands.literal("list").executes(NpcCommands::list))
             .then(bots("dismiss", c -> {
                 List<BotRecord> bots = resolve(c, false);
@@ -188,6 +193,26 @@ public final class NpcCommands {
             return 0;
         }
         BotManager.get().hire(p.getUUID(), p.getGameProfile().getName(), name, p.serverLevel(), p.position(), skin, alwaysActive);
+        return reply(c, Component.translatable("autisnautics_npc.msg.hired", name));
+    }
+
+    private static int spawn(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        String ownerName = StringArgumentType.getString(c, "owner");
+        String name = StringArgumentType.getString(c, "name");
+        BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+        Component err = BotManager.get().validateNewName(name);
+        if (err != null) {
+            c.getSource().sendFailure(err);
+            return 0;
+        }
+        var server = c.getSource().getServer();
+        ServerPlayer online = server.getPlayerList().getPlayerByName(ownerName);
+        java.util.UUID owner = online != null ? online.getUUID()
+            : server.getProfileCache() != null && server.getProfileCache().get(ownerName).isPresent()
+                ? server.getProfileCache().get(ownerName).get().getId()
+                : net.minecraft.core.UUIDUtil.createOfflinePlayerUUID(ownerName);
+        // the owner may be offline, so keep the bot awake: this is for admins and headless tests
+        BotManager.get().hire(owner, ownerName, name, c.getSource().getLevel(), net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), null, true);
         return reply(c, Component.translatable("autisnautics_npc.msg.hired", name));
     }
 
