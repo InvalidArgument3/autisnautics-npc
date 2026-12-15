@@ -72,6 +72,20 @@ public final class Ships {
         return toWorld(at(level, pos), pos);
     }
 
+    /** How far the part of the ship at this point of the world moved in the last tick. */
+    public static Vec3 motion(@Nullable SubLevelAccess ship, Vec3 world) {
+        if (ship == null) return Vec3.ZERO;
+        return ship.logicalPose().transformPosition(ship.lastPose().transformPositionInverse(world)).subtract(world);
+    }
+
+    /** Whether the ship moves or turns noticeably (faster than about 0.4 blocks per second at its middle or edge). */
+    public static boolean moving(@Nullable SubLevelAccess ship) {
+        if (ship == null) return false;
+        var b = ship.boundingBox();
+        return motion(ship, new Vec3(b.minX(), b.minY(), b.minZ())).lengthSqr() > 4.0e-4
+            || motion(ship, new Vec3(b.maxX(), b.maxY(), b.maxZ())).lengthSqr() > 4.0e-4;
+    }
+
     /** The entity's feet: in plot coordinates if it is on a ship, else in the world. */
     public static Vec3 nativePos(Entity e) {
         return toLocal(under(e), e.position());

@@ -30,7 +30,10 @@ public record Target(Vec3 pos, double range, boolean reach) {
         return own == frame ? pos : Ships.toLocal(frame, Ships.toWorld(own, pos));
     }
 
-    Goal goal(Vec3 p) {
-        return reach ? Goal.near(p.x, p.y, p.z, range) : Goal.feet(p.x, p.y, p.z, range);
+    /** @param p the result of {@link #in} for the frame that is searched */
+    Goal goal(Level level, @Nullable SubLevelAccess frame, Vec3 p) {
+        // in another frame the cells do not line up with the point, so the nearest cell can be further off
+        double r = !reach && range < 1 && Ships.at(level, pos) != frame ? range + 0.4 : range;
+        return reach ? Goal.near(p.x, p.y, p.z, r) : Goal.feet(p.x, p.y, p.z, r);
     }
 }

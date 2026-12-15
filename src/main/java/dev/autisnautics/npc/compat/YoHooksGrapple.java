@@ -62,7 +62,7 @@ final class YoHooksGrapple implements GrappleTool {
     public double range(BotPlayer bot) {
         ItemStack s = bot.getInventory().getItem(Math.max(0, slot(bot)));
         if (!itemClass.isInstance(s.getItem())) return 0;
-        return Compat.attempt("Yo Hooks", 0, () -> (Integer) basicLength.invoke(s.getItem())) - 2.5;
+        return Compat.attempt("Yo Hooks", 0, () -> (Integer) basicLength.invoke(s.getItem())) - 1.8; // the mod measures from the feet
     }
 
     @Override
@@ -106,7 +106,9 @@ final class YoHooksGrapple implements GrappleTool {
             boolean over = dist < 0.9 && bot.getY() > landing.y - 0.1;
             boolean top = (Float) length.invoke(hook) <= 0.5f && at.distanceTo(bot.getEyePosition()) < 1.1
                 || bot.getY() > landing.y + 0.3 && bot.getY() > at.y - EYES - 0.8;
-            if (over || top) {
+            // under the edge of a ledge the cable only pulls against the wall: jump up from there
+            boolean edge = bot.horizontalCollision && bot.getY() > landing.y - 1.05 && bot.getY() < landing.y;
+            if (over || top || edge) {
                 jump.invoke(null, bot, jumpPacket.newInstance(hook.getUUID(), false));
                 if (!over) { // the push-off a client gives itself with the jump key
                     double forward = Math.min(0.47 + 0.09 * agile, 0.1 + dist * 0.12);

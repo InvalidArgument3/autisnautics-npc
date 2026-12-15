@@ -215,7 +215,7 @@ public final class NpcCommands {
         var server = c.getSource().getServer();
         ServerPlayer online = server.getPlayerList().getPlayerByName(ownerName);
         java.util.UUID owner = online != null ? online.getUUID()
-            : server.getProfileCache() != null && server.getProfileCache().get(ownerName).isPresent()
+            : server.usesAuthentication() && server.getProfileCache() != null && server.getProfileCache().get(ownerName).isPresent()
                 ? server.getProfileCache().get(ownerName).get().getId()
                 : net.minecraft.core.UUIDUtil.createOfflinePlayerUUID(ownerName);
         // the owner may be offline, so keep the bot awake: this is for admins and headless tests

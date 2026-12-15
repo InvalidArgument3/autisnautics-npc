@@ -16,12 +16,14 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -46,6 +48,8 @@ public final class Navigator {
     private static final int MAX_STEP_TICKS = 160;
     private static final int MAX_FAILURES = 4;
     private static final int MAX_PARTIALS = 40;
+    /** How often to look again, once a second, for a way onto or off a moving ship. */
+    private static final int PATIENCE = 60;
     /** Ticks between new searches for a goal that moves, while the old path is still being followed. */
     private static final int REFRESH_TICKS = 10;
     /** A way around this long (in ticks) makes a grapple worth trying first. */
@@ -67,7 +71,13 @@ public final class Navigator {
     private Vec3 pos = Vec3.ZERO; // the bot's feet in the frame, updated each tick
     private int idx;
     private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown, sinceSearch;
-    private boolean jumped, runUp;
+    private int waitTicks;
+    private boolean jumped, runUp, overMovingShip;
+    /** Walking back for a clear shot with the grapple; once per errand. */
+    private boolean backingOff, backedOff;
+    /** Where a jump is to end (native), and where that was in the frame a tick ago. */
+    @Nullable private Vec3 landing;
+    private Vec3 landingBefore = Vec3.ZERO;
     private final List<BlockPos> openedDoors = new ArrayList<>();
     private final BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
 
@@ -96,7 +106,8 @@ public final class Navigator {
             goalKey = key;
             failures = 0;
             partials = 0;
-            if (walking) sinceSearch = Math.max(sinceSearch, REFRESH_TICKS); // looked at in the next tick
+            backedOff = false;
+            if (walking && !backingOff) sinceSearch = Math.max(sinceSearch, REFRESH_TICKS); // looked at in the next tick
             else if (state != State.GRAPPLING) search();
         }
         return state;
@@ -112,6 +123,7 @@ public final class Navigator {
         frame = null;
         goalKey = Long.MIN_VALUE;
         state = State.IDLE;
+        waitTicks = 0;
         miner.reset(bot);
     }
 
@@ -124,19 +136,21 @@ public final class Navigator {
         path = null;
         idx = 0;
         stepTicks = 0;
+        waitTicks = 0;
         miner.reset(bot);
-        submit();
+        backingOff = false;
+        submit(target);
         state = State.SEARCHING;
     }
 
-    private void submit() {
+    private void submit(Target target) {
         ServerLevel level = bot.serverLevel();
         SubLevelAccess f = Ships.under(bot);
         if (f != frame) path = null; // its coordinates mean nothing in the new frame
         frame = f;
         pos = Ships.toLocal(frame, bot.position());
         goalPos = target.in(level, frame);
-        goal = target.goal(goalPos);
+        goal = target.goal(level, frame, goalPos);
         BlockPos start = startNode();
         request = BotManager.get().paths.submit(bot, goal, frame, Ships.toWorld(frame, goalPos), start.getX(), start.getY(), start.getZ(),
             NpcConfig.ALLOW_BREAKING.get(), NpcConfig.ALLOW_PLACING.get());
@@ -171,6 +185,10 @@ public final class Navigator {
         }
         if (state != State.SEARCHING && state != State.MOVING) return;
         pos = Ships.toLocal(frame, bot.position());
+        if (waitTicks > 0) {
+            if (--waitTicks == 0) search();
+            return;
+        }
         if (request != null && request.done()) {
             if (!searched()) return;
         }
@@ -183,20 +201,26 @@ public final class Navigator {
     /** Takes over a finished search. False if there is nothing to walk along now. */
     private boolean searched() {
         Path found = request.result();
+        overMovingShip = request.moving();
         request = null;
         if (NpcDebug.ON) NpcDebug.log("{} path to {}{}: {}", bot.getGameProfile().getName(), goal, frame == null ? "" : " on a ship", found);
         boolean refresh = state == State.MOVING && path != null;
         if (found == null) {
             if (refresh) return true; // stay on the old path; its end decides
+            if (backingOff) {
+                search();
+                return false;
+            }
             if (tryGrapple()) return false;
-            fail();
+            noWay();
             return false;
         }
-        if (!refresh && (!found.complete || found.cost > LONG_WAY) && tryGrapple()) return false;
+        if (!refresh && !backingOff && (!found.complete || found.cost > LONG_WAY) && tryGrapple()) return false;
         if (found.length() < 2) {
             BlockPos s = startNode();
             path = null;
-            state = goal.isGoal(s.getX(), s.getY(), s.getZ()) ? State.ARRIVED : State.FAILED;
+            if (backingOff) search();
+            else state = goal.isGoal(s.getX(), s.getY(), s.getZ()) ? State.ARRIVED : State.FAILED;
             return false;
         }
         int at = 0;
@@ -223,19 +247,20 @@ public final class Navigator {
         placeFails = 0;
         jumped = false;
         runUp = false;
+        landing = null;
         miner.reset(bot);
     }
 
     /** Searches again, without stopping, when the target has moved or the bot has stepped onto or off a ship. */
     private void followTarget() {
-        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround()) return;
+        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround() || miner.busy() || backingOff) return;
         if (Ships.under(bot) != frame) {
             search();
             return;
         }
         Move m = path.move(idx);
         if (m == Move.PARKOUR || m == Move.PILLAR || m == Move.BRIDGE) return;
-        if (target.in(bot.level(), frame).distanceToSqr(goalPos) > 1) submit();
+        if (overMovingShip && sinceSearch >= 2 * REFRESH_TICKS || target.in(bot.level(), frame).distanceToSqr(goalPos) > 1) submit(target);
     }
 
     private boolean tryGrapple() {
@@ -243,6 +268,26 @@ public final class Navigator {
         path = null;
         state = State.GRAPPLING;
         return true;
+    }
+
+    /** Nothing found. Things may look different in a moment, above all if a ship is coming by. */
+    private void noWay() {
+        Vec3 back = backedOff ? null : grapple.roomFor(Ships.toWorld(bot.level(), target.pos()));
+        if (back != null) {
+            path = null;
+            submit(Target.feet(back, 1.2));
+            backedOff = true;
+            backingOff = true;
+            state = State.SEARCHING;
+            return;
+        }
+        boolean ship = overMovingShip || Ships.moving(Ships.at(bot.level(), target.pos()));
+        if (++failures > (ship ? PATIENCE : MAX_FAILURES)) {
+            state = State.FAILED;
+            return;
+        }
+        waitTicks = ship ? 20 : 10;
+        state = State.SEARCHING;
     }
 
     private void fail() {
@@ -271,7 +316,9 @@ public final class Navigator {
         if (idx >= len) {
             BlockPos s = startNode();
             path = null;
-            if (p.complete || goal.isGoal(s.getX(), s.getY(), s.getZ())) {
+            if (backingOff) {
+                search();
+            } else if (p.complete || goal.isGoal(s.getX(), s.getY(), s.getZ())) {
                 state = request != null ? State.SEARCHING : State.ARRIVED; // a pending search means the target moved on
             } else if (++partials > MAX_PARTIALS) {
                 state = State.FAILED;
@@ -280,6 +327,7 @@ public final class Navigator {
             }
             return;
         }
+        if (!p.complete && !backingOff && bot.onGround() && !miner.busy() && tryGrapple()) return; // in range on the way to nowhere
         if (++stepTicks > MAX_STEP_TICKS) {
             fail();
             return;
@@ -395,7 +443,15 @@ public final class Navigator {
         double aside = Math.abs(ax * dz) + Math.abs(az * dx);
         if (!bot.onGround()) {
             bot.setSprinting(true);
-            steerInAir(tx + 0.5, ty, tz + 0.5);
+            if (landing == null) {
+                steerInAir(tx + 0.5, ty, tz + 0.5);
+                return;
+            }
+            // the other side may be moving: aim for where it will be
+            Vec3 at = Ships.toLocal(frame, Ships.toWorld(bot.level(), landing));
+            Vec3 lead = at.subtract(landingBefore).scale(Air.ticks(pos.y - at.y, velocity().y));
+            landingBefore = at;
+            steerInAir(at.x + lead.x, at.y, at.z + lead.z);
             return;
         }
         if (jumped && along > blocks - 1.4) { // landed on the near edge: step to the middle
@@ -426,6 +482,11 @@ public final class Navigator {
         if (along >= edge || along + speed > 0.78) {
             bot.setJumping(true);
             jumped = true;
+            landingBefore = new Vec3(tx + 0.5, ty, tz + 0.5);
+            Vec3 above = Ships.toWorld(frame, landingBefore.add(0, 0.9, 0));
+            BlockHitResult deck = bot.level().clip(new ClipContext(above, above.add(0, -2.2, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
+            landing = deck.getType() == HitResult.Type.BLOCK && !deck.isInside() ? deck.getLocation() : null;
+            if (landing != null) landingBefore = Ships.toLocal(frame, Ships.toWorld(bot.level(), landing));
         }
     }
 

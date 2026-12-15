@@ -47,18 +47,25 @@ import java.util.List;
  * the cell where they are right now. That is what lets one search lead from a dock onto a ship, across it, and
  * off again. Blocks of other frames are only walked on, never broken or built against, and on a ship the
  * pathfinder breaks and places nothing at all.
+ * <p>
+ * A cell of a moving frame only counts as something to stand on if it is there now and still will be when the
+ * bot has had time to step or jump onto it.
  */
 final class McPathWorld implements PathWorld {
     /** Longest a bot will spend breaking one block that is in its way. */
     private static final float MAX_BREAK_TICKS = 160f;
     /** How far around the straight line to the goal ships are considered. */
     private static final double SHIP_MARGIN = 24;
+    /** Ticks a jump onto a moving ship takes. */
+    private static final double LEAD = 15;
 
     private ServerLevel level;
     private BotPlayer bot;
     @Nullable private SubLevelAccess frame;
     private boolean allowBreak, allowPlace, canParkour;
     private int minY, maxY, maxFall;
+    private boolean frameMoves, anyMoves;
+    private double shiftX, shiftY, shiftZ;
     private final BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
     private final Long2ByteOpenHashMap types = new Long2ByteOpenHashMap();
     private final Long2FloatOpenHashMap breaks = new Long2FloatOpenHashMap();
@@ -94,8 +101,16 @@ final class McPathWorld implements PathWorld {
         ships.clear();
         Ships.collect(level, new AABB(bot.position(), goalInWorld).inflate(SHIP_MARGIN), ships);
         if (frame != null) ships.remove(frame);
+        frameMoves = Ships.moving(frame);
+        anyMoves = frameMoves && frame != null;
+        for (int i = 0; i < ships.size() && !anyMoves; i++) anyMoves = Ships.moving(ships.get(i));
         lastChunk = null;
         lastChunkKey = Long.MIN_VALUE;
+    }
+
+    /** Whether the answers of this search go out of date because something in it is moving. */
+    boolean moving() {
+        return anyMoves;
     }
 
     void release() {
@@ -204,11 +219,11 @@ final class McPathWorld implements PathWorld {
         toWorld(x + 0.5, y + 0.5, z + 0.5);
         double wx = world.x, wy = world.y, wz = world.z;
         byte t = AIR;
-        if (frame != null && !emptySection(wx, wy, wz)) t = sampleCell(null, x, y, z);
+        if (frame != null && !emptySection(wx, wy, wz)) t = sampleCell(null, x, y, z, frameMoves);
         for (int i = 0; i < ships.size() && t == AIR; i++) {
             BoundingBox3dc b = ships.get(i).boundingBox();
             if (wx < b.minX() - 1 || wx > b.maxX() + 1 || wy < b.minY() - 1 || wy > b.maxY() + 1 || wz < b.minZ() - 1 || wz > b.maxZ() + 1) continue;
-            t = sampleCell(ships.get(i), x, y, z);
+            t = sampleCell(ships.get(i), x, y, z, anyMoves && (frameMoves || Ships.moving(ships.get(i))));
         }
         return t;
     }
@@ -227,6 +242,19 @@ final class McPathWorld implements PathWorld {
         if (c == null || wy < minY) return false;
         int i = c.getSectionIndexFromSectionY(sy);
         return i >= c.getSectionsCount() || c.getSection(i).hasOnlyAir();
+    }
+
+    private byte sampleCell(@Nullable SubLevelAccess source, int x, int y, int z, boolean moves) {
+        byte now = sampleCell(source, x, y, z);
+        if (!moves || now == AIR) return now;
+        Vec3 w = new Vec3(world.x, world.y, world.z); // a corner of the cell, close enough
+        Vec3 drift = Ships.motion(frame, w).subtract(Ships.motion(source, w)).scale(LEAD);
+        shiftX = drift.x;
+        shiftY = drift.y;
+        shiftZ = drift.z;
+        byte later = sampleCell(source, x, y, z);
+        shiftX = shiftY = shiftZ = 0;
+        return later == AIR ? AIR : now;
     }
 
     /** What a cell of this search's frame holds of another frame, whose grid is shifted and turned against it. */
@@ -251,6 +279,7 @@ final class McPathWorld implements PathWorld {
     /** AIR, SOLID, WATER, CLIMB, DANGER or UNLOADED at one point of this search's frame. */
     private byte sample(@Nullable SubLevelAccess source, double fx, double fy, double fz) {
         toWorld(fx, fy, fz);
+        world.add(shiftX, shiftY, shiftZ);
         if (source == null) local.set(world);
         else source.logicalPose().transformPositionInverse(world, local);
         int x = Mth.floor(local.x), y = Mth.floor(local.y), z = Mth.floor(local.z);

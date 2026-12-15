@@ -28,7 +28,7 @@ public final class PathService {
         final int sx, sy, sz;
         final boolean allowBreak, allowPlace;
         @Nullable Path result;
-        boolean done, cancelled;
+        boolean done, cancelled, moving;
         int slot = -1;
 
         Request(BotPlayer bot, Goal goal, @Nullable SubLevelAccess frame, Vec3 goalInWorld, int sx, int sy, int sz, boolean allowBreak, boolean allowPlace) {
@@ -38,6 +38,8 @@ public final class PathService {
 
         public boolean done() { return done; }
         @Nullable public Path result() { return result; }
+        /** The path leads over or near a moving ship and is only good for a moment. */
+        public boolean moving() { return moving; }
     }
 
     private final ArrayDeque<Request> queue = new ArrayDeque<>();
@@ -106,6 +108,7 @@ public final class PathService {
                 progress = true;
                 if (st != AStar.Status.RUNNING) {
                     r.result = st == AStar.Status.FOUND || st == AStar.Status.PARTIAL ? searches[i].result() : null;
+                    r.moving = worlds[i].moving();
                     r.done = true;
                     finish(i);
                     if (!queue.isEmpty()) startNext(i);

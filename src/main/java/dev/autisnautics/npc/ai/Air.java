@@ -10,6 +10,16 @@ final class Air {
 
     private Air() {}
 
+    /** Ticks until a body with this upward speed has come down by {@code h}. */
+    static int ticks(double h, double vy) {
+        int n = 0;
+        for (; n < 60 && (h > 0 || vy > 0); n++) {
+            h += vy;
+            vy = (vy - GRAVITY) * DRAG_Y;
+        }
+        return n;
+    }
+
     /** How far off the target (horizontally) the body would come down at the target's height without steering. */
     static Vec3 miss(Vec3 pos, Vec3 v, Vec3 target) {
         double vy = v.y, h = pos.y - target.y, glide = 0, drag = 1;

@@ -27,6 +27,11 @@ public final class Miner {
     private boolean started, failed;
     private int ticks;
 
+    /** In the middle of breaking a block. */
+    public boolean busy() {
+        return started;
+    }
+
     public boolean failed() {
         return failed;
     }
