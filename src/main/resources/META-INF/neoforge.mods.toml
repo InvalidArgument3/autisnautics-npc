@@ -1,0 +1,30 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0-or-later"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="Autisnautics NPC"
+authors="Autisnautics"
+credits="Command-baton and order design after Warhost / Ancient Warfare 2 (Shadowmage, P3pp3rF1y, Stalking Dragons), GPL-3.0-or-later."
+description='''
+Hireable NPC bots that are real server-side players, so every mod's items work for them. Command them with the Command Staff or /npc.
+'''
+
+[[mixins]]
+config="${mod_id}.mixins.json"
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.200,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.22)"
+ordering="NONE"
+side="BOTH"
