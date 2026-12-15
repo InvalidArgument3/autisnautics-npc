@@ -2,6 +2,7 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.NpcTags;
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Contraptions;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.path.Costs;
@@ -17,6 +18,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -72,6 +75,8 @@ final class McPathWorld implements PathWorld {
     private final Long2ByteOpenHashMap chunkAccess = new Long2ByteOpenHashMap();
     private final Reference2FloatOpenHashMap<BlockState> stateBreak = new Reference2FloatOpenHashMap<>();
     private final List<SubLevelAccess> ships = new ArrayList<>();
+    private final List<Entity> contraptions = new ArrayList<>();
+    @Nullable private Entity sampled; // the contraption sample() looks at instead of a level
     private final Vector3d point = new Vector3d(), world = new Vector3d(), local = new Vector3d();
     private LevelChunk lastChunk;
     private long lastChunkKey;
@@ -100,10 +105,13 @@ final class McPathWorld implements PathWorld {
         stateBreak.clear();
         ships.clear();
         Ships.collect(level, new AABB(bot.position(), goalInWorld).inflate(SHIP_MARGIN), ships);
+        contraptions.clear();
+        if (frame == null) Contraptions.collect(level, new AABB(bot.position(), goalInWorld).inflate(SHIP_MARGIN), contraptions);
         if (frame != null) ships.remove(frame);
         frameMoves = Ships.moving(frame);
         anyMoves = frameMoves && frame != null;
         for (int i = 0; i < ships.size() && !anyMoves; i++) anyMoves = Ships.moving(ships.get(i));
+        for (int i = 0; i < contraptions.size() && !anyMoves; i++) anyMoves = Contraptions.moving(contraptions.get(i));
         lastChunk = null;
         lastChunkKey = Long.MIN_VALUE;
     }
@@ -118,6 +126,7 @@ final class McPathWorld implements PathWorld {
         bot = null;
         frame = null;
         ships.clear();
+        contraptions.clear();
         lastChunk = null;
     }
 
@@ -179,7 +188,7 @@ final class McPathWorld implements PathWorld {
         BlockState st = state(x, y, z);
         if (st == null) t = frame == null ? UNLOADED : AIR; // past the edge of a ship's plot there is only the world
         else t = classify(st, x, y, z);
-        if (t == AIR && (frame != null || !ships.isEmpty())) t = otherFrames(x, y, z);
+        if (t == AIR && (frame != null || !ships.isEmpty() || !contraptions.isEmpty())) t = otherFrames(x, y, z);
         types.put(key, t);
         return t;
     }
@@ -225,6 +234,11 @@ final class McPathWorld implements PathWorld {
             if (wx < b.minX() - 1 || wx > b.maxX() + 1 || wy < b.minY() - 1 || wy > b.maxY() + 1 || wz < b.minZ() - 1 || wz > b.maxZ() + 1) continue;
             t = sampleCell(ships.get(i), x, y, z, anyMoves && (frameMoves || Ships.moving(ships.get(i))));
         }
+        for (int i = 0; i < contraptions.size() && t == AIR; i++) {
+            sampled = contraptions.get(i);
+            if (sampled.getBoundingBox().inflate(1).contains(wx, wy, wz)) t = sampleCell(null, x, y, z, anyMoves);
+            sampled = null;
+        }
         return t;
     }
 
@@ -248,7 +262,7 @@ final class McPathWorld implements PathWorld {
         byte now = sampleCell(source, x, y, z);
         if (!moves || now == AIR) return now;
         Vec3 w = new Vec3(world.x, world.y, world.z); // a corner of the cell, close enough
-        Vec3 drift = Ships.motion(frame, w).subtract(Ships.motion(source, w)).scale(LEAD);
+        Vec3 drift = Ships.motion(frame, w).subtract(sampled != null ? Contraptions.motion(sampled, w) : Ships.motion(source, w)).scale(LEAD);
         shiftX = drift.x;
         shiftY = drift.y;
         shiftZ = drift.z;
@@ -280,6 +294,7 @@ final class McPathWorld implements PathWorld {
     private byte sample(@Nullable SubLevelAccess source, double fx, double fy, double fz) {
         toWorld(fx, fy, fz);
         world.add(shiftX, shiftY, shiftZ);
+        if (sampled != null) return sampleContraption();
         if (source == null) local.set(world);
         else source.logicalPose().transformPositionInverse(world, local);
         int x = Mth.floor(local.x), y = Mth.floor(local.y), z = Mth.floor(local.z);
@@ -293,6 +308,19 @@ final class McPathWorld implements PathWorld {
         VoxelShape shape = st.getCollisionShape(level, mpos);
         if (shape.isEmpty()) return st.getFluidState().isEmpty() ? AIR : st.getFluidState().is(FluidTags.WATER) ? WATER : DANGER;
         double h = local.y - y;
+        return h >= shape.min(Direction.Axis.Y) && h <= shape.max(Direction.Axis.Y) ? SOLID : AIR;
+    }
+
+    private byte sampleContraption() {
+        Vec3 p = Contraptions.toLocal(sampled, new Vec3(world.x, world.y, world.z));
+        int y = Mth.floor(p.y);
+        BlockPos at = new BlockPos(Mth.floor(p.x), y, Mth.floor(p.z));
+        BlockState st = Contraptions.block(sampled, at);
+        if (st == null || st.isAir()) return AIR;
+        if (isDanger(st)) return DANGER;
+        VoxelShape shape = st.getCollisionShape(EmptyBlockGetter.INSTANCE, at);
+        if (shape.isEmpty()) return AIR;
+        double h = p.y - y;
         return h >= shape.min(Direction.Axis.Y) && h <= shape.max(Direction.Axis.Y) ? SOLID : AIR;
     }
 

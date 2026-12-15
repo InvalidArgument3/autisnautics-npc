@@ -4,6 +4,7 @@
   "package": "dev.autisnautics.npc.mixin.compat",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "CreateCollisionMixin",
     "OpacGroupMixin",
     "SableCollisionMixin"
   ],

@@ -3,8 +3,10 @@ package dev.autisnautics.npc.ai;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.compat.Contraptions;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -38,6 +40,7 @@ public final class BotBrain {
     @Nullable private LivingEntity threat;
     private int scanTimer;
     private boolean following;
+    private boolean settled; // stands where it was told to stay
     @Nullable private Vec3 followSpot; // native
     private int followRetry, retryTimer;
     private boolean toldTooFar;
@@ -66,6 +69,7 @@ public final class BotBrain {
         gatherer.reset();
         threat = null;
         following = false;
+        settled = false;
         followSpot = null;
         followRetry = 0;
         retryTimer = 0;
@@ -209,11 +213,21 @@ public final class BotBrain {
     }
 
     private void holdPosition(BlockPos pos, double slack) {
+        if (settled && floorBecameShip(pos)) {
+            BlockPos here = Ships.nativeBlock(bot);
+            Order o = rec().order;
+            rec().order = o.type == Order.Type.GUARD ? Order.guard(here, o.radius) : Order.stay(here);
+            nav.stop();
+            return;
+        }
         Vec3 c = Vec3.atBottomCenterOf(pos); // of a ship's block, if the order was given on a ship
         if (bot.position().distanceToSqr(Ships.toWorld(bot.level(), c)) <= slack * slack) {
             if (nav.state() != Navigator.State.IDLE) nav.stop();
+            settled = true;
             return;
         }
+        if (settled && Contraptions.under(bot) != null) return; // riding an elevator or the like: it is where it was told to be
+        settled = false;
         if (retryTimer > 0) {
             retryTimer--;
             return;
@@ -227,6 +241,16 @@ public final class BotBrain {
         }
         if (s == Navigator.State.ARRIVED) nav.stop(); // and since pushed or carried off: go back
         nav.tick();
+    }
+
+    /**
+     * The deck the bot was told to stay on was assembled into a ship, or the ship was taken apart into blocks. The
+     * place is the same to its owner, so the order moves along with the blocks.
+     */
+    private boolean floorBecameShip(BlockPos pos) {
+        SubLevelAccess on = Ships.under(bot), of = Ships.at(bot.level(), pos);
+        if (on == of) return on == null && Math.abs(pos.getX() - bot.getX()) > 1.0e6; // a plot that is gone
+        return of == null && bot.level().getBlockState(pos.below()).isAir() && bot.level().getBlockState(pos).isAir();
     }
 
     private void goTo(BlockPos pos) {
