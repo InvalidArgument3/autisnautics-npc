@@ -6,6 +6,7 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.ai.PathService;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
+import dev.autisnautics.npc.craft.CraftPlanning;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -45,7 +46,8 @@ public final class BotManager {
     public final MinecraftServer server;
     public final BotRegistry registry;
     public final PathService paths = new PathService();
-    private int tickCount;
+    public final CraftPlanning crafting = new CraftPlanning();
+    private int tickCount, lastCraft;
 
     private BotManager(MinecraftServer server) {
         this.server = server;
@@ -64,12 +66,14 @@ public final class BotManager {
 
     public static void start(MinecraftServer server) {
         instance = new BotManager(server);
+        instance.crafting.prepare(server);
         LOG.info("[autisnautics_npc] {} bot(s) registered", instance.registry.all().size());
     }
 
     public static void stop() {
         if (instance == null) return;
         for (BotRecord r : new ArrayList<>(instance.registry.all())) instance.sleep(r);
+        instance.crafting.stop();
         instance = null;
     }
 
@@ -309,6 +313,13 @@ public final class BotManager {
         }
     }
 
+    /** One bot may craft per tick. True if it is the caller's turn. */
+    public boolean craftTurn() {
+        if (lastCraft == tickCount) return false;
+        lastCraft = tickCount;
+        return true;
+    }
+
     private boolean ownerAllowsAwake(BotRecord r) {
         if (r.alwaysActive) return true;
         return !NpcConfig.SLEEP_WHEN_OWNER_OFFLINE.get() || onlineOwner(r) != null;
@@ -316,7 +327,7 @@ public final class BotManager {
 
     private boolean hasWork(BotRecord r) {
         return switch (r.order.type) {
-            case GOTO, GUARD, GATHER, ATTACK -> true;
+            case GOTO, GUARD, GATHER, ATTACK, CRAFT, DEPOSIT, WITHDRAW -> true;
             default -> false;
         };
     }

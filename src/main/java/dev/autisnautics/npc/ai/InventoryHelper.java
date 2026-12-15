@@ -108,24 +108,37 @@ public final class InventoryHelper {
         return !s.isEmpty() && s.getItem() instanceof BlockItem && s.is(NpcTags.SCAFFOLD);
     }
 
-    /** A food item worth eating now, or -1. Skips food with bad effects. */
+    /** Food with no bad effects. */
+    public static boolean goodFood(ItemStack s) {
+        FoodProperties food = s.get(DataComponents.FOOD);
+        return food != null && food.nutrition() > 0 && food.effects().stream().allMatch(e -> e.effect().getEffect().value().isBeneficial()
+            && !e.effect().getEffect().is(MobEffects.HUNGER));
+    }
+
+    /** The most filling ordinary food, or -1. Golden apples and the like are kept for an emergency. */
     public static int foodSlot(Player p) {
         Inventory inv = p.getInventory();
-        int best = -1;
-        int bestNutrition = 0;
+        int best = -1, bestNutrition = 0;
         for (int i = 0; i < 36; i++) {
             ItemStack s = inv.getItem(i);
+            if (!goodFood(s)) continue;
             FoodProperties food = s.get(DataComponents.FOOD);
-            if (food == null) continue;
-            boolean bad = food.effects().stream().anyMatch(e -> !e.effect().getEffect().value().isBeneficial()
-                || e.effect().getEffect().is(MobEffects.HUNGER));
-            if (bad) continue;
-            if (food.nutrition() > bestNutrition) {
+            if (!food.canAlwaysEat() && food.nutrition() > bestNutrition) {
                 bestNutrition = food.nutrition();
                 best = i;
             }
         }
         return best;
+    }
+
+    /** A golden apple or anything else that can be eaten on a full stomach for its effect, or -1. */
+    public static int healingFoodSlot(Player p) {
+        Inventory inv = p.getInventory();
+        for (int i = 0; i < 36; i++) {
+            ItemStack s = inv.getItem(i);
+            if (goodFood(s) && s.get(DataComponents.FOOD).canAlwaysEat() && !s.get(DataComponents.FOOD).effects().isEmpty()) return i;
+        }
+        return -1;
     }
 
     public static boolean isFull(Player p) {

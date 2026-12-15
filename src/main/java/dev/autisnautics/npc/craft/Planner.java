@@ -1,0 +1,446 @@
+package dev.autisnautics.npc.craft;
+
+import dev.autisnautics.npc.craft.RecipeBook.Recipe;
+import dev.autisnautics.npc.craft.RecipeBook.Station;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+
+/**
+ * Works out how to make an item from what a bot has, can dig up nearby, craft and smelt. Pure computation on a
+ * {@link Request}; runs on a worker thread.
+ * <p>
+ * First it finds the cheapest way to get each item, spreading out from what is at hand: an item is settled once, and
+ * a recipe counts only when all its ingredients are settled (Knuth's generalisation of Dijkstra's algorithm). Recipe
+ * cycles (ingot, block, ingot) can therefore never be followed, a tag is settled by its cheapest option, and the work
+ * is bounded by the size of the recipe book whatever is asked for. Then it walks back from the goal with real
+ * amounts. When something at hand turns out not to be enough, it is ruled out as a source and the search is
+ * repeated, a bounded number of times.
+ */
+public final class Planner {
+    private static final int MAX_ROUNDS = 24, MAX_STEPS = 400, MAX_DEPTH = 100;
+    private static final double MISSING = 1.0e6, IN_STOCK = 0.001;
+
+    /**
+     * A way to dig up an item.
+     *
+     * @param supply how many can be had in all
+     * @param cost   effort for one
+     * @param tools  index into {@link Request#toolSets} of the tools that work, -1 for bare hands
+     */
+    public record Source(int item, List<String> blocks, int supply, double cost, int tools) {}
+
+    /**
+     * @param goal     make any of these items
+     * @param stock    plain items at hand that may be used up
+     * @param tools    usable tools at hand
+     * @param near     stations standing nearby
+     * @param banned   recipes that were tried and did not work
+     */
+    public record Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
+                          List<int[]> toolSets, Set<Station> near, Set<String> banned, long maxMicros) {}
+
+    private enum Assume { NOTHING, LEAVES, ANYTHING }
+    private enum Way { NONE, STOCK, MINE, RECIPE, MISSING }
+
+    private final Request q;
+    private final RecipeBook book;
+    private final long start = System.nanoTime();
+
+    // sets: the book's ingredient lists, then one per station, the fuels, and the request's tool sets
+    private final int stationBase, fuelSet, toolBase, setTotal;
+    private final int[][] extraSets;
+    private final Int2ObjectLists extraOf = new Int2ObjectLists();
+
+    private final IntSet noStock = new IntOpenHashSet(); // has run out in an earlier round
+    private final IntSet noMine = new IntOpenHashSet();
+
+    // per round
+    private double[] cost, setCost;
+    private Way[] way;
+    private int[] via, setBest, left;
+    private boolean[] settled;
+
+    private Planner(Request q) {
+        this.q = q;
+        this.book = q.book;
+        stationBase = book.sets.length;
+        fuelSet = stationBase + Station.values().length;
+        toolBase = fuelSet + 1;
+        setTotal = toolBase + q.toolSets.size();
+        extraSets = new int[setTotal - stationBase][];
+        for (Station s : Station.values()) {
+            int i = s.item == null ? -1 : book.id(s.item);
+            extraSets[s.ordinal()] = i < 0 ? new int[0] : new int[]{i};
+        }
+        IntArrayList fuels = new IntArrayList();
+        for (int i = 0; i < book.fuel.length; i++) if (book.fuel[i] > 0) fuels.add(i);
+        extraSets[fuelSet - stationBase] = fuels.toIntArray();
+        for (int i = 0; i < q.toolSets.size(); i++) extraSets[toolBase - stationBase + i] = q.toolSets.get(i);
+        for (int s = 0; s < extraSets.length; s++) for (int i : extraSets[s]) extraOf.add(i, stationBase + s);
+        for (int g : q.goal) noStock.add(g); // asked for more of it, not for the ones it has
+    }
+
+    public static Plan plan(Request q) {
+        return new Planner(q).run();
+    }
+
+    private Plan run() {
+        for (int round = 0; round < MAX_ROUNDS; round++) {
+            int goal = search(Assume.NOTHING);
+            if (goal == -2) return tooComplex();
+            if (goal < 0) break;
+            Build b = new Build(false);
+            b.make(goal, q.count, 0);
+            if (b.tooBig) return tooComplex();
+            if (!b.again) return result(Plan.Status.OK, goal, b.steps(), List.of());
+        }
+        // cannot be done: what is the least that would have to be added? First things that have to be found, then anything
+        for (Assume assume : new Assume[]{Assume.LEAVES, Assume.ANYTHING}) {
+            noMine.clear();
+            noStock.clear();
+            for (int g : q.goal) noStock.add(g);
+            for (int round = 0; round < MAX_ROUNDS; round++) {
+                int goal = search(assume);
+                if (goal == -2) return tooComplex();
+                if (goal < 0) break;
+                Build b = new Build(round == MAX_ROUNDS - 1);
+                b.make(goal, q.count, 0);
+                if (b.tooBig) return tooComplex();
+                if (b.again) continue;
+                return result(b.missing.isEmpty() ? Plan.Status.OK : Plan.Status.MISSING, goal, b.steps(), b.missing());
+            }
+        }
+        int g = q.goal.length == 0 ? -1 : q.goal[0];
+        return result(Plan.Status.MISSING, g, List.of(), g < 0 ? List.of() : List.of(missing(g, q.count)));
+    }
+
+    private Plan tooComplex() {
+        return result(Plan.Status.TOO_COMPLEX, q.goal[0], List.of(), List.of());
+    }
+
+    private Plan result(Plan.Status s, int goal, List<Plan.Step> steps, List<Plan.Missing> missing) {
+        return new Plan(s, goal < 0 ? "" : book.items[goal], steps, missing, (System.nanoTime() - start) / 1000);
+    }
+
+    // ------------------------------------------------------------------ cheapest way to each item
+
+    private record Entry(double cost, int item) implements Comparable<Entry> {
+        @Override
+        public int compareTo(Entry o) {
+            int c = Double.compare(cost, o.cost);
+            return c != 0 ? c : Integer.compare(item, o.item);
+        }
+    }
+
+    /** Settles items until one of the goals is. Returns it, -1 if none can be, -2 if out of time. */
+    private int search(Assume assume) {
+        int n = book.items.length;
+        cost = new double[n];
+        Arrays.fill(cost, Double.POSITIVE_INFINITY);
+        way = new Way[n];
+        Arrays.fill(way, Way.NONE);
+        via = new int[n];
+        settled = new boolean[n];
+        setBest = new int[setTotal];
+        Arrays.fill(setBest, -1);
+        setCost = new double[setTotal];
+        left = new int[book.recipes.length];
+        PriorityQueue<Entry> queue = new PriorityQueue<>();
+
+        IntArrayList done = new IntArrayList();
+        for (int r = 0; r < left.length; r++) {
+            Station st = book.recipes[r].station();
+            left[r] = book.recipes[r].sets().length + (st == Station.HAND ? 0 : 1) + (st.smelts() ? 1 : 0);
+            if (!q.banned.isEmpty() && q.banned.contains(book.recipes[r].id())) left[r] = Integer.MAX_VALUE;
+        }
+        for (Station st : q.near) done.add(stationBase + st.ordinal());
+        for (int i = 0; i < q.toolSets.size(); i++) {
+            for (int t : q.toolSets.get(i)) if (q.tools.contains(t)) { done.add(toolBase + i); break; }
+        }
+        for (Int2IntMap.Entry e : q.stock.int2IntEntrySet()) {
+            if (e.getIntValue() > 0 && !noStock.contains(e.getIntKey())) offer(queue, e.getIntKey(), IN_STOCK, Way.STOCK, 0);
+        }
+        for (int i = 0; i < q.sources.size(); i++) if (q.sources.get(i).tools < 0) offerSource(queue, i);
+        if (assume != Assume.NOTHING) {
+            for (int i = 0; i < n; i++) if (assume == Assume.ANYTHING || leaf(i)) offer(queue, i, MISSING, Way.MISSING, 0);
+        }
+        for (int s : done) settleSet(queue, s, -1, 0);
+
+        IntSet goals = new IntOpenHashSet(q.goal);
+        int polled = 0;
+        while (!queue.isEmpty()) {
+            Entry e = queue.poll();
+            if (settled[e.item]) continue;
+            settled[e.item] = true;
+            if (goals.contains(e.item) && way[e.item] != Way.MISSING) return e.item;
+            if ((++polled & 255) == 0 && (System.nanoTime() - start) / 1000 > q.maxMicros) return -2;
+            for (int s : book.setsOf[e.item]) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
+            for (int s : extraOf.get(e.item)) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
+        }
+        return -1;
+    }
+
+    /** Something that can only be assumed: it has no recipe, or is meant to be dug up. */
+    private boolean leaf(int i) {
+        return !book.made[i] || !book.dropsOf(i).isEmpty() && !craftedNormally(i);
+    }
+
+    /** Blocks drop themselves, but a chest is crafted, not dug up. Ores and the like are found under another block. */
+    private boolean craftedNormally(int i) {
+        for (RecipeBook.Drop d : book.dropsOf(i)) if (!d.block().equals(book.items[i])) return false;
+        return true;
+    }
+
+    private void offer(PriorityQueue<Entry> queue, int item, double c, Way w, int v) {
+        if (settled[item] || c >= cost[item]) return;
+        cost[item] = c;
+        way[item] = w;
+        via[item] = v;
+        queue.add(new Entry(c, item));
+    }
+
+    private void offerSource(PriorityQueue<Entry> queue, int i) {
+        Source s = q.sources.get(i);
+        if (noMine.contains(i)) return;
+        offer(queue, s.item, s.cost + (s.tools < 0 ? 0 : 0.25 * setCost[toolBase + s.tools]), Way.MINE, i);
+    }
+
+    /** @param best the option that settled it, -1 if it is simply there */
+    private void settleSet(PriorityQueue<Entry> queue, int set, int best, double c) {
+        setBest[set] = best < 0 ? Integer.MAX_VALUE : best;
+        setCost[set] = c;
+        if (set < stationBase) {
+            for (int r : book.recipesUsing[set]) ingredientReady(queue, r);
+        } else if (set >= toolBase) {
+            for (int i = 0; i < q.sources.size(); i++) if (q.sources.get(i).tools == set - toolBase) offerSource(queue, i);
+        } else { // a station or fuel: few of these, so just look through the recipes
+            for (int r = 0; r < book.recipes.length; r++) {
+                Station st = book.recipes[r].station();
+                if (set == fuelSet ? st.smelts() : st.ordinal() == set - stationBase && st != Station.HAND) ingredientReady(queue, r);
+            }
+        }
+    }
+
+    private void ingredientReady(PriorityQueue<Entry> queue, int r) {
+        if (left[r] == Integer.MAX_VALUE || --left[r] > 0) return;
+        Recipe rec = book.recipes[r];
+        double c = 0.2;
+        for (int i = 0; i < rec.sets().length; i++) c += setCost[rec.sets()[i]] * rec.counts()[i];
+        if (rec.station() != Station.HAND) c += 0.25 * setCost[stationBase + rec.station().ordinal()];
+        if (rec.station().smelts()) c += 1 + 0.2 * Math.min(setCost[fuelSet], 50);
+        offer(queue, rec.output(), c / rec.count(), Way.RECIPE, r);
+    }
+
+    // ------------------------------------------------------------------ real amounts
+
+    private final class Build {
+        final boolean last;
+        final Int2IntOpenHashMap stock = new Int2IntOpenHashMap(q.stock);
+        final int[] supply = new int[q.sources.size()];
+        final IntSet held = new IntOpenHashSet(q.tools);
+        final EnumSet<Station> stations = q.near.isEmpty() ? EnumSet.noneOf(Station.class) : EnumSet.copyOf(q.near);
+        final IntSet making = new IntOpenHashSet();
+        final List<Object> steps = new ArrayList<>();          // Plan.Step, or an index into gathers
+        final Map<Integer, int[]> gathers = new LinkedHashMap<>(); // source -> {amount}
+        final Map<Integer, Integer> missing = new LinkedHashMap<>();
+        boolean again, tooBig;
+
+        Build(boolean last) {
+            this.last = last;
+            for (int i = 0; i < supply.length; i++) supply[i] = q.sources.get(i).supply;
+        }
+
+        boolean stop() {
+            return again || tooBig;
+        }
+
+        /** Get n of the item: from stock first, then whichever way is cheapest. */
+        void need(int item, int n, int depth) {
+            int have = Math.min(stock.get(item), n);
+            if (have > 0) {
+                stock.addTo(item, -have);
+                n -= have;
+            }
+            if (n <= 0 || stop()) return;
+            for (int i = 0; i < supply.length && n > 0 && !noMine.isEmpty(); i++) { // the little there is of it
+                if (q.sources.get(i).item == item && noMine.contains(i) && supply[i] > 0) {
+                    int take = Math.min(n, supply[i]);
+                    if (!gather(i, take, depth)) return;
+                    n -= take;
+                }
+            }
+            if (n > 0) make(item, n, depth);
+        }
+
+        void make(int item, int n, int depth) {
+            if (stop()) return;
+            if (depth > MAX_DEPTH || steps.size() > MAX_STEPS) {
+                tooBig = true;
+                return;
+            }
+            switch (way[item]) {
+                case STOCK -> { // was counted on, but there is not enough of it
+                    if (last || !noStock.add(item)) lack(item, n);
+                    else again = true;
+                }
+                case MINE -> {
+                    int s = via[item];
+                    if (supply[s] < n) {
+                        if (last || !noMine.add(s)) lack(item, n);
+                        else again = true;
+                        return;
+                    }
+                    gather(s, n, depth);
+                }
+                case RECIPE -> {
+                    if (!making.add(item)) { // only through something in stock: rule that out
+                        if (last || !noStock.add(item)) lack(item, n);
+                        else again = true;
+                        return;
+                    }
+                    recipe(book.recipes[via[item]], n, depth);
+                    making.remove(item);
+                }
+                default -> lack(item, n);
+            }
+        }
+
+        void lack(int item, int n) {
+            missing.merge(item, n, Integer::sum);
+        }
+
+        boolean gather(int s, int n, int depth) {
+            Source src = q.sources.get(s);
+            if (src.tools >= 0) tool(src.tools, depth);
+            if (stop()) return false;
+            supply[s] -= n;
+            int[] g = gathers.get(s);
+            if (g == null) {
+                gathers.put(s, new int[]{n});
+                steps.add(s);
+            } else {
+                g[0] += n; // while it is there anyway
+            }
+            return true;
+        }
+
+        void tool(int set, int depth) {
+            for (int t : q.toolSets.get(set)) if (held.contains(t)) return;
+            int best = setBest[toolBase + set];
+            if (best < 0 || best == Integer.MAX_VALUE) return;
+            need(best, 1, depth + 1);
+            held.add(best);
+        }
+
+        void station(Station st, int depth) {
+            if (st == Station.HAND || stations.contains(st)) return;
+            int item = book.id(st.item);
+            if (!held.contains(item)) need(item, 1, depth + 1);
+            held.add(item);
+            stations.add(st);
+        }
+
+        void recipe(Recipe r, int n, int depth) {
+            int times = (n + r.count() - 1) / r.count();
+            station(r.station(), depth);
+            for (int i = 0; i < r.sets().length; i++) needSet(r.sets()[i], r.counts()[i] * times, depth);
+            if (stop()) return;
+            String out = book.items[r.output()];
+            if (r.station().smelts()) {
+                int ticks = r.cookTicks() * r.station().burnRate * times;
+                int f = fuel(ticks);
+                if (f < 0) f = setBest[fuelSet];
+                int count = Math.max(1, (ticks + book.fuel[f] - 1) / book.fuel[f]);
+                need(f, count, depth + 1);
+                if (stop()) return;
+                steps.add(new Plan.Smelt(r.id(), r.station(), times, out, times * r.count(), book.items[f], count));
+            } else {
+                steps.add(new Plan.Craft(r.id(), r.station(), times, out, times * r.count()));
+            }
+            stock.addTo(r.output(), times * r.count() - n);
+        }
+
+        /** The best fuel of which enough is at hand, -1 if none. */
+        int fuel(int ticks) {
+            int best = -1;
+            for (Int2IntMap.Entry e : stock.int2IntEntrySet()) {
+                int f = book.fuel[e.getIntKey()];
+                if (f > 0 && (long) f * e.getIntValue() >= ticks && (best < 0 || f > book.fuel[best] || f == book.fuel[best] && e.getIntKey() < best)) best = e.getIntKey();
+            }
+            return best;
+        }
+
+        void needSet(int set, int n, int depth) {
+            int[] options = book.sets[set];
+            for (int i = 0; i < options.length && n > 0; i++) {
+                int have = Math.min(stock.get(options[i]), n);
+                if (have > 0) {
+                    stock.addTo(options[i], -have);
+                    n -= have;
+                }
+            }
+            if (n > 0 && !stop()) need(setBest[set], n, depth + 1);
+        }
+
+        List<Plan.Step> steps() {
+            List<Plan.Step> out = new ArrayList<>(steps.size());
+            for (Object o : steps) {
+                if (o instanceof Plan.Step s) {
+                    out.add(s);
+                } else {
+                    Source src = q.sources.get((Integer) o);
+                    out.add(new Plan.Gather(book.items[src.item], gathers.get(o)[0], src.blocks));
+                }
+            }
+            return Collections.unmodifiableList(out);
+        }
+
+        List<Plan.Missing> missing() {
+            List<Plan.Missing> out = new ArrayList<>();
+            missing.forEach((i, n) -> out.add(Planner.this.missing(i, n)));
+            return Collections.unmodifiableList(out);
+        }
+    }
+
+    private Plan.Missing missing(int item, int n) {
+        List<String> blocks = book.dropsOf(item).stream().map(d -> RecipeBook.blockId(d.block())).distinct().toList();
+        // not "obsidian, from an ender chest", unless there is nothing better to say
+        List<String> natural = blocks.stream().filter(b -> book.id(b) < 0 || !book.made[book.id(b)]).toList();
+        blocks = (natural.isEmpty() ? blocks : natural).stream().limit(4).toList();
+        boolean self = blocks.size() == 1 && blocks.get(0).equals(book.items[item]);
+        Set<String> machines = book.machines(item);
+        if (!machines.isEmpty() && (blocks.isEmpty() || self)) {
+            return new Plan.Missing(book.items[item], n, Plan.Why.MACHINE, machines.stream().limit(4).toList());
+        }
+        if (!blocks.isEmpty()) return new Plan.Missing(book.items[item], n, Plan.Why.NOT_NEARBY, blocks);
+        return new Plan.Missing(book.items[item], n, Plan.Why.UNKNOWN, List.of());
+    }
+
+    /** item -> the few extra sets it is in */
+    private static final class Int2ObjectLists {
+        private static final int[] NONE = new int[0];
+        private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<IntArrayList> map = new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+
+        void add(int k, int v) {
+            map.computeIfAbsent(k, x -> new IntArrayList(2)).add(v);
+        }
+
+        int[] get(int k) {
+            IntArrayList l = map.get(k);
+            return l == null ? NONE : l.toIntArray();
+        }
+    }
+}

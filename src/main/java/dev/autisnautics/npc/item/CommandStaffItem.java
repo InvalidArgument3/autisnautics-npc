@@ -4,6 +4,7 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.bot.BotRecord;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -47,7 +48,7 @@ import java.util.UUID;
  * selection (or to all your bots nearby if none are selected).
  */
 public class CommandStaffItem extends Item {
-    public enum Mode { FOLLOW, STAY, MOVE, GUARD, ATTACK, GATHER, CLEAR_SELECTION }
+    public enum Mode { FOLLOW, STAY, MOVE, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION }
 
     private static final double RANGE = 64;
     private static final int GUARD_RADIUS = 8;
@@ -91,6 +92,7 @@ public class CommandStaffItem extends Item {
         tooltip.add(Component.translatable("autisnautics_npc.staff.help1").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("autisnautics_npc.staff.help2").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("autisnautics_npc.staff.help3").withStyle(ChatFormatting.GRAY));
+        tooltip.add(Component.translatable("autisnautics_npc.staff.help4").withStyle(ChatFormatting.GRAY));
     }
 
     // ------------------------------------------------------------------ clicks
@@ -180,6 +182,9 @@ public class CommandStaffItem extends Item {
             return;
         }
         BlockPos stand = block == null ? null : (face == Direction.UP || face == null ? block.above() : block.relative(face));
+        // the item in the other hand says which item is meant
+        ItemStack other = sp.getMainHandItem() == stack ? sp.getOffhandItem() : sp.getMainHandItem();
+        String held = other.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(other.getItem()).toString();
         int i = 0;
         for (BotPlayer bot : bots) {
             Order o = switch (mode) {
@@ -190,10 +195,14 @@ public class CommandStaffItem extends Item {
                 case ATTACK -> entity == null ? null : Order.attack(entity.getUUID(), bot.record.order);
                 case GATHER -> block == null ? null
                     : Order.gather(BuiltInRegistries.BLOCK.getKey(sp.level().getBlockState(block).getBlock()).toString(), block, GATHER_RADIUS, 0);
+                case CRAFT -> held == null ? null
+                    : Order.craft(held, 1, Ships.nativeBlock(bot), NpcConfig.CRAFT_SEARCH_RADIUS.get(), bot.record.order.standing());
+                case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, bot.record.order.standing());
+                case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, bot.record.order.standing());
                 case CLEAR_SELECTION -> null;
             };
             if (o == null) {
-                sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.need_target"), true);
+                sp.displayClientMessage(Component.translatable(mode == Mode.CRAFT ? "autisnautics_npc.staff.need_item" : "autisnautics_npc.staff.need_target"), true);
                 return;
             }
             bot.brain.accept(o);

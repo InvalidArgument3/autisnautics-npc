@@ -1,0 +1,38 @@
+package dev.autisnautics.npc.craft;
+
+import java.util.List;
+
+/**
+ * What to do, in order, to make something. Plain data: ids and counts only.
+ *
+ * @param missing what stands in the way; empty when the plan can be carried out
+ */
+public record Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros) {
+    public enum Status { OK, MISSING, TOO_COMPLEX }
+
+    public sealed interface Step permits Gather, Craft, Smelt {}
+
+    /** Break any of these blocks until {@code count} more of the item are in the inventory. */
+    public record Gather(String item, int count, List<String> blocks) implements Step {}
+
+    /** Make the recipe {@code times} times. */
+    public record Craft(String recipe, RecipeBook.Station station, int times, String item, int made) implements Step {}
+
+    /** Smelt {@code times} of the input, burning {@code fuelCount} of {@code fuel}. */
+    public record Smelt(String recipe, RecipeBook.Station station, int times, String item, int made, String fuel, int fuelCount) implements Step {}
+
+    public enum Why {
+        /** Drops from blocks (listed), none of which are near. */
+        NOT_NEARBY,
+        /** Only made by machines (listed) that bots cannot work. */
+        MACHINE,
+        /** No recipe and no block gives it: from mobs, trading, loot or not at all. */
+        UNKNOWN
+    }
+
+    public record Missing(String item, int count, Why why, List<String> from) {}
+
+    public boolean ok() {
+        return status == Status.OK;
+    }
+}

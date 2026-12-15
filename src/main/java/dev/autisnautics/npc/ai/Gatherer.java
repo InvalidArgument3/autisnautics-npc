@@ -1,80 +1,96 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import dev.autisnautics.npc.config.NpcConfig;
+import dev.autisnautics.npc.craft.CraftPlanning;
+import dev.autisnautics.npc.craft.RecipeBook;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /**
- * Mine every matching block near an anchor and pick up the drops. Finding blocks is cheap: whole chunk
- * sections without the block are skipped through their palette, nearer sections are scanned first, and the
- * scan is spread over several ticks.
+ * Mine every matching block near an anchor and pick up the drops. Used for the gather order, and by
+ * {@link Crafter} to fetch material and to take its own crafting table and furnace back.
  */
 public final class Gatherer {
     private enum Phase { FIND, GOTO, MINE, COLLECT }
 
-    private static final int SECTIONS_PER_TICK = 4;
+    enum Result { RUNNING, DONE, NONE, FULL, NO_TOOL }
+
     private static final int COLLECT_TICKS = 80;
+    private static final int MAX_IN_THE_WAY = 8;
 
     private final BotPlayer bot;
     private final Navigator nav;
     private final Miner miner;
     private final BotBrain brain;
+    private final BlockFinder finder;
     private Phase phase = Phase.FIND;
     @Nullable private String spec;
     @Nullable private Predicate<BlockState> predicate;
     @Nullable private BlockPos current;
     @Nullable private BlockPos lastMined;
-    private int collectTicks;
-    private final LongOpenHashSet blacklist = new LongOpenHashSet();
+    private int collectTicks, inTheWay;
+    private int mined;
     private int blacklistAge;
-
-    // incremental scan state
-    @Nullable private List<long[]> scanSections;
-    private int scanIndex;
-    @Nullable private BlockPos scanBest;
-    private double scanBestDist;
 
     Gatherer(BotPlayer bot, Navigator nav, Miner miner, BotBrain brain) {
         this.bot = bot;
         this.nav = nav;
         this.miner = miner;
         this.brain = brain;
+        this.finder = new BlockFinder(bot);
     }
 
     public void reset() {
         phase = Phase.FIND;
         current = null;
-        scanSections = null;
-        blacklist.clear();
+        spec = null;
+        mined = 0;
+        clearing = null;
+        finder.reset();
     }
 
-    /** Parses "minecraft:oak_log", "oak_log" or "#minecraft:logs". */
+    /** Has mined something it has not finished picking up. */
+    boolean collecting() {
+        return phase == Phase.COLLECT || mined > 0;
+    }
+
+    /** Parses "minecraft:oak_log", "oak_log", "#minecraft:logs", "minecraft:wheat[age=7]", or several with ';' between. */
     @Nullable
     public static Predicate<BlockState> parse(String spec) {
+        if (spec.indexOf(';') >= 0) {
+            Predicate<BlockState> any = null;
+            for (String s : spec.split(";")) {
+                Predicate<BlockState> one = parse(s);
+                if (one != null) any = any == null ? one : any.or(one);
+            }
+            return any;
+        }
         boolean tag = spec.startsWith("#");
-        ResourceLocation id = ResourceLocation.tryParse(tag ? spec.substring(1) : spec);
+        ResourceLocation id = ResourceLocation.tryParse(tag ? spec.substring(1) : RecipeBook.blockId(spec));
         if (id == null) return null;
         if (tag) {
             TagKey<Block> key = TagKey.create(Registries.BLOCK, id);
@@ -82,96 +98,151 @@ public final class Gatherer {
         }
         Block b = BuiltInRegistries.BLOCK.getOptional(id).orElse(null);
         if (b == null || b.defaultBlockState().isAir()) return null;
-        return s -> s.is(b);
+        return spec.indexOf('[') < 0 ? s -> s.is(b) : s -> s.is(b) && CraftPlanning.matches(s, spec);
     }
 
+    /** The gather order. */
     public void tick(Order o) {
-        if (!o.blocks.equals(spec)) {
-            spec = o.blocks;
-            predicate = parse(spec);
+        int before = mined;
+        Result r = work(o.blocks, o.pos, o.radius, BlockFinder.Mode.ORDER, () -> o.count > 0 && o.progress >= o.count);
+        o.progress += mined - before;
+        switch (r) {
+            case DONE -> brain.finish(Component.translatable("autisnautics_npc.msg.gather_done", o.progress, o.blocks));
+            case FULL -> brain.finish(Component.translatable("autisnautics_npc.msg.inventory_full", o.progress, o.blocks));
+            case NONE -> brain.finish(Component.translatable(predicate == null ? "autisnautics_npc.msg.unknown_block" : "autisnautics_npc.msg.gather_none",
+                o.blocks, o.radius, o.progress));
+            case NO_TOOL -> {
+                BlockState hard = finder.tooHard();
+                Block b = hard == null ? net.minecraft.world.level.block.Blocks.AIR : hard.getBlock();
+                if (o.triedTool || hard == null) {
+                    brain.finish(Component.translatable("autisnautics_npc.msg.no_tool", b.getName()));
+                } else { // get one first, like a player would
+                    o.triedTool = true;
+                    brain.say(Component.translatable("autisnautics_npc.msg.need_tool", b.getName()));
+                    brain.accept(Order.craft("@" + BuiltInRegistries.BLOCK.getKey(b), 1, o.pos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), o));
+                }
+            }
+            default -> { }
+        }
+    }
+
+    /** Take back one block the bot placed. DONE when it is gone and its drops are picked up, or if it is not there. */
+    Result takeBack(BlockPos pos, Block block) {
+        String key = "at " + pos.asLong();
+        if (!key.equals(spec)) {
             reset();
+            spec = key;
+            predicate = s -> s.is(block);
         }
-        if (predicate == null) {
-            brain.finish(Component.translatable("autisnautics_npc.msg.unknown_block", o.blocks));
-            return;
+        if (phase == Phase.FIND) {
+            if (mined > 0 || !predicate.test(bot.level().getBlockState(pos))) return Result.DONE;
+            if (finder.blacklist.contains(pos.asLong())) return Result.NONE;
+            current = pos;
+            phase = Phase.GOTO;
         }
-        if (phase == Phase.FIND && o.count > 0 && o.progress >= o.count) { // only after the last drop is collected
-            brain.finish(Component.translatable("autisnautics_npc.msg.gather_done", o.progress, o.blocks));
-            return;
+        return act();
+    }
+
+    /** One tick of finding, mining and picking up, until {@code enough} says so. */
+    Result work(String blocks, BlockPos anchor, int radius, BlockFinder.Mode mode, BooleanSupplier enough) {
+        if (!blocks.equals(spec)) {
+            reset();
+            spec = blocks;
+            predicate = parse(blocks);
         }
-        if (InventoryHelper.isFull(bot)) {
-            brain.finish(Component.translatable("autisnautics_npc.msg.inventory_full", o.progress, o.blocks));
-            return;
+        if (predicate == null) return Result.NONE;
+        if (phase == Phase.FIND) { // only after the last drop is collected
+            if (enough.getAsBoolean()) return Result.DONE;
+            if (InventoryHelper.isFull(bot) && !Packs.stowExtra(bot)) return Result.FULL;
+            if (++blacklistAge > 1200) {
+                blacklistAge = 0;
+                finder.blacklist.clear();
+            }
+            if (!finder.running()) finder.start(predicate, anchor, radius, mode);
+            if (!finder.step()) return Result.RUNNING;
+            current = finder.result();
+            if (current == null) return finder.tooHard() != null ? Result.NO_TOOL : Result.NONE;
+            phase = Phase.GOTO;
         }
-        if (++blacklistAge > 1200) {
-            blacklistAge = 0;
-            blacklist.clear();
-        }
+        return act();
+    }
+
+    private void giveUpOn(BlockPos pos) {
+        finder.blacklist.add(pos.asLong());
+        nav.stop();
+        phase = Phase.FIND;
+    }
+
+    private Result act() {
         ServerLevel level = bot.serverLevel();
         switch (phase) {
-            case FIND -> {
-                if (scanSections == null) startScan(o.pos, o.radius);
-                if (!scanStep(level, o.pos, o.radius)) return;
-                current = scanBest;
-                scanSections = null;
-                if (current == null) {
-                    brain.finish(Component.translatable("autisnautics_npc.msg.gather_none", o.blocks, o.radius, o.progress));
-                    return;
-                }
-                phase = Phase.GOTO;
-            }
             case GOTO -> {
                 if (!predicate.test(level.getBlockState(current))) {
                     phase = Phase.FIND;
-                    return;
+                    break;
                 }
                 if (bot.canInteractWithBlock(current, -0.5) && bot.onGround()) {
                     nav.stop();
-                    phase = Phase.MINE;
-                    return;
+                    startMining();
+                    break;
                 }
-                Vec3 c = Vec3.atCenterOf(current);
-                Navigator.State s = nav.moveTo(Target.near(c, 3.5), current.asLong());
+                Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(current), 3.5), current.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(current, 0.5)) {
-                    blacklist.add(current.asLong());
-                    nav.stop();
-                    phase = Phase.FIND;
-                    return;
+                    giveUpOn(current);
+                    break;
                 }
                 if (s == Navigator.State.ARRIVED) {
-                    phase = Phase.MINE;
-                    return;
+                    startMining();
+                    break;
                 }
                 nav.tick();
             }
             case MINE -> {
-                if (!predicate.test(level.getBlockState(current))) {
+                BlockState st = level.getBlockState(current);
+                if (!predicate.test(st)) {
                     phase = Phase.FIND;
-                    return;
+                    break;
                 }
-                if (miner.tick(bot, current)) {
-                    o.progress++;
+                if (!InventoryHelper.canHarvest(bot, st)) { // the tool broke
+                    phase = Phase.FIND;
+                    break;
+                }
+                BlockPos first = miner.busy() ? null : inTheWay(level, current);
+                if (first != null) {
+                    if (++inTheWay > MAX_IN_THE_WAY * 600 || !mayClear(level, first)) {
+                        giveUpOn(current);
+                        break;
+                    }
+                    clearing = first;
+                }
+                BlockPos target = clearing != null ? clearing : current;
+                if (miner.tick(bot, target)) {
+                    if (target == clearing) {
+                        clearing = null;
+                        break;
+                    }
+                    mined++;
                     lastMined = current;
                     collectTicks = 0;
                     phase = Phase.COLLECT;
                 } else if (miner.failed()) {
                     miner.reset(bot);
-                    blacklist.add(current.asLong());
-                    phase = Phase.FIND;
+                    clearing = null;
+                    giveUpOn(current);
                 }
             }
             case COLLECT -> {
                 if (++collectTicks > COLLECT_TICKS) {
                     nav.stop();
                     phase = Phase.FIND;
-                    return;
+                    break;
                 }
-                if (collectTicks < 8) return; // let the drop settle
+                if (collectTicks < 8) break; // let the drop settle
                 ItemEntity item = nearestDrop(level, lastMined);
                 if (item == null) {
                     nav.stop();
                     phase = Phase.FIND;
-                    return;
+                    break;
                 }
                 nav.moveTo(Target.feet(Ships.nativePos(item), 0.9), item.getId());
                 nav.tick();
@@ -182,7 +253,40 @@ public final class Gatherer {
                     nav.invalidate();
                 }
             }
+            default -> { }
         }
+        return Result.RUNNING;
+    }
+
+    @Nullable private BlockPos clearing; // a block between the eyes and the one to mine
+
+    private void startMining() {
+        phase = Phase.MINE;
+        inTheWay = 0;
+        clearing = null;
+    }
+
+    /** The solid block that hides the target from the eyes, if any: a player has to dig that first. */
+    @Nullable
+    private BlockPos inTheWay(ServerLevel level, BlockPos target) {
+        if (Ships.at(level, target) != null) return null; // clip would mix the ship's frame with the world's
+        Vec3 eye = bot.getEyePosition(), c = Vec3.atCenterOf(target);
+        BlockHitResult hit = level.clip(new ClipContext(eye, c, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
+        if (hit.getType() != HitResult.Type.BLOCK || hit.getBlockPos().equals(target)) return null;
+        // the middle is hidden; a side that faces the bot may not be
+        for (Direction d : Direction.values()) {
+            Vec3 f = c.add(d.getStepX() * 0.45, d.getStepY() * 0.45, d.getStepZ() * 0.45);
+            if (level.clip(new ClipContext(eye, f, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot)).getBlockPos().equals(target)) return null;
+        }
+        return hit.getBlockPos();
+    }
+
+    private boolean mayClear(ServerLevel level, BlockPos pos) {
+        BlockState s = level.getBlockState(pos);
+        if (!NpcConfig.ALLOW_BREAKING.get() || s.hasBlockEntity() || s.is(dev.autisnautics.npc.NpcTags.NEVER_BREAK)
+            || s.getDestroySpeed(level, pos) < 0 || !Protection.canBreak(bot, pos)) return false;
+        for (Direction d : Direction.values()) if (level.getFluidState(pos.relative(d)).is(FluidTags.LAVA)) return false;
+        return true;
     }
 
     @Nullable
@@ -198,86 +302,5 @@ public final class Gatherer {
             }
         }
         return best;
-    }
-
-    // ------------------------------------------------------------------ scanning
-
-    private void startScan(BlockPos anchor, int radius) {
-        List<long[]> secs = new ArrayList<>();
-        int minS = SectionPos.blockToSectionCoord(anchor.getX() - radius), maxS = SectionPos.blockToSectionCoord(anchor.getX() + radius);
-        int minZ = SectionPos.blockToSectionCoord(anchor.getZ() - radius), maxZ = SectionPos.blockToSectionCoord(anchor.getZ() + radius);
-        int lowY = Math.max(bot.level().getMinBuildHeight(), anchor.getY() - radius);
-        int highY = Math.min(bot.level().getMaxBuildHeight() - 1, anchor.getY() + radius);
-        int minY = SectionPos.blockToSectionCoord(lowY), maxY = SectionPos.blockToSectionCoord(highY);
-        // distances are measured where the blocks are: in the ship's plot when gathering on a ship
-        Vec3 from = Ships.toLocal(Ships.at(bot.level(), anchor), bot.position());
-        double bx = from.x, by = from.y, bz = from.z;
-        for (int sx = minS; sx <= maxS; sx++) {
-            for (int sy = minY; sy <= maxY; sy++) {
-                for (int sz = minZ; sz <= maxZ; sz++) {
-                    double cx = (sx << 4) + 8 - bx, cy = (sy << 4) + 8 - by, cz = (sz << 4) + 8 - bz;
-                    secs.add(new long[]{sx, sy, sz, (long) (cx * cx + cy * cy + cz * cz)});
-                }
-            }
-        }
-        secs.sort((a, b) -> Long.compare(a[3], b[3]));
-        scanSections = secs;
-        scanIndex = 0;
-        scanBest = null;
-        scanBestDist = Double.MAX_VALUE;
-    }
-
-    /** Scans a few sections. True when the scan is finished. */
-    private boolean scanStep(ServerLevel level, BlockPos anchor, int radius) {
-        List<long[]> secs = scanSections;
-        int r2 = radius * radius;
-        Vec3 from = Ships.toLocal(Ships.at(level, anchor), bot.getEyePosition());
-        BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
-        for (int n = 0; n < SECTIONS_PER_TICK && scanIndex < secs.size(); n++) {
-            long[] s = secs.get(scanIndex++);
-            // nearest-first: once a section's closest corner is farther than the best hit, we are done
-            double sectionMin = Math.max(0, Math.sqrt(s[3]) - 13.9);
-            if (scanBest != null && sectionMin * sectionMin > scanBestDist) {
-                scanIndex = secs.size();
-                break;
-            }
-            int sx = (int) s[0], sy = (int) s[1], sz = (int) s[2];
-            LevelChunk chunk = level.getChunkSource().getChunkNow(sx, sz);
-            if (chunk == null) continue;
-            int idx = chunk.getSectionIndexFromSectionY(sy);
-            if (idx < 0 || idx >= chunk.getSectionsCount()) continue;
-            LevelChunkSection section = chunk.getSection(idx);
-            if (section.hasOnlyAir() || !section.maybeHas(predicate)) continue;
-            int ox = sx << 4, oy = sy << 4, oz = sz << 4;
-            for (int y = 0; y < 16; y++) {
-                for (int z = 0; z < 16; z++) {
-                    for (int x = 0; x < 16; x++) {
-                        BlockState st = section.getBlockState(x, y, z);
-                        if (!predicate.test(st)) continue;
-                        int wx = ox + x, wy = oy + y, wz = oz + z;
-                        int ax = wx - anchor.getX(), ay = wy - anchor.getY(), az = wz - anchor.getZ();
-                        if (ax * ax + ay * ay + az * az > r2) continue;
-                        double dx = wx + 0.5 - from.x, dy = wy + 0.5 - from.y, dz = wz + 0.5 - from.z;
-                        double d = dx * dx + dy * dy * 2 + dz * dz; // prefer blocks at eye level over digging down
-                        if (d >= scanBestDist) continue;
-                        m.set(wx, wy, wz);
-                        if (blacklist.contains(m.asLong()) || !exposed(level, m) || !Protection.canBreak(bot, m)) continue;
-                        scanBestDist = d;
-                        scanBest = m.immutable();
-                    }
-                }
-            }
-        }
-        return scanIndex >= secs.size();
-    }
-
-    private static boolean exposed(ServerLevel level, BlockPos pos) {
-        for (Direction d : Direction.values()) {
-            BlockPos n = pos.relative(d);
-            if (!level.isLoaded(n)) continue; // never load a chunk just to look at it
-            BlockState st = level.getBlockState(n);
-            if (st.getCollisionShape(level, n).isEmpty()) return true;
-        }
-        return false;
     }
 }

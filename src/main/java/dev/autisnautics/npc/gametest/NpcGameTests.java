@@ -377,4 +377,155 @@ public final class NpcGameTests {
         NpcConfig.DROP_ITEMS_ON_DEATH.set(true);
         h.succeed();
     }
+
+    // ------------------------------------------------------------------ crafting, containers, food
+
+    /** A tree, a stone outcrop and some iron ore in the arena, all reachable on foot. */
+    private static void wilderness(GameTestHelper h, boolean ore) {
+        fill(h, 0, 0, 0, 20, 0, 20, Blocks.GRASS_BLOCK);
+        BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE, 1);
+        for (int[] t : new int[][]{{5, 12}, {10, 15}, {15, 13}}) {
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) for (int y = 4; y <= 6; y++) h.setBlock(new BlockPos(t[0] + x, y, t[1] + z), leaves);
+            fill(h, t[0], 1, t[1], t[0], 5, t[1], Blocks.OAK_LOG);
+        }
+        fill(h, 14, 1, 3, 18, 2, 7, Blocks.STONE);
+        if (ore) fill(h, 15, 1, 4, 17, 1, 5, Blocks.IRON_ORE); // under stone
+    }
+
+    private static Order craft(GameTestHelper h, String item, int n, Order resume) {
+        return Order.craft("minecraft:" + item, n, h.absolutePos(new BlockPos(10, 1, 10)), 12, resume);
+    }
+
+    private static boolean stationLeft(GameTestHelper h) {
+        for (int x = 0; x <= 20; x++) for (int y = 1; y <= 4; y++) for (int z = 0; z <= 20; z++) {
+            if (dev.autisnautics.npc.craft.CraftPlanning.station(h.getBlockState(new BlockPos(x, y, z))) != null) return true;
+        }
+        return false;
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 2400, batch = "npc_craft_chest")
+    public static void craftsChestFromTrees(GameTestHelper h) {
+        wilderness(h, false);
+        fill(h, 2, 1, 2, 2, 2, 6, Blocks.OAK_LOG); // a log wall: not a tree, so not material
+        BotPlayer bot = spawn(h, 8, 1, 8);
+        bot.brain.accept(craft(h, "chest", 1, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.CHEST) == 1, "no chest; " + bot.record.order.describe().getString());
+            h.assertTrue(bot.record.order.type == Order.Type.STAY, "should go back to its post");
+            h.assertTrue(count(bot, Items.CRAFTING_TABLE) == 1 && !stationLeft(h), "left its crafting table");
+            for (int z = 2; z <= 6; z++) h.assertBlockPresent(Blocks.OAK_LOG, new BlockPos(2, 1, z));
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 6000, batch = "npc_craft_iron")
+    public static void ironPickaxeFromNothing(GameTestHelper h) {
+        wilderness(h, true);
+        BotPlayer bot = spawn(h, 8, 1, 8);
+        bot.brain.accept(craft(h, "iron_pickaxe", 1, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.IRON_PICKAXE) == 1, "no pickaxe; " + bot.record.order.describe().getString() + " at " + h.relativePos(bot.blockPosition()));
+            h.assertTrue(bot.record.order.type == Order.Type.STAY, "not done");
+            h.assertTrue(count(bot, Items.FURNACE) == 1 && count(bot, Items.CRAFTING_TABLE) == 1 && !stationLeft(h), "left a station");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "npc_craft_missing")
+    public static void stopsWhenSomethingIsMissing(GameTestHelper h) {
+        wilderness(h, false);
+        BotPlayer bot = spawn(h, 8, 1, 8);
+        bot.getInventory().add(new ItemStack(Items.OAK_LOG, 4));
+        bot.brain.accept(craft(h, "beacon", 1, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(bot.record.order.type == Order.Type.STAY, "still at it");
+            h.assertTrue(count(bot, Items.OAK_LOG) == 4, "started although it cannot be done");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 6000, batch = "npc_craft_restart")
+    public static void craftOrderSurvivesRestart(GameTestHelper h) {
+        wilderness(h, false);
+        BotPlayer first = spawn(h, 8, 1, 8);
+        first.getInventory().add(new ItemStack(Items.RAW_IRON, 4));
+        BotRecord r = first.record;
+        first.brain.accept(craft(h, "iron_ingot", 4, Order.stay(first.blockPosition())));
+        boolean[] restarted = {false};
+        h.succeedWhen(() -> {
+            if (!restarted[0]) {
+                h.assertTrue(!r.order.placed.isEmpty() && h.getLevel().getBlockState(r.order.placed.get(r.order.placed.size() - 1)).is(Blocks.FURNACE), "no furnace yet");
+                BotManager.get().sleep(r);
+                r.order = BotRecord.load(r.save()).order; // what a restart would read
+                h.assertTrue(r.order.type == Order.Type.CRAFT && r.order.resume != null && !r.order.placed.isEmpty(), "order lost");
+                BotManager.get().wake(r, null, null);
+                restarted[0] = true;
+            }
+            BotPlayer bot = r.entity;
+            h.assertTrue(count(bot, Items.IRON_INGOT) == 4, "ingots: " + count(bot, Items.IRON_INGOT) + ", " + r.order.describe().getString());
+            h.assertTrue(r.order.type == Order.Type.STAY, "not done");
+            h.assertTrue(!stationLeft(h), "left a station");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 4000, batch = "npc_gather_tool")
+    public static void getsAToolForWhatItIsToldToMine(GameTestHelper h) {
+        wilderness(h, true);
+        fill(h, 15, 2, 4, 17, 2, 5, Blocks.AIR);
+        BotPlayer bot = spawn(h, 8, 1, 8);
+        bot.brain.accept(Order.gather("minecraft:iron_ore", h.absolutePos(new BlockPos(10, 1, 10)), 12, 3));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.RAW_IRON) >= 3, "raw iron: " + count(bot, Items.RAW_IRON) + ", " + bot.record.order.describe().getString());
+            h.assertTrue(count(bot, Items.STONE_PICKAXE) == 1, "with what?");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 800, batch = "npc_chest")
+    public static void depositsAndWithdraws(GameTestHelper h) {
+        fill(h, 0, 0, 0, 16, 0, 16, Blocks.STONE);
+        BlockPos chest = new BlockPos(12, 1, 8);
+        h.setBlock(chest, Blocks.CHEST);
+        BotPlayer bot = spawn(h, 3, 1, 8);
+        bot.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        bot.getInventory().add(new ItemStack(Items.BREAD, 5));
+        bot.getInventory().add(new ItemStack(Items.COBBLESTONE, 64));
+        bot.getInventory().add(new ItemStack(Items.COBBLESTONE, 40));
+        bot.getInventory().add(new ItemStack(Items.DIAMOND, 7));
+        Order home = Order.stay(bot.blockPosition());
+        bot.brain.accept(Order.deposit(h.absolutePos(chest), null, 0, home));
+        net.minecraft.world.Container c = h.getBlockEntity(chest);
+        h.startSequence()
+            .thenWaitUntil(() -> h.assertTrue(bot.record.order.type == Order.Type.STAY, "depositing"))
+            .thenExecute(() -> {
+                h.assertTrue(c.countItem(Items.COBBLESTONE) == 104 && c.countItem(Items.DIAMOND) == 7, "not all put away");
+                h.assertTrue(count(bot, Items.IRON_PICKAXE) == 1 && count(bot, Items.BREAD) == 5, "should keep tools and food");
+                bot.brain.accept(Order.withdraw(h.absolutePos(chest), "minecraft:cobblestone", 70, home));
+            })
+            .thenWaitUntil(() -> h.assertTrue(bot.record.order.type == Order.Type.STAY, "withdrawing"))
+            .thenExecute(() -> {
+                h.assertTrue(count(bot, Items.COBBLESTONE) == 70 && c.countItem(Items.COBBLESTONE) == 34, "took " + count(bot, Items.COBBLESTONE));
+                done(bot);
+            })
+            .thenSucceed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_eat")
+    public static void eatsWhenHurtAndKeepsGoldenApples(GameTestHelper h) {
+        fill(h, 0, 0, 0, 8, 0, 8, Blocks.STONE);
+        BotPlayer bot = spawn(h, 3, 1, 3);
+        bot.getInventory().add(new ItemStack(Items.GOLDEN_APPLE, 1));
+        bot.getInventory().add(new ItemStack(Items.ROTTEN_FLESH, 5));
+        bot.getInventory().add(new ItemStack(Items.BREAD, 3));
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        bot.getFoodData().setFoodLevel(16);
+        bot.setHealth(14);
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.BREAD) < 3, "has not eaten");
+            h.assertTrue(bot.getHealth() >= 18, "health " + bot.getHealth());
+            h.assertTrue(count(bot, Items.GOLDEN_APPLE) == 1 && count(bot, Items.ROTTEN_FLESH) == 5, "ate the wrong thing");
+            done(bot);
+        });
+    }
 }

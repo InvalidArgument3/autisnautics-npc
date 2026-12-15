@@ -27,6 +27,9 @@ public final class Compat {
         if (loaded("adventurers_harness")) enable("Adventurer's Harness", () -> GrappleTool.TOOLS.add(new HarnessGrapple()));
         if (loaded("yo_hooks")) enable("Yo Hooks", () -> GrappleTool.TOOLS.add(new YoHooksGrapple()));
         if (loaded("create")) enable("Create", Contraptions::init);
+        if (loaded("curios")) enable("Curios", CuriosSlots::init);
+        if (loaded("accessories")) enable("Accessories", AccessoriesSlots::init);
+        if (loaded("sophisticatedbackpacks")) enable("Sophisticated Backpacks", Packs::init);
         if (loaded("sable")) enable("Sable", SableCompat::init);
     }
 

@@ -17,6 +17,9 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue RESPAWN_DELAY_TICKS;
     public static final ModConfigSpec.BooleanValue DROP_ITEMS_ON_DEATH;
     public static final ModConfigSpec.BooleanValue USE_GRAPPLES;
+    public static final ModConfigSpec.IntValue CRAFT_SEARCH_RADIUS;
+    public static final ModConfigSpec.BooleanValue CRAFT_DIG_FOR_ORES;
+    public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -42,6 +45,14 @@ public final class NpcConfig {
         ALLOW_PLACING = b.comment("Bots may tower up and bridge with scaffold blocks from their inventory.").define("allowPlacing", true);
         USE_GRAPPLES = b.comment("Bots that carry a Yo Hooks hook or wear a fuelled Adventurer's Harness may use it to reach places",
                 "they cannot walk to, or that are much quicker to grapple to.").define("useGrapples", true);
+        b.pop();
+        b.push("crafting");
+        CRAFT_SEARCH_RADIUS = b.comment("How far around the place where it was asked a bot looks for material, in blocks (all heights, loaded chunks only).")
+            .defineInRange("searchRadius", 48, 8, 128);
+        CRAFT_DIG_FOR_ORES = b.comment("true: a bot digs for buried ore and stone it needs and knows where it is. false: it only takes what lies open.")
+            .define("digForBuriedBlocks", true);
+        CRAFT_MAX_PLAN_MILLIS = b.comment("Give up planning a craft order after this long. Planning runs on its own thread, so this does not hold up the server.")
+            .defineInRange("maxPlanMillis", 5000, 100, 60000);
         b.pop();
         SPEC = b.build();
     }

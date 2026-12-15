@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:cobblestone",
+    "minecraft:cobbled_deepslate",
+    "minecraft:farmland",
+    "minecraft:dirt_path",
+    "#c:stripped_logs",
+    "#c:stripped_woods",
+    "minecraft:budding_amethyst",
+    "#minecraft:flower_pots",
+    "#minecraft:crops"
+  ]
+}

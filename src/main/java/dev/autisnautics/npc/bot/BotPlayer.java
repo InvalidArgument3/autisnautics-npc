@@ -96,7 +96,7 @@ public final class BotPlayer extends ServerPlayer {
     }
 
     public void openInventoryFor(ServerPlayer viewer) {
-        viewer.openMenu(new SimpleMenuProvider((id, inv, p) -> new BotInventoryMenu(id, inv, this),
+        viewer.openMenu(new SimpleMenuProvider((id, inv, p) -> BotInventoryMenu.open(id, inv, this),
             Component.translatable("autisnautics_npc.gui.inventory", getName())));
     }
 

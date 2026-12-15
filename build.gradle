@@ -58,8 +58,12 @@ dependencies {
     // optional mods: only their public entry points, only at compile time
     compileOnly("dev.ryanhcode.sable:sable-neoforge-1.21.1:${sable_version}") { transitive = false }
     compileOnly "maven.modrinth:open-parties-and-claims:neoforge-1.21.1-${opac_version}"
+    compileOnly "maven.modrinth:curios:${curios_version}"
+    compileOnly "maven.modrinth:accessories:${accessories_file}" // a file id: the Fabric build has the same version name
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testImplementation 'it.unimi.dsi:fastutil:8.5.12'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

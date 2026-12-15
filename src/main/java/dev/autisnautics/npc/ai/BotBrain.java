@@ -4,6 +4,7 @@ import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
 import dev.autisnautics.npc.compat.Contraptions;
+import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
@@ -36,6 +37,8 @@ public final class BotBrain {
     public final Navigator nav;
     public final Combat combat;
     public final Gatherer gatherer;
+    public final Crafter crafter;
+    private final Hauler hauler;
 
     @Nullable private LivingEntity threat;
     private int scanTimer;
@@ -53,6 +56,8 @@ public final class BotBrain {
         this.nav = new Navigator(bot, miner);
         this.combat = new Combat(bot, nav);
         this.gatherer = new Gatherer(bot, nav, miner, this);
+        this.crafter = new Crafter(bot, nav, miner, this);
+        this.hauler = new Hauler(bot, nav, this);
     }
 
     private BotRecord rec() {
@@ -67,6 +72,8 @@ public final class BotBrain {
         nav.stop();
         combat.reset();
         gatherer.reset();
+        crafter.reset();
+        hauler.reset();
         threat = null;
         following = false;
         settled = false;
@@ -80,7 +87,7 @@ public final class BotBrain {
     void finish(Component report) {
         say(report);
         Order o = rec().order;
-        accept(o.type == Order.Type.ATTACK && o.resume != null ? o.resume : Order.follow());
+        accept(o.resume != null ? o.resume : Order.follow());
     }
 
     public void say(Component msg) {
@@ -95,6 +102,8 @@ public final class BotBrain {
         nav.stop();
         combat.reset();
         gatherer.reset();
+        crafter.reset();
+        hauler.reset();
         threat = null;
         following = false;
     }
@@ -153,6 +162,8 @@ public final class BotBrain {
             case GOTO -> goTo(o.pos);
             case GUARD -> holdPosition(o.pos, 3.0);
             case GATHER -> gatherer.tick(o);
+            case CRAFT -> crafter.tick(o);
+            case DEPOSIT, WITHDRAW -> hauler.tick(o);
             default -> { }
         }
     }
@@ -162,7 +173,7 @@ public final class BotBrain {
         return switch (o.type) {
             case GUARD -> combat.findThreat(Ships.toWorld(bot.level(), Vec3.atCenterOf(o.pos)), o.radius + 4, owner);
             case FOLLOW -> combat.findThreat(owner != null ? owner.position() : bot.position(), 12, owner);
-            case GATHER -> combat.findThreat(bot.position(), 8, owner);
+            case GATHER, CRAFT -> combat.findThreat(bot.position(), 8, owner);
             default -> combat.findThreat(bot.position(), 6, owner); // stay / goto: only what comes close
         };
     }
@@ -280,9 +291,14 @@ public final class BotBrain {
             return false;
         }
         int food = bot.getFoodData().getFoodLevel();
-        boolean hungry = food <= 14 || (food < 20 && bot.getHealth() < bot.getMaxHealth() - 4 && threat == null);
-        if (!hungry) return false;
-        int slot = InventoryHelper.foodSlot(bot);
+        float hurt = bot.getMaxHealth() - bot.getHealth();
+        boolean dying = bot.getHealth() <= 8;
+        // 18 is what it takes to heal; in a fight only eat when it matters
+        boolean hungry = food <= 14 || food < 18 && hurt > 0 && threat == null || food < 20 && hurt > 4 && threat == null || food < 20 && dying;
+        if (!hungry && !dying) return false;
+        int slot = dying ? InventoryHelper.healingFoodSlot(bot) : -1;
+        if (slot < 0 && hungry) slot = InventoryHelper.foodSlot(bot);
+        if (slot < 0 && hungry && Packs.fetch(bot, InventoryHelper::goodFood, 8) > 0) slot = InventoryHelper.foodSlot(bot);
         if (slot < 0) {
             eatCooldown = 200;
             if (food <= 6) say(Component.translatable("autisnautics_npc.msg.hungry"));

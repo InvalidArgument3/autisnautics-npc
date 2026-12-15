@@ -14,7 +14,10 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Wearables;
+import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -25,13 +28,17 @@ import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -42,6 +49,8 @@ public final class NpcCommands {
     private static final SimpleCommandExceptionType NO_BOT = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.no_bot"));
     private static final SimpleCommandExceptionType NOT_LIVING = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.not_living"));
     private static final SimpleCommandExceptionType BAD_BLOCK = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_block"));
+
+    private static final SimpleCommandExceptionType BAD_ITEM = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_item"));
 
     private NpcCommands() {}
 
@@ -120,7 +129,98 @@ public final class NpcCommands {
                 }))))
             .then(Commands.literal("gather").then(botArg()
                 .then(Commands.literal("tag").then(gatherArgs("tag", true)))
-                .then(gatherArgs("block", false)))));
+                .then(gatherArgs("block", false))))
+            .then(Commands.literal("craft").then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+                .executes(c -> craft(c, 1))
+                .then(Commands.argument("count", IntegerArgumentType.integer(1, 2304))
+                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count")))))))
+            .then(haul("deposit", Order::deposit))
+            .then(haul("withdraw", Order::withdraw))
+            .then(items("equip", (b, which) -> {
+                List<ItemStack> on = Wearables.equip(b, which);
+                return Component.translatable(on.isEmpty() ? "autisnautics_npc.cmd.equip_none" : "autisnautics_npc.cmd.equipped", b.getName(), names(on));
+            }))
+            .then(items("unequip", (b, which) -> {
+                List<ItemStack> off = Wearables.unequip(b, which);
+                return Component.translatable(off.isEmpty() ? "autisnautics_npc.cmd.unequip_none" : "autisnautics_npc.cmd.unequipped", b.getName(), names(off));
+            }))
+            .then(items("stow", (b, which) -> Packs.has(b)
+                ? Component.translatable("autisnautics_npc.cmd.stowed", b.getName(), Packs.stow(b, which))
+                : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
+            .then(items("unstow", (b, which) -> Packs.has(b)
+                ? Component.translatable("autisnautics_npc.cmd.unstowed", b.getName(), Packs.fetch(b, which, Integer.MAX_VALUE))
+                : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
+            .then(Commands.literal("recipes").requires(s -> s.hasPermission(2)).executes(c -> {
+                CommandSourceStack src = c.getSource();
+                BotManager.get().crafting.stats(src.getServer()).thenAccept(s -> src.getServer().execute(() -> src.sendSuccess(() -> Component.literal(s), false)));
+                return 1;
+            })));
+    }
+
+    private static final SuggestionProvider<CommandSourceStack> ITEM_IDS = (ctx, b) ->
+        SharedSuggestionProvider.suggestResource(BuiltInRegistries.ITEM.keySet(), b);
+
+    private static int craft(CommandContext<CommandSourceStack> c, int count) throws CommandSyntaxException {
+        ResourceLocation id = ResourceLocationArgument.getId(c, "item");
+        if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
+        return order(c, b -> Order.craft(id.toString(), count, Ships.nativeBlock(b), NpcConfig.CRAFT_SEARCH_RADIUS.get(), b.record.order.standing()));
+    }
+
+    private interface Haul {
+        Order make(BlockPos pos, String item, int count, Order resume);
+    }
+
+    /** name bot pos [item [count]] */
+    private static ArgumentBuilder<CommandSourceStack, ?> haul(String name, Haul make) {
+        return Commands.literal(name).then(botArg().then(Commands.argument("pos", BlockPosArgument.blockPos())
+            .executes(c -> {
+                BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                return order(c, b -> make.make(pos, null, 0, b.record.order.standing()));
+            })
+            .then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+                .executes(c -> haul(c, make, 0))
+                .then(Commands.argument("count", IntegerArgumentType.integer(1, 100000))
+                    .executes(c -> haul(c, make, IntegerArgumentType.getInteger(c, "count")))))));
+    }
+
+    private static int haul(CommandContext<CommandSourceStack> c, Haul make, int count) throws CommandSyntaxException {
+        BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+        ResourceLocation id = ResourceLocationArgument.getId(c, "item");
+        if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
+        return order(c, b -> make.make(pos, id.toString(), count, b.record.order.standing()));
+    }
+
+    private interface OnItems {
+        Component run(BotPlayer bot, Predicate<ItemStack> which);
+    }
+
+    /** name bot [item]: something done at once with the bot's things. */
+    private static ArgumentBuilder<CommandSourceStack, ?> items(String name, OnItems run) {
+        return Commands.literal(name).then(botArg()
+            .executes(c -> items(c, run, s -> !name.equals("stow") || Packs.isGoods(s)))
+            .then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+                .executes(c -> {
+                    ResourceLocation id = ResourceLocationArgument.getId(c, "item");
+                    if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
+                    Item item = BuiltInRegistries.ITEM.get(id);
+                    return items(c, run, s -> s.is(item));
+                })));
+    }
+
+    private static int items(CommandContext<CommandSourceStack> c, OnItems run, Predicate<ItemStack> which) throws CommandSyntaxException {
+        int n = 0;
+        for (BotRecord r : resolve(c, false)) {
+            if (r.entity == null || !r.entity.isAlive()) continue;
+            Component msg = run.run(r.entity, which);
+            c.getSource().sendSuccess(() -> msg, false);
+            n++;
+        }
+        if (n == 0) throw NO_BOT.create();
+        return n;
+    }
+
+    private static Component names(List<ItemStack> stacks) {
+        return Component.literal(String.join(", ", stacks.stream().map(s -> s.getHoverName().getString()).toList()));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> gatherArgs(String arg, boolean tag) {
