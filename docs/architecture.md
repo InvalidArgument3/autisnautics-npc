@@ -32,7 +32,7 @@ is explicitly treated as "not a real player" by many mods (they skip it). We wan
 | Stats | Not recorded (`awardStat` is a no-op). | `BotPlayer` |
 | Chunk loading | Bots do **not** load view-distance chunks like a player and do not drive mob spawning. An awake, working bot holds a small chunk ticket (`ticketRadius`, default 3 → 3x3 chunks). | `ChunkMapMixin`, `BotManager` |
 | Ticking when far away | A bot is either **awake** (a `BotPlayer` in the world) or **asleep** (only its `BotRecord` + playerdata file; costs nothing). Idle bots (stay, or follow with the owner far away) sleep when no real player is within `idleSleepDistance` (128), and all of a player's bots sleep while the owner is offline (`sleepWhenOwnerOffline`). They wake when a player comes near / the owner logs in. | `BotManager` |
-| Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns next to its owner after `respawnDelayTicks`. `dropItemsOnDeath=false` makes it keep its items. The owner has not ruled on the default yet. | `BotManager.respawn` |
+| Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns in a free spot near its owner after `respawnDelayTicks`. `dropItemsOnDeath=false` makes it keep its items. | `BotManager.respawn` |
 | Ownership | Each bot has one owner UUID; only the owner commands it, opens its inventory or dismisses it. Ops (permission 2, including the console) can list and command any bot by name. | `BotRecord.isOwner`, `NpcCommands.resolve` |
 | Client-mod checks and kicks | A bot has no client, so it claims every network channel (`hasChannel` is always true; whatever mods then send it is dropped) and ignores kicks while the server runs. Found on the full pack: Aeronautics Player Tilt kicks any player that doesn't negotiate its channel, which kicked bots every second. Vanilla `/kick` therefore doesn't remove a bot; use `/npc dismiss`. Kicks during shutdown still save the bot and put it to sleep. | `BotPacketListener` |
 | Limit | `maxBotsPerPlayer` (default 4). | `NpcConfig` |
@@ -47,11 +47,12 @@ so any mod that stores data on players (attachments, capabilities) gets it saved
 ## 2. Controller: task layer ("script mode")
 
 `BotBrain` runs once per tick per awake bot. Each tick it clears the inputs, then exactly one behaviour drives
-them, in priority order: **eat** (when hungry or hurt and safe) → **fight** (an attack order, or a threat found
+them, in priority order: **breathe** (low on air) → **eat** (when hungry or hurt and safe, from its own food) → **fight** (an attack order, or a threat found
 for the current order) → **the standing order**.
 
 `Order` is plain data and *is* the task-call API: `follow`, `stay(pos)`, `goTo(pos)`, `guard(pos, r)`,
-`attack(uuid, resumeOrder)`, `gather(blockOrTag, pos, radius, count)`. Commands, the staff and (later) LLM mode
+`attack(uuid, resumeOrder)`, `gather(blockOrTag, pos, radius, count)`, `craft(item, count)`, `deposit(pos, item)`,
+`withdraw(pos, item, count)`. Commands, the staff and (later) LLM mode
 only produce `Order`s through `BotBrain.accept(Order)`; nothing else touches inputs. Orders are saved, so a
 restart resumes them. When an order finishes or is impossible the bot says why in chat ("smart dog": "No more
 #minecraft:logs I can reach within 24 blocks (mined 11). Coming back.") and returns to following.
@@ -62,7 +63,29 @@ Skills under the brain:
 - `Miner`: player-paced block breaking through `ServerPlayerGameMode` (correct tool chosen from inventory, break speed, drops).
 - `Combat`: melee with the best weapon in inventory; looks at the target, waits for full attack charge, jump-crits, retargets whoever hit it or its owner. Threats: anything `Enemy`, mobs targeting the bot or owner, players who just hurt either; neutral mobs and tamed animals are left alone.
 - `Gatherer`: finds the nearest matching block (palette check skips whole sections; scan spread over ticks), paths to it, mines it, collects drops; repeats until count/radius exhausted or inventory full.
+- `Crafter`: carries out a craft plan (below). `Hauler`: deposits to and withdraws from any container a player can open and shift-click, with the backpack's contents included.
+- `Breath`: floats when there is nothing else to do, surfaces when air runs low, and looks for the nearest air pocket under a roof.
 - `InventoryHelper`: best tool/weapon/food/scaffold block, slot selection.
+
+### Crafting on request
+
+`/npc craft <bot> <item> [count]` makes the bot gather, smelt and craft whatever the item needs, with real crafting
+tables and furnaces. Deciding is separate from acting:
+
+1. **Snapshot** (main thread, spread over ticks): `Survey` counts what can be dug up within `searchRadius` (48), and the bot's stock, tools and nearby stations are copied.
+2. **Plan** (`Planner`, one low-priority worker thread): pure computation on that snapshot and an immutable `RecipeBook`. It never touches a level or an entity. The result is a plain list of steps.
+3. **Act** (`Crafter`, main thread): does one step at a time through the normal skills and menus, and asks for a new plan when the world turns out different (at most 12 times).
+
+- The recipe book is built off-thread once per recipe reload. It covers vanilla crafting, smelting, blasting and smoking types, so datapack and modded recipes of those types work, and it takes block drops from the loot tables.
+- The planner settles each item once at its cheapest way to get it (Knuth's generalisation of Dijkstra). Recipe cycles can't be followed, a tag is settled by its cheapest option, and the work is bounded by the size of the book and by `maxPlanMillis`.
+- If something can't be had, the bot names what is missing and stops. Not supported: stonecutting, smithing, campfires and other mods' machines.
+- The bot makes the tool tier a block needs, and places and takes back its own table and furnace.
+- A craft order is saved like any other. After a restart it plans again from what it now has.
+
+### Worn items and backpacks
+
+- **Curios / Accessories**: `/npc equip|unequip <bot> [item]`; the slots also show in the give/take screen.
+- **Sophisticated Backpacks**: a worn backpack is part of the bot's storage: `/npc stow|unstow`, and deposit, withdraw and crafting use it.
 
 ## 3. Pathfinder (our own; Baritone read for ideas only, no code)
 
@@ -78,6 +101,9 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 - Parkour: sprint jumps over gaps, only where the landing and the flight path are clear.
 - Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. The bot digs or drops down to a target below it instead of bridging in the air.
 
+- Water: the bot climbs out onto banks up to 2 above the surface, by jumping, digging a step or placing a block.
+- Failed steps: a step that keeps failing (a jump once, most others twice) is left out of that bot's searches for 30 seconds, so it finds another way instead of repeating it.
+
 ### Moving frames (Sable)
 
 A ship's blocks live in a far-away *plot* of the same level, and its pose maps plot to world. `Ships` wraps that.
@@ -86,6 +112,10 @@ A ship's blocks live in a far-away *plot* of the same level, and its pose maps p
 - A block of a *moving* ship counts as floor only if it is there now and still will be 15 ticks from now. Jumps aim at where the landing will be. If there is no way aboard yet, the bot waits and tries again (20 ticks apart, up to 60 tries) before it gives up.
 - Bots never break or place blocks across frames.
 - Sable leaves player-to-ship collision to the client. A bot has no client, so `SableCollisionMixin` makes it collide on the server like a mob; `SableCompat` carries it with the deck.
+
+### Create contraptions
+
+`Contraptions` lets bots stand on, ride and board moving contraptions (lifts, gantries). They don't call a lift or wait for one.
 
 ### Grapples
 
@@ -100,13 +130,17 @@ Both go through reflection, so neither mod is a dependency.
 
 A bot has exactly its owner's rights. OPAC identifies players by UUID, so `OpacCompat` (OPAC's addon access overrider) and `OpacGroupMixin` (party/ally exceptions) answer for the bot with the owner's answer; there is no bypass. `Protection` asks the same question before acting, so the pathfinder treats blocks in a foreign claim as unbreakable and unplaceable, the gatherer skips them, and attack orders on protected entities are refused with a message.
 
+### Parties (FTB Teams)
+
+Bots can make their own party, invite players, accept invites and leave (`/npc party create|invite|join|leave|info`). Changes run as FTB Teams' own commands with the bot as the sender, so its limits and permissions apply. A bot accepts an invite by itself only if its owner or a fellow bot is in that party; otherwise it tells its owner. It never attacks members or allies of its own or its owner's party, nor of its owner's OPAC party. A dismissed bot leaves its party, handing over ownership first. FTB Teams has no way to set the enemy rank, so enemies are not recognised through it.
+
 Still planned: async search over a chunk snapshot, if profiling ever shows the main-thread budget is the bottleneck.
 
 ## 4. Command item, commands, hiring
 
 - **Hiring Contract** (`hire_contract`, craftable shapeless: paper + gold ingot + 3 emeralds). Right-click to hire a bot owned by you; rename the contract in an anvil to name the bot. Op commands: `/npc hire <name> [skin] [alwaysActive]` (you become the owner), and `/npc spawn <owner> <name> <pos>` (console/admin: hires for a named, possibly offline owner; the bot stays awake).
-- **Command Staff** (`command_staff`, Warhost/AW2 command-baton UX): right-click your bots to (de)select them; sneak + right-click cycles mode (Follow, Stay, Move, Guard, Attack, Gather, Clear selection); right-click a block or creature (up to 64 blocks away, like AW2's baton ray-trace) gives the order to the selection, or to all your awake bots within 64 blocks if none are selected. Move/Guard spread several bots on a square spiral around the clicked block (the start of formations). Feedback on the action bar.
-- **Commands** (owner-only per bot; `all` targets every bot you own): `/npc list | info | follow | stay | come | goto <pos> | guard [pos] [radius] | attack <entity> | gather [tag] <block> [radius] [count] | inventory | dismiss`.
+- **Command Staff** (`command_staff`, Warhost/AW2 command-baton UX): right-click your bots to (de)select them; sneak + right-click cycles mode (Follow, Stay, Move, Guard, Attack, Gather, Craft, Deposit, Withdraw, Clear selection; Craft and Withdraw use the item in your other hand); right-click a block or creature (up to 64 blocks away, like AW2's baton ray-trace) gives the order to the selection, or to all your awake bots within 64 blocks if none are selected. Move/Guard spread several bots on a square spiral around the clicked block (the start of formations). Feedback on the action bar.
+- **Commands** (owner-only per bot; `all` targets every bot you own): `/npc list | info | follow | stay | come | goto <pos> | guard [pos] [radius] | attack <entity> | gather [tag] <block> [radius] [count] | craft <item> [count] | deposit <pos> [item] [count] | withdraw <pos> [item] [count] | equip | unequip | stow | unstow | party … | inventory | dismiss`. `/npc recipes` (ops) shows the size of the recipe book.
 - **Inventory**: right-click the bot with an empty hand (or `/npc inventory`) opens a chest-style view of its full 36 slots + 4 armour + offhand; take and give items like a chest. Bots also pick up items like players.
 
 ## 5. Warhost / Ancient Warfare 2 reuse decision
@@ -122,7 +156,7 @@ that is our reference:
 | AW2/Warhost part | Decision |
 |---|---|
 | Command baton (`ItemCommandBaton`, `NpcCommand`: MOVE / ATTACK / ATTACK_AREA / GUARD / SET_HOME, ray-traced targets, selection of commanded NPCs) | **UX copied, code written ourselves** (`CommandStaffItem`). AW2's code is tied to its NPC entity class, 1.12 networking and key-bind packets; ours is a plain item with server-side ray-trace and `Order`s. |
-| Formations / army control | Ours for now (spiral spacing). AW2 has no real formation system beyond per-NPC targets; the owner's ask is "formations and all that", so lines/columns/wedges are our own design (later phase). |
+| Formations / army control | Ours for now (spiral spacing). AW2 has no real formation system beyond per-NPC targets; so lines/columns/wedges are our own design (later phase). |
 | Hiring (AW2: player-owned NPCs made from an item, upkeep at a town hall) | Ours: contract item + config limit. Owner's ruling: paper + gold ingot + 3 emeralds, 4 bots per player, no upkeep. |
 | Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, compatible with our licence) (owner's ruling: port from AW2 only, not from Warhost). The bot builds a template by placing blocks itself, as a player would. |
 | NPC AI, worksites, vehicles, factions | Not reused: our bots are players with their own controller; worksites map onto our gather/craft orders later. |
@@ -137,12 +171,14 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 - Before bots claimed every channel, EMI warned "can't send EMI packet ... missing the channel" on each bot login; with the claim it is silent.
 
 - All mod integrations are optional: `compat.mixins.json` is not required, and each integration switches itself off with one log line if its mod is missing or has changed. Tested with only NeoForge, with each mod alone, and with the full pack.
+- The pack's recipe book: about 17,000 recipes and 21,000 items, built in under a second off-thread. Plans take 5 to 310 ms off-thread.
 - Without Sable or OPAC the log has two harmless `Error loading class` mixin warnings for the missing classes.
 
 ## 7. Server cost rules (hot paths)
 
 - Sleeping bots cost nothing; awake idle bots run a few comparisons per tick.
 - Threat scans every 10 ticks, block scans spread over ticks (4 chunk sections per tick, palette pre-check).
+- Craft planning runs off the main thread; at most one craft click per tick across all bots.
 - Pathfinding budgeted globally (above). No per-tick allocation in the brain, navigator or A*.
 - Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
 
@@ -151,7 +187,7 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 - **Phase 0** (done): design, this document, scaffold, pathfinder core with tests.
 - **Phase 1 MVP** (done): hire (item + op command), ownership, staff + commands (follow, stay, come, goto, guard, attack, gather), pathfinder with walk/jump/swim/ladder/break/tower/bridge, melee, gather (mine/chop), full inventory + give/take, persistence, sleep/wake cost model, gametests.
 - **Phase 2 — movement core** (done): Sable ship pathing, Yo Hooks grapple, Adventurer's Harness, doors/gates, parkour, smarter descents, OPAC claims, bots hidden from player lists.
-- **Phase 3 — player tasks:** craft from the recipe graph with auto-gather, Curios/accessory slots, backpacks (pack mule), eat/heal management, chests (deposit/withdraw).
+- **Phase 3 — player tasks** (done): craft from the recipe graph with auto-gather, FTB Teams parties, Create contraptions, getting out of water, Curios/accessory slots, backpacks (pack mule), eat/heal management, chests (deposit/withdraw).
 - **Phase 4 — combat breadth:** Iron's Arms & Artifice guns (aim, reload), Iron's Spellbooks casting, Better Combat / Simply Swords combos, shields, bows; Warhost-style formations and army orders, selection groups.
 - **Phase 5 — building:** AW2 `.aws` template port, hut/house presets, "build shelter" order.
 - **Phase 6 — LLM mode:** natural-language → `Order` calls through an allow-listed task API, consult-on-failure, token budget and caching, per-bot mode switch.
