@@ -88,5 +88,7 @@ tasks.named('processResources', ProcessResources) {
 }
 
 jar {
+    // the brain process: java -jar, without the game
+    manifest { attributes('Main-Class': "${project.group}.remote.BrainMain", 'Implementation-Version': project.version) }
     from('LICENSE') { rename { "LICENSE_${mod_id}" } }
 }

@@ -13,19 +13,19 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ThinkingTest {
+public class ThinkingTest {
     /** A flat world of stone below y 0, with snapshots taken only when somebody asks for them. */
-    static class World implements Dispatcher.Supplies {
-        final Kinds kinds = new Kinds();
-        final int stone = kinds.add(PathWorld.SOLID, 0), bedrock = kinds.add(PathWorld.SOLID, Kinds.NO_BREAK), log = kinds.add(PathWorld.SOLID, Kinds.LOG);
+    public static class World implements Dispatcher.Supplies {
+        public final Kinds kinds = new Kinds();
+        public final int stone = kinds.add(PathWorld.SOLID, 0), bedrock = kinds.add(PathWorld.SOLID, Kinds.NO_BREAK), log = kinds.add(PathWorld.SOLID, Kinds.LOG);
         final int door = kinds.add(PathWorld.DOOR, Kinds.NO_BREAK | Kinds.SHUT);
-        final Terrain terrain = new Terrain(0, -16, 32);
-        final Tools tools = new Tools(0);
+        public final Terrain terrain = new Terrain(0, -16, 32);
+        public final Tools tools = new Tools(0);
         final java.util.Map<Long, char[]> blocks = new java.util.HashMap<>();
         long stamp = 10;
         int taken;
 
-        World() {
+        public World() {
             for (float t : new float[]{-PathWorld.INF, -PathWorld.INF, 20, PathWorld.INF, 10, PathWorld.INF}) tools.add(t);
         }
 
@@ -37,7 +37,7 @@ class ThinkingTest {
             });
         }
 
-        World set(int x, int y, int z, int kind) {
+        public World set(int x, int y, int z, int kind) {
             long key = Section.key(x >> 4, y >> 4, z >> 4);
             cells(key)[(y & 15) << 8 | (z & 15) << 4 | x & 15] = (char) kind;
             return this;
@@ -63,7 +63,7 @@ class ThinkingTest {
             return new Thinker(kinds, i -> i == 0 ? terrain : null, i -> tools);
         }
 
-        Job.Route route(Goal g, long... sections) {
+        public Job.Route route(Goal g, long... sections) {
             return new Job.Route(0, sections, false, g, 0, 0, 0, 20000, 0, true, false, true, 3, new long[0], new int[0], null, null, null);
         }
     }
@@ -234,10 +234,10 @@ class ThinkingTest {
 
     // ------------------------------------------------------------------ handing over
 
-    static class Fake implements Runner {
+    public static class Fake implements Runner {
         final List<Job> jobs = new ArrayList<>();
         final List<Long> ids = new ArrayList<>();
-        boolean alive = true, trusted;
+        public boolean alive = true, trusted;
         int capacity = 4;
 
         @Override public void start(long id, Job job) { ids.add(id); jobs.add(job); }
@@ -251,7 +251,7 @@ class ThinkingTest {
         }
     }
 
-    static Dispatcher.Question ask(Job.Route r) {
+    public static Dispatcher.Question ask(Job.Route r) {
         return (sections, chunks, last) -> r.with(sections, last);
     }
 

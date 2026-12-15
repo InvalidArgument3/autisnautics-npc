@@ -9,6 +9,7 @@ import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
+import dev.autisnautics.npc.remote.RemoteRunner;
 import dev.autisnautics.npc.think.Metrics;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -433,6 +434,10 @@ public final class BotManager {
         out.add(String.format("Workers: %d threads %.0f%% busy, %d running, %.1f block scans/s, %.1f sections copied/s. %d paths shared, %d backed off, %d stale, %d from others rejected, %d taken over",
             thinking.workers(), w.busyNanos / 1e7 / w.seconds() / thinking.workers(), thinking.dispatcher.running(), w.scans / w.seconds(), w.snapshots / w.seconds(),
             w.shared, w.backedOff, w.stale, w.rejected, w.fallbacks));
+        for (RemoteRunner r : thinking.brains()) {
+            out.add(String.format("Brain %s: %d threads, %d running, %d answered, %.1f MB sent, %.1f MB received, %d s of processor time", r.name(), r.threads(),
+                thinking.dispatcher.running(r), r.answered, r.bytesOut() / 1e6, r.bytesIn() / 1e6, r.cpuMillis / 1000));
+        }
         out.add(String.format("Bodies: %.0f%% of the ticks were those of far bots", 100.0 * w.reducedTicks / Math.max(1, w.botTicks)));
         out.add(String.format("Wait: mean %.1f, 95%% %.1f, most %.1f ms. Search: mean %.2f, 95%% %.2f, most %.2f ms, %d nodes each", w.wait.meanMillis(),
             w.wait.millis(0.95), w.wait.maxMillis(), w.search.meanMillis(), w.search.millis(0.95), w.search.maxMillis(), w.nodes / Math.max(1, w.finished())));
@@ -440,7 +445,13 @@ public final class BotManager {
     }
 
     public String statsJson() {
-        return metrics.json(paths.queued(), "");
+        StringBuilder sb = new StringBuilder(",\"remotes\":[");
+        for (RemoteRunner r : thinking.brains()) {
+            if (sb.charAt(sb.length() - 1) != '[') sb.append(',');
+            sb.append(String.format(java.util.Locale.ROOT, "{\"name\":\"%s\",\"threads\":%d,\"in\":%d,\"out\":%d,\"jobs\":%d,\"cpuMs\":%d}",
+                r.name(), r.threads(), r.bytesIn(), r.bytesOut(), r.answered, r.cpuMillis));
+        }
+        return metrics.json(paths.queued(), sb.append(']').toString());
     }
 
     // ------------------------------------------------------------------ messages

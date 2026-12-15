@@ -177,6 +177,12 @@ What stays on the server thread: taking snapshots, everything the bot's body doe
 
 `/npc stats` (ops) shows where the time goes: server thread time per tick by part, searches per second, queue, waiting and search times, worker use. `/npc stats json` gives running totals for scripts.
 
+### On other computers
+
+Setup and security: [remote-brains.md](remote-brains.md). The `remote` package speaks to brain processes over TCP. A connected brain is a `RemoteRunner`, the same interface as the local pool; the `Dispatcher` gives jobs to brains first, least loaded first, and to the local threads when they have no room. The process (`BrainMain`, main class of the mod's jar) runs the same `Thinker` over its own copy of the snapshots.
+
+Its answers are not trusted. A path becomes a `Check` job on a local worker, which has to find every step possible, for no more than the cost the path says, before the bot sees it. Wrong, late or lost jobs run locally (`localOnly`), as do those that would take a third trip for missing sections.
+
 ## 4. Command item, commands, hiring
 
 - **Hiring Contract** (`hire_contract`, craftable shapeless: paper + gold ingot + 3 emeralds). Right-click to hire a bot owned by you; rename the contract in an anvil to name the bot. Op commands: `/npc hire <name> [skin] [alwaysActive]` (you become the owner), and `/npc spawn <owner> <name> <pos>` (console/admin: hires for a named, possibly offline owner; the bot stays awake).
@@ -221,6 +227,7 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 - Threat scans every 10 ticks. Block scans and path searches run on worker threads; only copying the world for them costs server time, within a budget.
 - Craft planning runs off the main thread; at most one craft click per tick across all bots.
 - No per-tick allocation in the brain, navigator or A*.
+- Far bots look for items and idle less often, and no bot has chunk and entity lists (section 1, "Less work for bots nobody sees").
 - Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
 
 ## 8. Roadmap

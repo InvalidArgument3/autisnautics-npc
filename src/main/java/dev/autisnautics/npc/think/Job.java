@@ -1,9 +1,11 @@
 package dev.autisnautics.npc.think;
 
 import dev.autisnautics.npc.path.Goal;
+import dev.autisnautics.npc.path.LongIntMap;
 import dev.autisnautics.npc.path.Path;
 
 import javax.annotation.Nullable;
+import java.util.Arrays;
 
 /** A question about the world that can be answered from snapshots alone. Immutable; carries no Minecraft object. */
 public sealed interface Job {
@@ -59,6 +61,24 @@ public sealed interface Job {
 
     /** Check a path that somebody else found. */
     record Check(Route route, Path path) implements Job {
+        /** With all that the path runs through looked up first. */
+        public static Check of(Route route, Path p) {
+            LongIntMap keys = new LongIntMap(64);
+            long[] all = route.sections();
+            int n = all.length;
+            for (long k : all) keys.put(k, 1);
+            for (int i = 0; i < p.length(); i++) {
+                for (int dy = -1; dy <= 2; dy += 3) {
+                    long k = Section.key(p.x[i] >> 4, p.y[i] + dy >> 4, p.z[i] >> 4);
+                    if (keys.get(k) >= 0) continue;
+                    keys.put(k, 1);
+                    if (n == all.length) all = Arrays.copyOf(all, n * 2 + 8);
+                    all[n++] = k;
+                }
+            }
+            return new Check(route.with(Arrays.copyOf(all, n), true), p);
+        }
+
         @Override public int terrain() { return route.terrain(); }
         @Override public long[] sections() { return route.sections(); }
         @Override public Check with(long[] sections, boolean last) { return new Check(route.with(sections, last), path); }

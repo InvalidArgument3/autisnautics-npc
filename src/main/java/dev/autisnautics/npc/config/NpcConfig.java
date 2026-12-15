@@ -12,6 +12,11 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue WORKER_THREADS;
     public static final ModConfigSpec.IntValue SNAPSHOT_MICROS_PER_TICK;
     public static final ModConfigSpec.IntValue SNAPSHOT_SECTIONS;
+    public static final ModConfigSpec.BooleanValue REMOTE_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> REMOTE_ADDRESS;
+    public static final ModConfigSpec.IntValue REMOTE_PORT;
+    public static final ModConfigSpec.IntValue REMOTE_MAX;
+    public static final ModConfigSpec.IntValue REMOTE_TIMEOUT;
     public static final ModConfigSpec.IntValue FULL_DETAIL_DISTANCE;
     public static final ModConfigSpec.IntValue FAR_SCAN_INTERVAL;
     public static final ModConfigSpec.IntValue FAR_IDLE_INTERVAL;
@@ -51,6 +56,16 @@ public final class NpcConfig {
         SNAPSHOT_MICROS_PER_TICK = b.comment("Time per tick the server thread may spend on copying parts of the world for those threads, in microseconds.")
             .defineInRange("snapshotMicrosPerTick", 2000, 100, 50000);
         SNAPSHOT_SECTIONS = b.comment("How many 16x16x16 sections of the world to keep copies of, about 5 kB each.").defineInRange("snapshotSections", 16384, 256, 1000000);
+        b.pop();
+        b.push("remote");
+        REMOTE_ENABLED = b.comment("Let brain processes on other computers do the thinking above (java -jar <this jar> --server host:port).",
+                "They need the secret in config/autisnautics_npc-brain.secret, which is made when this is first switched on.").worldRestart().define("enabled", false);
+        REMOTE_ADDRESS = b.comment("The address of this computer to wait on. 127.0.0.1: only this computer itself, for example through an SSH tunnel.",
+                "Others can connect if it is an address in your network. Do not open it to the internet.").worldRestart().define("bindAddress", "127.0.0.1");
+        REMOTE_PORT = b.worldRestart().defineInRange("port", 25585, 1, 65535);
+        REMOTE_MAX = b.comment("How many may be connected at once.").worldRestart().defineInRange("maxBrains", 8, 1, 64);
+        REMOTE_TIMEOUT = b.comment("A question that a brain has not answered after this many milliseconds goes to the server's own threads, and that brain gets a rest.")
+            .worldRestart().defineInRange("timeoutMillis", 1000, 100, 30000);
         b.pop();
         b.push("bodies");
         FULL_DETAIL_DISTANCE = b.comment("Bots with a real player (spectators count) within this many blocks tick exactly like players, and so do bots that fight, were just hurt, ride,",

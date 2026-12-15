@@ -44,6 +44,7 @@ public final class AStar {
     private int expanded;
 
     private static final double JOIN_SLACK = 1.1;
+    private static final double DEARER = 1; // ticks
     private Path known;
     private final LongIntMap knownAt = new LongIntMap(256);
     private int joinNode = -1, joinAt;
@@ -53,6 +54,7 @@ public final class AStar {
     private boolean probing, probeHit;
     private int probeX, probeY, probeZ;
     private Move probeMove;
+    private double probeCost;
 
     public AStar() {
         allocate(4096);
@@ -152,6 +154,7 @@ public final class AStar {
     private boolean leads(int x, int y, int z, Move by, int tx, int ty, int tz, Move m) {
         probing = true;
         probeHit = false;
+        probeCost = Double.POSITIVE_INFINITY;
         probeX = tx; probeY = ty; probeZ = tz; probeMove = m;
         expand(x, y, z, by, -1, 0);
         probing = false;
@@ -160,13 +163,15 @@ public final class AStar {
 
     /**
      * Whether a path's steps from node {@code from} on are steps this search would take in that world: the index of the
-     * first node that cannot be reached from the one before it, or -1. Only while no search is running.
+     * first node that cannot be reached from the one before it, or only at a higher cost than the path says (something
+     * to dig through stands there now), or -1. Only while no search is running.
      */
     public int firstBadStep(PathWorld in, Path p, int from) {
         world = in;
         try {
             for (int i = Math.max(1, from); i < p.length(); i++) {
-                if (!leads(p.x[i - 1], p.y[i - 1], p.z[i - 1], p.move(i - 1), p.x[i], p.y[i], p.z[i], p.move(i))) return i;
+                if (!leads(p.x[i - 1], p.y[i - 1], p.z[i - 1], p.move(i - 1), p.x[i], p.y[i], p.z[i], p.move(i))
+                        || !(probeCost <= p.at[i] - p.at[i - 1] + DEARER)) return i;
             }
             return -1;
         } finally {
@@ -453,7 +458,10 @@ public final class AStar {
         if (below == PathWorld.DANGER && feet != PathWorld.WATER) return;
         if (feet == PathWorld.RAISED && !PathWorld.passable(world.type(x, y + 2, z))) return; // head would not fit
         if (probing) {
-            if (x == probeX && y == probeY && z == probeZ && m == probeMove) probeHit = true;
+            if (x == probeX && y == probeY && z == probeZ && m == probeMove) {
+                probeHit = true;
+                probeCost = Math.min(probeCost, cost);
+            }
             return;
         }
         long key = pack(x, y, z);

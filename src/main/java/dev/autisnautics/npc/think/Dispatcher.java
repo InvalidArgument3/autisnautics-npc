@@ -42,7 +42,7 @@ public final class Dispatcher {
 
     public record Done(long id, Runner by, Answer answer, long began, long nanos) {}
 
-    private static final int MAX_ROUNDS = 5;
+    private static final int MAX_ROUNDS = 5, MAX_REMOTE_ROUNDS = 3;
     private static final long MAX_PASSED_OVER = 2_000_000_000L;
 
     /** A question on its way. */
@@ -196,6 +196,7 @@ public final class Dispatcher {
                 a.chunks = add(a.chunks, n.chunks());
                 a.rounds++;
                 a.job = null;
+                if (!d.by.trusted() && a.rounds >= MAX_REMOTE_ROUNDS) a.localOnly = true; // every round costs a trip
                 (a.low ? low : waiting).addFirst(a);
             }
             case Answer.Broken b when !d.by.trusted() || a.unchecked != null -> { // a remote was wrong, or its path was
@@ -208,10 +209,17 @@ public final class Dispatcher {
             case Answer.Routed r when !d.by.trusted() && r.path() != null -> {
                 a.unchecked = (Job.Route) a.job;
                 a.checkedNodes = r.nodes();
-                a.job = new Job.Check(a.unchecked, r.path());
+                a.job = Job.Check.of(a.unchecked, r.path());
+                a.fetched = 0;
                 a.localOnly = true;
                 metrics.searched(r.path().complete ? Metrics.End.FOUND : Metrics.End.PARTIAL, d.nanos, r.nodes());
                 waiting.addFirst(a);
+            }
+            case Answer.Routed r when a.unchecked != null && r.path() != null && r.path().length() < ((Job.Check) a.job).path().length() -> {
+                metrics.stale(); // true once, but the world has moved on since the remote last heard of it
+                a.unchecked = null;
+                a.job = null;
+                (a.low ? low : waiting).addFirst(a);
             }
             default -> {
                 a.over = true;

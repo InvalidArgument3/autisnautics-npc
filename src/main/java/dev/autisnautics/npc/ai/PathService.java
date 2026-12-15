@@ -353,7 +353,7 @@ public final class PathService {
 
     private record Recheck(Job.Route route, Path path) implements Dispatcher.Question {
         @Override public Job job(long[] sections, long[] chunks, boolean last) {
-            return new Job.Check(route, path);
+            return Job.Check.of(route, path);
         }
 
         @Override public boolean remote() {

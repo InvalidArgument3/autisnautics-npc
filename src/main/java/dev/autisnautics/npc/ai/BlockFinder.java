@@ -11,11 +11,13 @@ import dev.autisnautics.npc.think.Job;
 import dev.autisnautics.npc.think.Metrics;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.Tags;
 
 import javax.annotation.Nullable;
 import java.util.Arrays;
@@ -156,7 +158,7 @@ final class BlockFinder {
         for (long at : found.found()) {
             BlockPos p = BlockPos.of(at);
             BlockState st = level.isLoaded(p) ? level.getBlockState(p) : null;
-            if (st != null && predicate.test(st) && (mode.toUse ? Protection.canUse(bot, p) : InventoryHelper.canHarvest(bot, st) && Protection.canBreak(bot, p))) {
+            if (st != null && inArea(p) && predicate.test(st) && mayKnow(p, st) && (mode.toUse ? Protection.canUse(bot, p) : InventoryHelper.canHarvest(bot, st) && Protection.canBreak(bot, p))) {
                 best = p;
                 running = false;
                 return true;
@@ -169,6 +171,22 @@ final class BlockFinder {
         }
         running = false;
         return true;
+    }
+
+    /** The answer may come from another computer, and is taken for a hint only. */
+    private boolean inArea(BlockPos p) {
+        double dx = p.getX() - anchor.getX(), dy = mode.column ? 0 : p.getY() - anchor.getY(), dz = p.getZ() - anchor.getZ();
+        return dx * dx + dy * dy + dz * dz <= (double) radius * radius;
+    }
+
+    private boolean mayKnow(BlockPos p, BlockState st) {
+        if (mode.toUse || NpcConfig.MINE_UNSEEN_ORE.get() || !st.is(Tags.Blocks.ORES)) return true;
+        ServerLevel level = bot.serverLevel();
+        for (Direction d : Direction.values()) {
+            BlockPos q = p.relative(d);
+            if (level.isLoaded(q) && level.getBlockState(q).getCollisionShape(level, q).isEmpty()) return true;
+        }
+        return false;
     }
 
     /** Out of reach from the ground below it, so that the bot would have to build its way up. */
