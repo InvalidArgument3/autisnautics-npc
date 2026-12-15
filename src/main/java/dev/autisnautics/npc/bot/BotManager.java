@@ -52,7 +52,8 @@ public final class BotManager {
     public Thinking thinking = new Thinking(metrics);
     public PathService paths = thinking.paths;
     public final CraftPlanning crafting = new CraftPlanning();
-    private int tickCount, lastCraft;
+    private int tickCount, lastCraft, realPlayersTick;
+    @Nullable private List<ServerPlayer> realPlayers;
 
     private BotManager(MinecraftServer server) {
         this.server = server;
@@ -354,6 +355,15 @@ public final class BotManager {
         metrics.part(Metrics.Part.MANAGER, t);
     }
 
+    /** Everyone but the bots. Half a second old at most. */
+    public List<ServerPlayer> realPlayers() {
+        if (realPlayers == null || tickCount - realPlayersTick >= 10) {
+            realPlayers = List.copyOf(HiddenBots.realPlayers(server.getPlayerList().getPlayers()));
+            realPlayersTick = tickCount;
+        }
+        return realPlayers;
+    }
+
     /** One bot may craft per tick. True if it is the caller's turn. */
     public boolean craftTurn() {
         if (lastCraft == tickCount) return false;
@@ -420,6 +430,10 @@ public final class BotManager {
             paths.queued(), w.ticks == 0 ? 0.0 : (double) w.queueSum / w.ticks, w.queueMax, w.finished() / w.seconds(),
             100.0 * w.ends[Metrics.End.PARTIAL.ordinal()] / Math.max(1, w.finished()), 100.0 * w.ends[Metrics.End.FAILED.ordinal()] / Math.max(1, w.finished()),
             w.ends[Metrics.End.CANCELLED.ordinal()]));
+        out.add(String.format("Workers: %d threads %.0f%% busy, %d running, %.1f block scans/s, %.1f sections copied/s. %d paths shared, %d backed off, %d stale, %d from others rejected, %d taken over",
+            thinking.workers(), w.busyNanos / 1e7 / w.seconds() / thinking.workers(), thinking.dispatcher.running(), w.scans / w.seconds(), w.snapshots / w.seconds(),
+            w.shared, w.backedOff, w.stale, w.rejected, w.fallbacks));
+        out.add(String.format("Bodies: %.0f%% of the ticks were those of far bots", 100.0 * w.reducedTicks / Math.max(1, w.botTicks)));
         out.add(String.format("Wait: mean %.1f, 95%% %.1f, most %.1f ms. Search: mean %.2f, 95%% %.2f, most %.2f ms, %d nodes each", w.wait.meanMillis(),
             w.wait.millis(0.95), w.wait.maxMillis(), w.search.meanMillis(), w.search.millis(0.95), w.search.maxMillis(), w.nodes / Math.max(1, w.finished())));
         return out;

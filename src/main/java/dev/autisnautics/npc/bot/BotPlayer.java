@@ -41,6 +41,9 @@ public final class BotPlayer extends ServerPlayer {
     public final BotBrain brain;
     private long lastSection = Long.MIN_VALUE;
     private int moveTick;
+    private boolean far;          // nobody near to see it, and nothing going on that needs every tick
+    private boolean looks = true; // scans for items and entities around it this tick
+    private int alertUntil;       // was hurt: full attention until then
 
     public BotPlayer(MinecraftServer server, ServerLevel level, GameProfile profile, BotRecord record) {
         super(server, level, profile, CLIENT_INFO);
@@ -51,12 +54,16 @@ public final class BotPlayer extends ServerPlayer {
     @Override
     public void tick() {
         Metrics m = BotManager.get().metrics;
-        m.botTick();
+        if ((tickCount + getId()) % 10 == 0) far = isFar();
+        int rest = far && idle() ? NpcConfig.FAR_IDLE_INTERVAL.get() : 1;
+        m.botTick(far);
+        if (tickCount % rest != 0) return; // by its own clock, so that what happens every 20 ticks still does
+        looks = !far || rest > 1 || tickCount % NpcConfig.FAR_SCAN_INTERVAL.get() == 0;
         long t = System.nanoTime();
         Ships.tick(this, super::tick); // game mode (block breaking), open menu, criteria
         t = m.part(Metrics.Part.PLAYER, t);
         if (!isRemoved() && isAlive()) {
-            brain.tick(); // sets movement inputs, attacks, uses items
+            brain.tick(rest); // sets movement inputs, attacks, uses items
         }
         t = m.part(Metrics.Part.BRAIN, t);
         doTick(); // Player.tick: physics, item pickup, food, attack cooldown, item use
@@ -69,6 +76,40 @@ public final class BotPlayer extends ServerPlayer {
             serverLevel().getChunkSource().move(this);
         }
         m.part(Metrics.Part.TRACKING, t);
+    }
+
+    // ------------------------------------------------------------------ less work for those nobody sees
+
+    private boolean isFar() {
+        int d = NpcConfig.FULL_DETAIL_DISTANCE.get();
+        if (d < 0 || tickCount < alertUntil || brain.fighting() || isPassenger() || isVehicle() || isUsingItem() || isInWater() || isInLava() || isOnFire()
+            || containerMenu != inventoryMenu) return false;
+        for (ServerPlayer p : BotManager.get().realPlayers()) if (p.level() == level() && p.distanceToSqr(this) <= (double) d * d) return false;
+        return true;
+    }
+
+    /** Stands around, and would go on doing just that. Anything that pushes it, hurts it or affects it ends this at once. */
+    private boolean idle() {
+        Vec3 v = getDeltaMovement();
+        return tickCount >= alertUntil && brain.idle() && onGround() && v.x * v.x + v.z * v.z < 1.0e-6 && v.y > -0.1 && v.y <= 0 && getHealth() >= getMaxHealth()
+            && !isInWater() && !isInLava() && !isOnFire() && getActiveEffects().isEmpty() && !isPassenger() && !isUsingItem() && isAlive() && !isSleeping();
+    }
+
+    /** Whether this is a tick in which it looks for items to pick up, and for changes in its inventory. */
+    public boolean looksAround() {
+        return looks;
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        alertUntil = tickCount + 200;
+        far = false;
+        return super.hurt(source, amount);
+    }
+
+    @Override
+    protected void pushEntities() {
+        if (looks) super.pushEntities();
     }
 
     @Override

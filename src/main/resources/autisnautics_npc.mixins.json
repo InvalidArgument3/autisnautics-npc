@@ -11,7 +11,10 @@
     "PlayerAdvancementsMixin",
     "PlayerInfoPacketMixin",
     "PlayerListMixin",
-    "SleepStatusMixin"
+    "PlayerMixin",
+    "ServerPlayerMixin",
+    "SleepStatusMixin",
+    "TrackedEntityMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }

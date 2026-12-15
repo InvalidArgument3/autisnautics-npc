@@ -76,7 +76,7 @@ final class Mine {
         at = bot.blockPosition();
         int lava = bot.level().getMinBuildHeight() + LAVA_LEVEL;
         int ground = Math.max(at.getY(), bot.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()));
-        this.level = level < lava && at.getY() > lava + STEP ? lava : Math.min(level, ground); // no tunnels in the air
+        this.level = level < lava && at.getY() > lava + STEP ? lava : Mth.clamp(level, bot.level().getMinBuildHeight() + 1, ground); // no tunnels in the air
         ahead = Direction.from2DDataValue(Math.floorMod(bot.getUUID().hashCode(), 4));
         aside = ahead.getClockWise();
         length = failed = legs = 0;

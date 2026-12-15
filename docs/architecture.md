@@ -37,6 +37,19 @@ is explicitly treated as "not a real player" by many mods (they skip it). We wan
 | Client-mod checks and kicks | A bot has no client, so it claims every network channel (`hasChannel` is always true; whatever mods then send it is dropped) and ignores kicks while the server runs. Found on the full pack: Aeronautics Player Tilt kicks any player that doesn't negotiate its channel, which kicked bots every second. Vanilla `/kick` therefore doesn't remove a bot; use `/npc dismiss`. Kicks during shutdown still save the bot and put it to sleep. | `BotPacketListener` |
 | Limit | `maxBotsPerPlayer` (default 4). | `NpcConfig` |
 
+### Less work for bots nobody sees
+
+A bot with a real player within `fullDetailDistance` blocks (64; spectators count) ticks exactly as a player does, every tick. So does one that fights or sees an enemy, was hurt in the last 10 seconds, rides, swims, burns, uses an item or has a container open, wherever it is. The others are **far bots**. They still are `ServerPlayer`s in the player list that other mods see ticking, with these differences (config section `bodies`):
+
+| What | Far bot | Setting |
+|---|---|---|
+| Looking for items to pick up, pushing entities, comparing the inventory for changes | every 4th tick | `farScanInterval`, 1 = every tick |
+| The whole tick, player tick events of other mods included, if it stands where it was told to, at full health, without effects or motion | every 4th tick, so hunger and the like run at a quarter of the speed | `farIdleTickInterval`, 1 = every tick |
+
+`fullDetailDistance = -1` switches both off. Walking, digging and fighting are never thinned out: they run through vanilla code every tick, or the results would differ.
+
+For **all** bots the server keeps no list of the chunks and entities their client would know about, as there is no client (`ChunkMapMixin`, `TrackedEntityMixin`). Players see bots as before, through the bot's own tracking. A mod that asks for the players tracking a chunk or entity does not get bots; `trackForBots = true` brings the vanilla lists back.
+
 ### Persistence
 
 `BotRegistry` (a `SavedData` in the overworld) holds a `BotRecord` per bot: id, name, skin, owner, current `Order`,

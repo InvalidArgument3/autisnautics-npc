@@ -113,8 +113,14 @@ public final class Metrics {
     }
 
     public void submitted() { total.submitted++; now.submitted++; }
-    public void botTick() { total.botTicks++; now.botTicks++; }
-    public void reducedTick() { total.reducedTicks++; now.reducedTicks++; }
+    /** @param reduced some of what a player does each tick is left out, or all of it */
+    public void botTick(boolean reduced) {
+        total.botTicks++;
+        now.botTicks++;
+        if (!reduced) return;
+        total.reducedTicks++;
+        now.reducedTicks++;
+    }
     public void shared() { total.shared++; now.shared++; }
     public void backedOff() { total.backedOff++; now.backedOff++; }
     public void stale() { total.stale++; now.stale++; }

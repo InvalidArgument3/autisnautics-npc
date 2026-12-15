@@ -45,7 +45,7 @@ public final class BotBrain {
     private final Breath breath;
 
     @Nullable private LivingEntity threat;
-    private int scanTimer;
+    private int scanTimer, ticks;
     private boolean following;
     private boolean settled; // stands where it was told to stay
     @Nullable private Vec3 followSpot; // native
@@ -127,7 +127,29 @@ public final class BotBrain {
 
     // ------------------------------------------------------------------ tick
 
-    public void tick() {
+    /** Is fighting or has just seen somebody to fight. */
+    public boolean fighting() {
+        return threat != null || rec().order.type == Order.Type.ATTACK;
+    }
+
+    /** Stands where it was told to, or waits for its owner to come back, and needs nothing. */
+    public boolean idle() {
+        if (fighting() || nav.state() != Navigator.State.IDLE || eatCooldown > 0 && eatCooldown < 20) return false;
+        return switch (rec().order.type) {
+            case STAY, GUARD -> settled && Ships.under(bot) == null && Contraptions.under(bot) == null;
+            case FOLLOW -> BotManager.get().onlineOwner(rec()) == null;
+            default -> false;
+        };
+    }
+
+    /** How often it has thought so far. */
+    public int ticks() {
+        return ticks;
+    }
+
+    /** @param elapsed ticks since the last time, more than one for a bot that idles far from everyone */
+    public void tick(int elapsed) {
+        ticks++;
         bot.xxa = 0;
         bot.zza = 0;
         bot.setJumping(false);
@@ -159,7 +181,7 @@ public final class BotBrain {
             }
             target = le;
         } else {
-            if (--scanTimer <= 0) {
+            if ((scanTimer -= elapsed) <= 0) {
                 scanTimer = 10;
                 long t = System.nanoTime();
                 threat = findThreat(o, owner);

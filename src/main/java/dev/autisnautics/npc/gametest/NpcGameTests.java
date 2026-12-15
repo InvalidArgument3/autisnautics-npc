@@ -657,6 +657,39 @@ public final class NpcGameTests {
         });
     }
 
+    // ------------------------------------------------------------------ bots nobody is near to
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_far")
+    public static void idleBotWakesUpForItemsAndEnemies(GameTestHelper h) {
+        fill(h, 0, 0, 0, 12, 0, 8, Blocks.STONE);
+        BotPlayer bot = spawn(h, 4, 1, 4);
+        bot.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        int[] ticks = {0};
+        int[] before = {0};
+        h.runAfterDelay(80, () -> { // (no real player is online here, so it is far from all of them)
+            h.assertTrue(bot.brain.idle(), "should be settled");
+            before[0] = bot.brain.ticks();
+        });
+        h.runAfterDelay(120, () -> {
+            ticks[0] = bot.brain.ticks() - before[0];
+            h.assertTrue(ticks[0] >= 8 && ticks[0] <= 12, "thought " + ticks[0] + " times in 40 ticks");
+            h.spawnItem(Items.EMERALD, 4.5f, 1.2f, 4.5f);
+        });
+        h.runAfterDelay(160, () -> {
+            h.assertTrue(count(bot, Items.EMERALD) == 1, "did not pick it up");
+            Zombie z = h.spawn(EntityType.ZOMBIE, new BlockPos(9, 1, 4));
+            z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+            before[0] = 1 << 30;
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(before[0] == 1 << 30, "not there yet");
+            h.assertEntityNotPresent(EntityType.ZOMBIE);
+            h.assertTrue(bot.isAlive(), "died");
+            done(bot);
+        });
+    }
+
     // ------------------------------------------------------------------ the owner's party
 
     @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_party")

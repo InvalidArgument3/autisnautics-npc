@@ -12,6 +12,10 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue WORKER_THREADS;
     public static final ModConfigSpec.IntValue SNAPSHOT_MICROS_PER_TICK;
     public static final ModConfigSpec.IntValue SNAPSHOT_SECTIONS;
+    public static final ModConfigSpec.IntValue FULL_DETAIL_DISTANCE;
+    public static final ModConfigSpec.IntValue FAR_SCAN_INTERVAL;
+    public static final ModConfigSpec.IntValue FAR_IDLE_INTERVAL;
+    public static final ModConfigSpec.BooleanValue TRACK_FOR_BOTS;
     public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
     public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
     public static final ModConfigSpec.IntValue TICKET_RADIUS;
@@ -47,6 +51,15 @@ public final class NpcConfig {
         SNAPSHOT_MICROS_PER_TICK = b.comment("Time per tick the server thread may spend on copying parts of the world for those threads, in microseconds.")
             .defineInRange("snapshotMicrosPerTick", 2000, 100, 50000);
         SNAPSHOT_SECTIONS = b.comment("How many 16x16x16 sections of the world to keep copies of, about 5 kB each.").defineInRange("snapshotSections", 16384, 256, 1000000);
+        b.pop();
+        b.push("bodies");
+        FULL_DETAIL_DISTANCE = b.comment("Bots with a real player (spectators count) within this many blocks tick exactly like players, and so do bots that fight, were just hurt, ride,",
+                "swim, or use an item, wherever they are. Others are far bots, see below. -1: all bots always tick like players.").defineInRange("fullDetailDistance", 64, -1, 1024);
+        FAR_SCAN_INTERVAL = b.comment("Far bots look for items to pick up and entities to push every so many ticks. 1: every tick, like players.").defineInRange("farScanInterval", 4, 1, 20);
+        FAR_IDLE_INTERVAL = b.comment("Far bots that stand where they were told to, with nothing to do, full health and no effects, tick every so many ticks. 1: every tick, like players.")
+            .defineInRange("farIdleTickInterval", 4, 1, 20);
+        TRACK_FOR_BOTS = b.comment("Keep lists of the chunks and entities that a client of the bot would have to know about. Bots have no client, so nothing needs them,",
+                "unless another mod relies on them for every player. Who sees the bots is not affected.").worldRestart().define("trackForBots", false);
         b.pop();
         b.push("pathfinding");
         PATH_NODES_PER_TICK = b.comment("Search nodes expanded per server tick by searches that have to run on the server thread (near ships and contraptions, and where land claims make exceptions).").defineInRange("nodesPerTick", 4000, 100, 200000);
