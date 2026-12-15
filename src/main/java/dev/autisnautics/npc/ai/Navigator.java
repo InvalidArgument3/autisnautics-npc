@@ -431,7 +431,7 @@ public final class Navigator {
         if (m == Move.ASCEND && dist < 1.4 && bot.onGround() && floorAt(tx, ty, tz) - pos.y > 0.6) jump = true;
         if (m == Move.CLIMB_UP) jump = true;
         if (bot.horizontalCollision && bot.onGround() && m != Move.CLIMB_DOWN && m != Move.DIG_DOWN && m != Move.FALL) jump = true;
-        if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision)) jump = true;
+        if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision && ty >= py)) jump = true;
         bot.setJumping(jump);
 
         if ((m == Move.WALK || m == Move.DIAGONAL) && !bot.isShiftKeyDown() && bot.getFoodData().getFoodLevel() > 6 && straightAhead(p, ty)) {
