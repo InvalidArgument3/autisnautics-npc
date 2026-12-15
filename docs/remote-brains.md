@@ -11,7 +11,7 @@ Try without it first. The server's own worker threads (`workerThreads`) do the s
 3. Connect, in one of two ways:
    - **SSH tunnel**, nothing to open on the server: leave `bindAddress = "127.0.0.1"`, and on the other computer run `ssh -N -L 25585:127.0.0.1:25585 user@server`. The brain then connects to `127.0.0.1:25585`.
    - **Directly in your own network**: set `bindAddress` to the server's address in that network, and let the port (`port`, 25585) through its firewall for the other computer only.
-4. On the other computer: `java -jar autisnautics_npc-<version>.jar --server <address>:25585 --secret-file autisnautics_npc-brain.secret`
+4. On the other computer: `java -jar autisnautics-npc-<version>.jar --server <address>:25585 --secret-file autisnautics_npc-brain.secret`
 
 `/npc stats` then lists the brain. Start as many as you like on as many computers (`maxBrains`, 8); the work is shared by how much each has to do. `--threads` limits how many processor cores one uses, `--name` sets the name in the log. The secret can also come from the environment variable `NPC_BRAIN_SECRET`.
 
