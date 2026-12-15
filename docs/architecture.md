@@ -28,7 +28,7 @@ is explicitly treated as "not a real player" by many mods (they skip it). We wan
 | Player count / max players | Bots do **not** count towards `max-players`; a full server still admits real players. They are hidden from the tab list, `/list` and the server-list ping (owner's ruling). Clients still get a player-info entry, with `listed=false`, because they need it to draw the bot and its skin. | `PlayerListMixin` |
 | Join/leave chat | No "joined the game" broadcast for bots (they wake/sleep often); the owner gets a private message instead. | `PlayerListMixin.noJoinMessage` |
 | Sleeping | Bots never block skipping the night. | `SleepStatusMixin` |
-| Advancements | Bots earn none (no announcements, no recipe-unlock spam, no files). | `PlayerAdvancementsMixin` |
+| Advancements | Bots earn none (no announcements, no recipe-unlock spam, no files), and no criteria are watched for them. | `PlayerAdvancementsMixin` |
 | Stats | Not recorded (`awardStat` is a no-op). | `BotPlayer` |
 | Chunk loading | Bots do **not** load view-distance chunks like a player and do not drive mob spawning. An awake, working bot holds a small chunk ticket (`ticketRadius`, default 3 → 3x3 chunks). | `ChunkMapMixin`, `BotManager` |
 | Ticking when far away | A bot is either **awake** (a `BotPlayer` in the world) or **asleep** (only its `BotRecord` + playerdata file; costs nothing). Idle bots (stay, or follow with the owner far away) sleep when no real player is within `idleSleepDistance` (128), and all of a player's bots sleep while the owner is offline (`sleepWhenOwnerOffline`). They wake when a player comes near / the owner logs in. | `BotManager` |
