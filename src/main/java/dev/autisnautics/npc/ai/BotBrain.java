@@ -7,6 +7,8 @@ import dev.autisnautics.npc.compat.Contraptions;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Teams;
+import net.minecraft.world.entity.player.Player;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -138,6 +140,10 @@ public final class BotBrain {
             }
             if (!Protection.canAttack(bot, le)) {
                 finish(Component.translatable("autisnautics_npc.msg.target_protected", le.getDisplayName()));
+                return;
+            }
+            if (le instanceof Player p && Teams.friends(bot, p)) {
+                finish(Component.translatable("autisnautics_npc.msg.target_friend", le.getDisplayName()));
                 return;
             }
             target = le;

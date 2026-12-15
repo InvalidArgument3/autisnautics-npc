@@ -77,7 +77,7 @@ public final class Crafter {
     private int target = -1;       // gather: how many to have in the end
     private int made, wait, stalls;
     @Nullable private BlockPos station;
-    private boolean searched;
+    private boolean searched, goingBack, wentBack;
     private int loaded, smelted;   // smelt: in the furnace now, taken out so far
     private int smeltTicks;
 
@@ -110,6 +110,8 @@ public final class Crafter {
         stalls = 0;
         station = null;
         searched = false;
+        goingBack = false;
+        wentBack = false;
         loaded = 0;
         smelted = 0;
         smeltTicks = 0;
@@ -351,7 +353,22 @@ public final class Crafter {
             BlockPos p = stations.result();
             if (p != null && Protection.canUse(bot, p) && (s == Station.TABLE || empty(p))) station = p;
         }
+        if (goingBack) { // no room where it is (a shaft, under water): try where it was asked
+            Navigator.State st = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(o.pos), 3), o.pos.asLong());
+            if (st == Navigator.State.ARRIVED || st == Navigator.State.FAILED) {
+                goingBack = false;
+                nav.stop();
+                stalls = 0;
+            } else {
+                nav.tick();
+            }
+            return false;
+        }
         if (station == null) {
+            if (bot.isInWater() && !wentBack) {
+                goingBack = wentBack = true;
+                return false;
+            }
             if (bot.onGround() && --wait <= 0) {
                 wait = 10;
                 station = putDown(o, b);
@@ -359,6 +376,8 @@ public final class Crafter {
                     if (have(b.asItem()) == 0) {
                         avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString()); // the one that was counted on is of no use
                         replan("no " + b.asItem() + " to use");
+                    } else if (!wentBack) {
+                        goingBack = wentBack = true;
                     } else {
                         conclude(Component.translatable("autisnautics_npc.msg.no_room", b.getName()));
                     }

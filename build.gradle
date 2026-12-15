@@ -49,6 +49,10 @@ repositories {
         forRepository { maven { name = 'modrinth'; url = 'https://api.modrinth.com/maven' } }
         filter { includeGroup 'maven.modrinth' }
     }
+    exclusiveContent {
+        forRepository { maven { name = 'ftb'; url = 'https://maven.ftb.dev/releases' } }
+        filter { includeGroup 'dev.ftb.mods' }
+    }
 }
 
 dependencies {
@@ -59,6 +63,8 @@ dependencies {
     compileOnly("dev.ryanhcode.sable:sable-neoforge-1.21.1:${sable_version}") { transitive = false }
     compileOnly "maven.modrinth:open-parties-and-claims:neoforge-1.21.1-${opac_version}"
     compileOnly "maven.modrinth:curios:${curios_version}"
+    compileOnly("dev.ftb.mods:ftb-teams-neoforge:${ftbteams_version}") { transitive = false }
+    compileOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false } // types in its API
     compileOnly "maven.modrinth:accessories:${accessories_file}" // a file id: the Fabric build has the same version name
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'

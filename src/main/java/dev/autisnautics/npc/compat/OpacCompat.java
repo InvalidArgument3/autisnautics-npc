@@ -17,6 +17,8 @@ import xaero.pac.common.server.claims.protection.api.IChunkProtectionAPI;
 import xaero.pac.common.server.claims.protection.override.api.ChunkAccessOverride;
 import xaero.pac.common.server.claims.protection.override.api.ChunkAccessOverrideType;
 import xaero.pac.common.server.claims.protection.override.api.IChunkAccessOverriderAPI;
+import xaero.pac.common.server.parties.party.api.IPartyManagerAPI;
+import xaero.pac.common.server.parties.party.api.IServerPartyAPI;
 import xaero.pac.common.server.player.config.api.v2.IPlayerConfigAPI;
 
 import javax.annotation.Nonnull;
@@ -41,6 +43,16 @@ final class OpacCompat implements Protection.Rules, IChunkAccessOverriderAPI {
         OpacCompat c = new OpacCompat();
         NeoForge.EVENT_BUS.addListener((OPACServerAddonRegisterEvent e) -> e.getContext().getChunkAccessOverriderManagerAPI().register(c));
         Protection.install(c);
+        Teams.FRIENDS.add(OpacCompat::counts);
+    }
+
+    private static boolean counts(MinecraftServer server, UUID player, UUID other) {
+        IPartyManagerAPI parties = OpenPACServerAPI.get(server).getPartyManager();
+        IServerPartyAPI p = parties.getPartyByMember(player);
+        if (p == null) return false;
+        if (p.getMemberInfo(other) != null) return true;
+        IServerPartyAPI o = parties.getPartyByMember(other);
+        return o != null && p.isAlly(o.getId());
     }
 
     @Nonnull

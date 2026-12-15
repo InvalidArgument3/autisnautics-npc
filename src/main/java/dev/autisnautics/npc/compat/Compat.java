@@ -24,10 +24,12 @@ public final class Compat {
 
     public static void init() {
         if (loaded("openpartiesandclaims")) enable("Open Parties and Claims", OpacCompat::init);
+        if (loaded("ftbteams")) enable("FTB Teams", FtbTeams::init);
         if (loaded("adventurers_harness")) enable("Adventurer's Harness", () -> GrappleTool.TOOLS.add(new HarnessGrapple()));
         if (loaded("yo_hooks")) enable("Yo Hooks", () -> GrappleTool.TOOLS.add(new YoHooksGrapple()));
         if (loaded("create")) enable("Create", Contraptions::init);
-        if (loaded("curios")) enable("Curios", CuriosSlots::init);
+        // the compat layer shows Accessories' slots through Curios' API: the same slots twice, so ask only one of them
+        if (loaded("curios") && !(loaded("accessories") && loaded("accessories_compat_layer"))) enable("Curios", CuriosSlots::init);
         if (loaded("accessories")) enable("Accessories", AccessoriesSlots::init);
         if (loaded("sophisticatedbackpacks")) enable("Sophisticated Backpacks", Packs::init);
         if (loaded("sable")) enable("Sable", SableCompat::init);

@@ -5,6 +5,7 @@ import com.mojang.logging.LogUtils;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.ai.PathService;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
 import net.minecraft.ChatFormatting;
@@ -144,6 +145,8 @@ public final class BotManager {
     /** Remove a bot for good. Its inventory drops where it stands. */
     public void dismiss(BotRecord r) {
         BotPlayer bot = r.entity;
+        Teams.Parties parties = Teams.parties();
+        if (bot != null && parties != null && parties.describe(r) != null) parties.leave(bot);
         if (bot != null && bot.isAlive()) {
             bot.getInventory().dropAll();
         }

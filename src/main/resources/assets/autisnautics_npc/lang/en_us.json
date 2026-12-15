@@ -26,7 +26,7 @@
   "autisnautics_npc.staff.need_item": "Hold the item to craft in your other hand",
   "autisnautics_npc.staff.ordered": "%s bot(s): %s",
 
-  "autisnautics_npc.gui.inventory": "%s: armor, offhand, worn / inventory / hotbar",
+  "autisnautics_npc.gui.inventory": "%s: worn / inventory / hotbar",
 
   "autisnautics_npc.order.follow": "following you",
   "autisnautics_npc.order.stay": "staying at %s",
@@ -77,6 +77,22 @@
   "autisnautics_npc.msg.container_full": "The container has no room for more (put away %s items).",
   "autisnautics_npc.msg.withdrew": "Done: took %s items.",
   "autisnautics_npc.msg.withdrew_none": "There was nothing to take.",
+
+  "autisnautics_npc.msg.target_friend": "%s is with our party. I won't attack them.",
+
+  "autisnautics_npc.party.no_mod": "Bots can only have parties with FTB Teams installed.",
+  "autisnautics_npc.party.broken": "That went wrong in FTB Teams. The server log says what.",
+  "autisnautics_npc.party.created": "New party %s: %s.",
+  "autisnautics_npc.party.already": "%s is already in a party.",
+  "autisnautics_npc.party.none": "%s is in no party.",
+  "autisnautics_npc.party.invited": "%s invited %s to %s.",
+  "autisnautics_npc.party.joined": "%s joined %s.",
+  "autisnautics_npc.party.no_invitation": "%s has no party to join: its owner has none they can invite to, and nobody else invited it.",
+  "autisnautics_npc.party.left": "%s left %s.",
+  "autisnautics_npc.party.no_heir": "%s owns %s and nobody else in it is online to take it over.",
+  "autisnautics_npc.party.info": "Party %s: %s",
+  "autisnautics_npc.party.accepted": "I joined %s.",
+  "autisnautics_npc.party.stranger": "I was invited to %s, where I know nobody. To accept: /npc party join %s",
 
   "autisnautics_npc.cmd.no_bot": "No such bot of yours (or it is asleep).",
   "autisnautics_npc.cmd.not_living": "That is not a creature.",

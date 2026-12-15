@@ -3,6 +3,7 @@ package dev.autisnautics.npc.bot;
 import com.mojang.authlib.GameProfile;
 import dev.autisnautics.npc.ai.BotBrain;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.item.CommandStaffItem;
 import dev.autisnautics.npc.menu.BotInventoryMenu;
@@ -98,6 +99,13 @@ public final class BotPlayer extends ServerPlayer {
     public void openInventoryFor(ServerPlayer viewer) {
         viewer.openMenu(new SimpleMenuProvider((id, inv, p) -> BotInventoryMenu.open(id, inv, this),
             Component.translatable("autisnautics_npc.gui.inventory", getName())));
+    }
+
+    @Override
+    public void sendSystemMessage(Component message, boolean overlay) {
+        Teams.Parties parties = Teams.parties();
+        if (parties != null && !overlay) parties.onMessage(this, message);
+        super.sendSystemMessage(message, overlay);
     }
 
     // Bots keep no statistics: no file churn, no scoreboard criteria noise.

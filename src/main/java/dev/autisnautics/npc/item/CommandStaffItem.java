@@ -117,6 +117,12 @@ public class CommandStaffItem extends Item {
         return InteractionResult.PASS;
     }
 
+    /** Before the block gets the click: a chest must not open when it is pointed out to a bot. */
+    @Override
+    public InteractionResult onItemUseFirst(ItemStack stack, UseOnContext ctx) {
+        return useOn(ctx);
+    }
+
     @Override
     public InteractionResult useOn(UseOnContext ctx) {
         Player player = ctx.getPlayer();

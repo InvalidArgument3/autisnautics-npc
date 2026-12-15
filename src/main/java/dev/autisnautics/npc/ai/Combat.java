@@ -3,6 +3,7 @@ package dev.autisnautics.npc.ai;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Teams;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
@@ -47,7 +48,8 @@ public final class Combat {
         if (e instanceof BotPlayer other && other.record.owner.equals(bot.record.owner)) return false;
         if (e instanceof Player p) {
             // only players who just hurt the bot or its owner
-            return !p.isCreative() && !p.isSpectator() && (recentlyHurtBy(bot, p) || owner != null && recentlyHurtBy(owner, p));
+            return !p.isCreative() && !p.isSpectator() && (recentlyHurtBy(bot, p) || owner != null && recentlyHurtBy(owner, p))
+                && !Teams.friends(bot, p); // a party member's stray hit is no reason to fight
         }
         if (e instanceof TamableAnimal t && t.isTame()) return false;
         if (e instanceof Mob m) {

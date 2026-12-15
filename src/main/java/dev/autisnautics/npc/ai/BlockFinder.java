@@ -152,9 +152,10 @@ final class BlockFinder {
                 }
                 m.set(wx, wy, wz);
                 if (blacklist.contains(m.asLong())) continue;
-                if (!open(level, m)) {
-                    if (!mode.buried) continue;
-                    double b = Math.sqrt(d) * 2 + 6; // digging is slower than walking
+                int open = open(level, m);
+                if (open == 0 && !mode.buried && !mode.toUse) continue;
+                if (open < 2 && !mode.toUse) {
+                    double b = Math.sqrt(d) * 2 + 6; // digging is slower than walking, and so is anything under water
                     d = b * b;
                     if (d >= bestScore) continue;
                 }
@@ -168,15 +169,18 @@ final class BlockFinder {
         return true;
     }
 
-    /** Has a free side. Blocks next to lava are left alone unless they are already free. */
-    private static boolean open(ServerLevel level, BlockPos pos) {
+    /** 2: has a free side, 1: only towards water, 0: shut in. */
+    private static int open(ServerLevel level, BlockPos pos) {
+        int best = 0;
         for (Direction d : Direction.values()) {
             BlockPos n = pos.relative(d);
             if (!level.isLoaded(n)) continue; // never load a chunk just to look at it
             BlockState st = level.getBlockState(n);
-            if (st.getCollisionShape(level, n).isEmpty() && !st.getFluidState().is(FluidTags.LAVA)) return true;
+            if (!st.getCollisionShape(level, n).isEmpty() || st.getFluidState().is(FluidTags.LAVA)) continue;
+            if (st.getFluidState().isEmpty()) return 2;
+            best = 1;
         }
-        return false;
+        return best;
     }
 
     /** A log is part of a tree when going up it there are leaves that grew there. */

@@ -8,7 +8,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -21,8 +24,21 @@ final class Clicks {
     /** Right-click a block without sneaking. True if that opened a screen. */
     static boolean open(BotPlayer bot, BlockPos pos) {
         close(bot);
+        BlockState st = bot.level().getBlockState(pos);
+        if (!st.hasBlockEntity() && st.getMenuProvider(bot.level(), pos) == null) return false;
+        emptyHand(bot); // a click that does not open anything must not place what it holds
         use(bot, pos, Direction.getNearest(Ships.toLocal(Ships.at(bot.level(), pos), bot.getEyePosition()).subtract(Vec3.atCenterOf(pos))));
         return bot.containerMenu != bot.inventoryMenu;
+    }
+
+    private static void emptyHand(BotPlayer bot) {
+        Inventory inv = bot.getInventory();
+        if (!(inv.getSelected().getItem() instanceof BlockItem)) return;
+        for (int i = 0; i < Inventory.getSelectionSize(); i++) {
+            if (inv.getItem(i).getItem() instanceof BlockItem) continue;
+            inv.selected = i;
+            return;
+        }
     }
 
     static boolean use(BotPlayer bot, BlockPos pos, Direction face) {

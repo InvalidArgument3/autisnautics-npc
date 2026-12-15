@@ -1,6 +1,7 @@
 package dev.autisnautics.npc.compat;
 
 import dev.autisnautics.npc.NpcTags;
+import dev.autisnautics.npc.ai.InventoryHelper;
 import dev.autisnautics.npc.bot.BotPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -135,7 +136,14 @@ public final class Packs {
 
     /** Full hands on the job: put away what is not gear or food. True if a slot came free. */
     public static boolean stowExtra(BotPlayer bot) {
-        return stow(bot, Packs::isGoods) > 0 && bot.getInventory().getFreeSlot() >= 0;
+        return stow(bot, goods(bot)) > 0 && bot.getInventory().getFreeSlot() >= 0;
+    }
+
+    /** What to put away without being told: goods, except the stack it climbs and bridges with. */
+    public static Predicate<ItemStack> goods(BotPlayer bot) {
+        int slot = InventoryHelper.scaffoldSlot(bot);
+        ItemStack keep = slot < 0 ? null : bot.getInventory().getItem(slot);
+        return s -> s != keep && isGoods(s);
     }
 
     /** Things to haul, as opposed to what a bot works, fights and lives with. */

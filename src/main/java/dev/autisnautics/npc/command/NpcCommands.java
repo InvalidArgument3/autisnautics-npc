@@ -16,6 +16,7 @@ import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.compat.Wearables;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.ChatFormatting;
@@ -28,6 +29,7 @@ import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -35,6 +37,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -137,19 +140,35 @@ public final class NpcCommands {
             .then(haul("deposit", Order::deposit))
             .then(haul("withdraw", Order::withdraw))
             .then(items("equip", (b, which) -> {
-                List<ItemStack> on = Wearables.equip(b, which);
+                List<ItemStack> on = Wearables.equip(b, which != null ? which : s -> true);
                 return Component.translatable(on.isEmpty() ? "autisnautics_npc.cmd.equip_none" : "autisnautics_npc.cmd.equipped", b.getName(), names(on));
             }))
             .then(items("unequip", (b, which) -> {
-                List<ItemStack> off = Wearables.unequip(b, which);
+                List<ItemStack> off = Wearables.unequip(b, which != null ? which : s -> true);
                 return Component.translatable(off.isEmpty() ? "autisnautics_npc.cmd.unequip_none" : "autisnautics_npc.cmd.unequipped", b.getName(), names(off));
             }))
             .then(items("stow", (b, which) -> Packs.has(b)
-                ? Component.translatable("autisnautics_npc.cmd.stowed", b.getName(), Packs.stow(b, which))
+                ? Component.translatable("autisnautics_npc.cmd.stowed", b.getName(), Packs.stow(b, which != null ? which : Packs.goods(b)))
                 : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
             .then(items("unstow", (b, which) -> Packs.has(b)
-                ? Component.translatable("autisnautics_npc.cmd.unstowed", b.getName(), Packs.fetch(b, which, Integer.MAX_VALUE))
+                ? Component.translatable("autisnautics_npc.cmd.unstowed", b.getName(), Packs.fetch(b, which != null ? which : s -> true, Integer.MAX_VALUE))
                 : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
+            .then(Commands.literal("party")
+                .then(Commands.literal("create").then(botArg()
+                    .executes(c -> party(c, (p, bots) -> p.create(bots, null)))
+                    .then(Commands.argument("name", StringArgumentType.greedyString())
+                        .executes(c -> party(c, (p, bots) -> p.create(bots, StringArgumentType.getString(c, "name")))))))
+                .then(Commands.literal("invite").then(botArg().then(Commands.argument("player", EntityArgument.player())
+                    .executes(c -> {
+                        ServerPlayer guest = EntityArgument.getPlayer(c, "player");
+                        return party(c, (p, bots) -> p.invite(bots.get(0), guest));
+                    }))))
+                .then(bots("join", c -> party(c, (p, bots) -> each(bots, b -> p.join(b, BotManager.get().onlineOwner(b.record))))))
+                .then(bots("leave", c -> party(c, (p, bots) -> each(bots, p::leave))))
+                .then(bots("info", c -> party(c, (p, bots) -> each(bots, b -> {
+                    Component in = p.describe(b.record);
+                    return in != null ? in : Component.translatable("autisnautics_npc.party.none", b.getName());
+                })))))
             .then(Commands.literal("recipes").requires(s -> s.hasPermission(2)).executes(c -> {
                 CommandSourceStack src = c.getSource();
                 BotManager.get().crafting.stats(src.getServer()).thenAccept(s -> src.getServer().execute(() -> src.sendSuccess(() -> Component.literal(s), false)));
@@ -191,13 +210,13 @@ public final class NpcCommands {
     }
 
     private interface OnItems {
-        Component run(BotPlayer bot, Predicate<ItemStack> which);
+        Component run(BotPlayer bot, @Nullable Predicate<ItemStack> which);
     }
 
     /** name bot [item]: something done at once with the bot's things. */
     private static ArgumentBuilder<CommandSourceStack, ?> items(String name, OnItems run) {
         return Commands.literal(name).then(botArg()
-            .executes(c -> items(c, run, s -> !name.equals("stow") || Packs.isGoods(s)))
+            .executes(c -> items(c, run, null))
             .then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
                 .executes(c -> {
                     ResourceLocation id = ResourceLocationArgument.getId(c, "item");
@@ -207,7 +226,8 @@ public final class NpcCommands {
                 })));
     }
 
-    private static int items(CommandContext<CommandSourceStack> c, OnItems run, Predicate<ItemStack> which) throws CommandSyntaxException {
+    /** @param which null if no item was named */
+    private static int items(CommandContext<CommandSourceStack> c, OnItems run, @Nullable Predicate<ItemStack> which) throws CommandSyntaxException {
         int n = 0;
         for (BotRecord r : resolve(c, false)) {
             if (r.entity == null || !r.entity.isAlive()) continue;
@@ -217,6 +237,22 @@ public final class NpcCommands {
         }
         if (n == 0) throw NO_BOT.create();
         return n;
+    }
+
+    private interface OnParty {
+        Component run(Teams.Parties parties, List<BotPlayer> bots);
+    }
+
+    /** Something a bot does in a party of the team mod. */
+    private static int party(CommandContext<CommandSourceStack> c, OnParty run) throws CommandSyntaxException {
+        if (Teams.parties() == null) return reply(c, Component.translatable("autisnautics_npc.party.no_mod"));
+        List<BotPlayer> awake = resolve(c, false).stream().map(r -> r.entity).filter(b -> b != null && b.isAlive()).toList();
+        if (awake.isEmpty()) throw NO_BOT.create();
+        return reply(c, run.run(Teams.parties(), awake));
+    }
+
+    private static Component each(List<BotPlayer> bots, Function<BotPlayer, Component> f) {
+        return ComponentUtils.formatList(bots.stream().map(f).distinct().toList(), Component.literal("\n"), Function.identity());
     }
 
     private static Component names(List<ItemStack> stacks) {
