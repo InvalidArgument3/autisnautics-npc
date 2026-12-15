@@ -1,0 +1,216 @@
+package dev.autisnautics.npc.gametest;
+
+import dev.autisnautics.npc.NpcMod;
+import dev.autisnautics.npc.ai.Order;
+import dev.autisnautics.npc.bot.BotManager;
+import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.bot.BotRecord;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import java.util.UUID;
+
+/**
+ * In-world tests: a real bot (ServerPlayer in the player list) solves small courses. Each test is its own
+ * batch so bots never see each other's mobs or blocks. Arena: 24x12x24 of air; tests build what they need.
+ */
+@GameTestHolder(NpcMod.MODID)
+@PrefixGameTestTemplate(false)
+public final class NpcGameTests {
+    private static final UUID OWNER = UUID.fromString("00000000-0000-4000-8000-00000000beef");
+    private static int counter;
+
+    private NpcGameTests() {}
+
+    private static BotPlayer spawn(GameTestHelper h, int x, int y, int z) {
+        String name = "T" + (++counter) + "_" + (System.nanoTime() % 10000);
+        Vec3 at = h.absoluteVec(new Vec3(x + 0.5, y, z + 0.5));
+        BotRecord r = BotManager.get().hire(OWNER, "gametest", name, h.getLevel(), at, null, true);
+        if (r.entity == null) throw new IllegalStateException("bot did not spawn");
+        return r.entity;
+    }
+
+    private static void done(BotPlayer bot) {
+        BotManager.get().dismiss(bot.record);
+    }
+
+    private static void fill(GameTestHelper h, int x0, int y0, int z0, int x1, int y1, int z1, Block b) {
+        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) h.setBlock(x, y, z, b);
+    }
+
+    /** Stone floor at y=0 over the given x range, z 0..6, fenced with barriers so the only way is forward. */
+    private static void lane(GameTestHelper h, int x0, int x1, int y) {
+        fill(h, x0, y, 0, x1, y, 6, Blocks.STONE);
+        fill(h, x0, y + 1, 0, x1, y + 4, 0, Blocks.BARRIER);
+        fill(h, x0, y + 1, 6, x1, y + 4, 6, Blocks.BARRIER);
+    }
+
+    private static boolean near(GameTestHelper h, BotPlayer bot, int x, int y, int z, double r) {
+        Vec3 t = h.absoluteVec(new Vec3(x + 0.5, y, z + 0.5));
+        return bot.position().distanceToSqr(t) <= r * r;
+    }
+
+    private static int count(BotPlayer bot, net.minecraft.world.item.Item item) {
+        int n = 0;
+        for (int i = 0; i < bot.getInventory().getContainerSize(); i++) {
+            ItemStack s = bot.getInventory().getItem(i);
+            if (s.is(item)) n += s.getCount();
+        }
+        return n;
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "npc_walk")
+    public static void walksAndJumpsUpSteps(GameTestHelper h) {
+        lane(h, 0, 20, 0);
+        fill(h, 8, 1, 1, 20, 1, 5, Blocks.STONE);   // step up 1
+        fill(h, 13, 2, 1, 20, 2, 5, Blocks.STONE);  // and another
+        BotPlayer bot = spawn(h, 2, 1, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(17, 3, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 17, 3, 3, 1.3), "bot at " + bot.blockPosition());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_break")
+    public static void breaksThroughWall(GameTestHelper h) {
+        lane(h, 0, 20, 0);
+        fill(h, 9, 1, 1, 9, 4, 5, Blocks.DIRT);
+        fill(h, 9, 5, 0, 9, 6, 6, Blocks.BARRIER); // no climbing over
+        BotPlayer bot = spawn(h, 2, 1, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(15, 1, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 15, 1, 3, 1.3), "bot at " + bot.blockPosition());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 800, batch = "npc_bridge")
+    public static void bridgesAGap(GameTestHelper h) {
+        // two platforms at y=6 with a 5-wide gap and a 6-deep drop between them
+        fill(h, 0, 6, 1, 6, 6, 5, Blocks.STONE);
+        fill(h, 12, 6, 1, 18, 6, 5, Blocks.STONE);
+        fill(h, 0, 0, 0, 18, 0, 6, Blocks.BARRIER);
+        BotPlayer bot = spawn(h, 2, 7, 3);
+        bot.getInventory().add(new ItemStack(Items.COBBLESTONE, 16));
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(15, 7, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 15, 7, 3, 1.3), "bot at " + bot.blockPosition());
+            h.assertTrue(count(bot, Items.COBBLESTONE) < 16, "should have placed blocks");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_pillar")
+    public static void towersUp(GameTestHelper h) {
+        fill(h, 0, 0, 0, 12, 0, 12, Blocks.STONE);
+        fill(h, 8, 1, 6, 8, 4, 6, Blocks.BEDROCK); // a column it cannot break
+        BotPlayer bot = spawn(h, 3, 1, 6);
+        bot.getInventory().add(new ItemStack(Items.DIRT, 16));
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(8, 5, 6))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 8, 5, 6, 1.0), "bot at " + bot.blockPosition());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 500, batch = "npc_ladder")
+    public static void climbsLadder(GameTestHelper h) {
+        lane(h, 0, 16, 0);
+        fill(h, 8, 1, 1, 16, 5, 5, Blocks.BARRIER);
+        for (int y = 1; y <= 5; y++) h.setBlock(new BlockPos(7, y, 3), Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST));
+        BotPlayer bot = spawn(h, 2, 1, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(11, 6, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 11, 6, 3, 1.3), "bot at " + bot.blockPosition());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_swim")
+    public static void swimsAcross(GameTestHelper h) {
+        lane(h, 0, 20, 3);
+        fill(h, 0, 0, 0, 20, 2, 6, Blocks.BARRIER);
+        fill(h, 6, 1, 1, 14, 3, 5, Blocks.WATER);
+        BotPlayer bot = spawn(h, 2, 4, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(18, 4, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 18, 4, 3, 1.3), "bot at " + bot.blockPosition());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_melee")
+    public static void killsZombieWithSword(GameTestHelper h) {
+        fill(h, 0, 0, 0, 16, 0, 16, Blocks.STONE);
+        fill(h, 0, 1, 0, 16, 3, 0, Blocks.BARRIER);
+        fill(h, 0, 1, 16, 16, 3, 16, Blocks.BARRIER);
+        fill(h, 0, 1, 0, 0, 3, 16, Blocks.BARRIER);
+        fill(h, 16, 1, 0, 16, 3, 16, Blocks.BARRIER);
+        BotPlayer bot = spawn(h, 3, 1, 3);
+        bot.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        Zombie z = h.spawn(EntityType.ZOMBIE, new BlockPos(12, 1, 12));
+        z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET)); // no sunlight burning
+        bot.brain.accept(Order.attack(z.getUUID(), Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(!z.isAlive(), "zombie alive with " + z.getHealth() + " hp");
+            h.assertTrue(z.getLastHurtByMob() == bot, "killed by something else");
+            h.assertTrue(bot.getMainHandItem().is(Items.IRON_SWORD), "should fight with the sword");
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 900, batch = "npc_gather")
+    public static void chopsLogsAndPicksThemUp(GameTestHelper h) {
+        fill(h, 0, 0, 0, 16, 0, 16, Blocks.GRASS_BLOCK);
+        fill(h, 10, 1, 8, 10, 4, 8, Blocks.OAK_LOG);
+        fill(h, 5, 1, 12, 5, 2, 12, Blocks.BIRCH_LOG);
+        BotPlayer bot = spawn(h, 3, 1, 3);
+        bot.getInventory().add(new ItemStack(Items.IRON_AXE));
+        bot.brain.accept(Order.gather("#minecraft:logs", h.absolutePos(new BlockPos(8, 1, 8)), 12, 6));
+        h.succeedWhen(() -> {
+            int logs = count(bot, Items.OAK_LOG) + count(bot, Items.BIRCH_LOG);
+            h.assertTrue(logs >= 6, "has " + logs + " logs, order " + bot.record.order.type);
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 200, batch = "npc_persist")
+    public static void inventoryAndOrderSurviveSleep(GameTestHelper h) {
+        fill(h, 0, 0, 0, 8, 0, 8, Blocks.STONE);
+        BotPlayer bot = spawn(h, 3, 1, 3);
+        bot.getInventory().add(new ItemStack(Items.DIAMOND, 5));
+        bot.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        BlockPos guard = h.absolutePos(new BlockPos(4, 1, 4));
+        bot.brain.accept(Order.guard(guard, 7));
+        BotRecord r = bot.record;
+        BlockPos before = bot.blockPosition();
+        BotManager.get().sleep(r);
+        h.assertTrue(r.entity == null, "still awake after sleep");
+        h.assertTrue(h.getLevel().getServer().getPlayerList().getPlayer(r.id) == null, "still in player list");
+        BotPlayer again = BotManager.get().wake(r, null, null);
+        h.assertTrue(again != bot, "should be a fresh entity");
+        h.assertTrue(count(again, Items.DIAMOND) == 5, "diamonds: " + count(again, Items.DIAMOND));
+        h.assertTrue(again.getItemBySlot(EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE), "armor lost");
+        h.assertTrue(again.blockPosition().equals(before), "moved: " + before + " -> " + again.blockPosition());
+        h.assertTrue(r.order.type == Order.Type.GUARD && guard.equals(r.order.pos) && r.order.radius == 7, "order lost: " + r.order.save());
+        // and the order survives the NBT round trip the registry file uses
+        BotRecord copy = BotRecord.load(r.save());
+        h.assertTrue(copy.order.type == Order.Type.GUARD && copy.owner.equals(OWNER), "record round trip");
+        done(again);
+        h.succeed();
+    }
+}

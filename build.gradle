@@ -26,6 +26,7 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
+            systemProperty 'autisnautics_npc.debug', 'true'
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
         }
         configureEach {

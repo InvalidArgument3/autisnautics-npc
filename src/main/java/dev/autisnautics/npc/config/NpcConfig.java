@@ -1,0 +1,43 @@
+package dev.autisnautics.npc.config;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/** Server config (world/serverconfig/autisnautics_npc-server.toml). */
+public final class NpcConfig {
+    public static final ModConfigSpec SPEC;
+    public static final ModConfigSpec.IntValue MAX_BOTS_PER_PLAYER;
+    public static final ModConfigSpec.IntValue PATH_NODES_PER_TICK;
+    public static final ModConfigSpec.IntValue PATH_MAX_NODES;
+    public static final ModConfigSpec.IntValue PATH_MAX_MICROS_PER_TICK;
+    public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
+    public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
+    public static final ModConfigSpec.IntValue TICKET_RADIUS;
+    public static final ModConfigSpec.IntValue IDLE_SLEEP_DISTANCE;
+    public static final ModConfigSpec.BooleanValue SLEEP_WHEN_OWNER_OFFLINE;
+    public static final ModConfigSpec.IntValue RESPAWN_DELAY_TICKS;
+
+    static {
+        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+        b.push("bots");
+        MAX_BOTS_PER_PLAYER = b.comment("How many bots one player may own.").defineInRange("maxBotsPerPlayer", 4, 0, 256);
+        TICKET_RADIUS = b.comment("Chunk ticket radius a working bot keeps around itself (3 = the 3x3 chunks around it tick).")
+            .defineInRange("ticketRadius", 3, 2, 8);
+        IDLE_SLEEP_DISTANCE = b.comment("A bot with no work (stay, or follow with the owner far away) is saved and removed from the world",
+                "when no real player is within this many blocks, and comes back when one is. 0 disables.")
+            .defineInRange("idleSleepDistance", 128, 0, 4096);
+        SLEEP_WHEN_OWNER_OFFLINE = b.comment("Save and remove a player's bots while that player is offline.")
+            .define("sleepWhenOwnerOffline", true);
+        RESPAWN_DELAY_TICKS = b.comment("Ticks after death before a bot respawns next to its owner.").defineInRange("respawnDelayTicks", 100, 20, 72000);
+        b.pop();
+        b.push("pathfinding");
+        PATH_NODES_PER_TICK = b.comment("Search nodes expanded per server tick across all bots.").defineInRange("nodesPerTick", 4000, 100, 200000);
+        PATH_MAX_NODES = b.comment("Nodes one search may expand before it settles for a partial path.").defineInRange("maxNodes", 20000, 1000, 1000000);
+        PATH_MAX_MICROS_PER_TICK = b.comment("Hard time budget for pathfinding per tick, in microseconds.").defineInRange("maxMicrosPerTick", 2500, 100, 50000);
+        ALLOW_BREAKING = b.comment("Bots may break blocks that are in their way.").define("allowBreaking", true);
+        ALLOW_PLACING = b.comment("Bots may tower up and bridge with scaffold blocks from their inventory.").define("allowPlacing", true);
+        b.pop();
+        SPEC = b.build();
+    }
+
+    private NpcConfig() {}
+}

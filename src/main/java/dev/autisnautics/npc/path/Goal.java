@@ -36,4 +36,23 @@ public interface Goal {
             @Override public String toString() { return "near " + px + "," + py + "," + pz + " r" + range; }
         };
     }
+
+    /** Stand with the feet within {@code range} of a point (for go-to, stay, follow). */
+    static Goal feet(double px, double py, double pz, double range) {
+        double r2 = range * range;
+        return new Goal() {
+            @Override public boolean isGoal(int x, int y, int z) {
+                double dx = x + 0.5 - px, dy = y - py, dz = z + 0.5 - pz;
+                return dx * dx + dy * dy + dz * dz <= r2;
+            }
+            @Override public double heuristic(int x, int y, int z) {
+                double dx = px - (x + 0.5), dy = py - y, dz = pz - (z + 0.5);
+                double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                if (d <= range) return 0;
+                double s = (d - range) / d;
+                return Costs.estimate(dx * s, dy * s, dz * s);
+            }
+            @Override public String toString() { return "feet " + px + "," + py + "," + pz + " r" + range; }
+        };
+    }
 }

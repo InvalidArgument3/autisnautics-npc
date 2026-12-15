@@ -3,6 +3,11 @@
   "minVersion": "0.8",
   "package": "dev.autisnautics.npc.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": [],
+  "mixins": [
+    "ChunkMapMixin",
+    "PlayerAdvancementsMixin",
+    "PlayerListMixin",
+    "SleepStatusMixin"
+  ],
   "injectors": { "defaultRequire": 1 }
 }

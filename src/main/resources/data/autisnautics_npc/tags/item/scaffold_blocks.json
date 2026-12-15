@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:cobblestone", "minecraft:cobbled_deepslate",
+    "minecraft:stone", "minecraft:andesite", "minecraft:diorite", "minecraft:granite", "minecraft:tuff",
+    "minecraft:netherrack", "minecraft:blackstone", "minecraft:basalt", "minecraft:end_stone",
+    "minecraft:sandstone", "minecraft:mud_bricks",
+    { "id": "#c:cobblestones", "required": false }
+  ]
+}
