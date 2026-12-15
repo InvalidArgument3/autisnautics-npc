@@ -89,6 +89,8 @@ public final class Gatherer {
     /** Fetches blocks to pillar up with, for what is too high to reach. */
     @Nullable private Gatherer climb;
     private int climbNeed;
+    private static final int MAX_DIVES = 2;
+    private int divesBefore;
     private boolean forClimbing; // this one is the fetcher: takes only what it can reach
 
     /** Has mined something it has not finished picking up. */
@@ -158,6 +160,7 @@ public final class Gatherer {
             if (finder.blacklist.contains(pos.asLong())) return Result.NONE;
             current = pos;
             phase = Phase.GOTO;
+            divesBefore = brain.dives();
         }
         return act();
     }
@@ -213,6 +216,7 @@ public final class Gatherer {
                 }
             }
             phase = Phase.GOTO;
+            divesBefore = brain.dives();
             if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
                 if (InventoryHelper.scaffolds(bot) < need) climbNeed = need;
@@ -229,6 +233,11 @@ public final class Gatherer {
 
     private Result act() {
         ServerLevel level = bot.serverLevel();
+        if ((phase == Phase.GOTO || phase == Phase.MINE) && brain.dives() - divesBefore >= MAX_DIVES) { // too deep for one breath
+            finder.giveUpAround(current);
+            giveUpOn(current);
+            return Result.RUNNING;
+        }
         switch (phase) {
             case GOTO -> {
                 if (!predicate.test(level.getBlockState(current))) {

@@ -283,7 +283,7 @@ public final class Navigator {
 
     /** Searches again, without stopping, when the target has moved or the bot has stepped onto or off a ship. */
     private void followTarget() {
-        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround() || miner.busy() || backingOff) return;
+        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround() && !bot.isInWater() || miner.busy() || backingOff) return;
         if (Ships.under(bot) != frame) {
             search();
             return;
@@ -438,6 +438,8 @@ public final class Navigator {
         if (bot.horizontalCollision && bot.onGround() && m != Move.CLIMB_DOWN && m != Move.DIG_DOWN && m != Move.FALL) jump = true;
         if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision && ty >= py)) jump = true;
         bot.setJumping(jump);
+        // what a client does when a swimmer holds the sneak key; drifting down takes more air than there is
+        if (!jump && bot.isInWater() && ty < pos.y - 0.3) bot.setDeltaMovement(bot.getDeltaMovement().add(0, -0.04, 0));
 
         if ((m == Move.WALK || m == Move.DIAGONAL) && !bot.isShiftKeyDown() && bot.getFoodData().getFoodLevel() > 6 && straightAhead(p, ty)) {
             bot.setSprinting(true);

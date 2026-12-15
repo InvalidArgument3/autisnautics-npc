@@ -16,6 +16,8 @@ final class Breath {
     private boolean gasping;
     private int look;
     @Nullable private BlockPos air;
+    @Nullable private BlockPos dry; // where it last had its head out of the water
+    private int dives;
 
     Breath(BotPlayer bot, Navigator nav) {
         this.bot = bot;
@@ -26,14 +28,17 @@ final class Breath {
     boolean tick() {
         if (!bot.isInWater() || bot.isPassenger()) {
             gasping = false;
+            dry = bot.blockPosition();
             return false;
         }
         boolean under = bot.isEyeInFluid(FluidTags.WATER);
-        if ((under || !bot.onGround()) && nav.state() != Navigator.State.MOVING) bot.setJumping(true); // or it would sink
+        if (!under) dry = bot.blockPosition();
+        if ((under || !bot.onGround()) && nav.state() != Navigator.State.MOVING && !bot.brain.miner.busy()) bot.setJumping(true); // or it would sink
         int supply = bot.getAirSupply();
         if (!gasping) {
-            if (!under || supply > LOW || bot.canBreatheUnderwater() || net.minecraft.world.effect.MobEffectUtil.hasWaterBreathing(bot)) return false;
+            if (!under || supply > reserve() || bot.canBreatheUnderwater() || net.minecraft.world.effect.MobEffectUtil.hasWaterBreathing(bot)) return false;
             gasping = true;
+            dives++;
             look = 0;
         } else if (supply >= ENOUGH) {
             gasping = false;
@@ -46,11 +51,24 @@ final class Breath {
         if (--look <= 0) { // under a roof: where is the nearest place to come up?
             look = 40;
             air = nearestAir();
+            if (air == null) air = dry; // back the way it came
         }
-        if (air == null) return false; // none close by: getting on is the best it can do
+        if (air == null) return false; // getting on is the best it can do
         nav.moveTo(Target.feet(air.getBottomCenter(), 0.9), air.asLong());
         nav.tick();
         return true;
+    }
+
+    /** How often it has had to break off for air. */
+    int dives() {
+        return dives;
+    }
+
+    /** With how much air left to turn back: enough for the way it came, if there is a roof over it. */
+    private int reserve() {
+        if (dry == null || openAbove(bot.blockPosition())) return LOW;
+        double way = Math.sqrt(dry.distToCenterSqr(bot.position()));
+        return way > 40 ? LOW : Math.min(ENOUGH - 20, Math.max(LOW, 40 + (int) (way * 10)));
     }
 
     private boolean openAbove(BlockPos from) {

@@ -163,6 +163,41 @@ public final class NpcGameTests {
         });
     }
 
+    /** A walled pool, 9 deep, with clay at the bottom; optionally a lid with one hole at the near end. */
+    private static void pool(GameTestHelper h, boolean lid) {
+        fill(h, 0, 0, 0, 20, 10, 6, Blocks.BEDROCK);
+        fill(h, 4, 1, 1, 19, 10, 5, Blocks.WATER);
+        fill(h, 4, 11, 1, 19, 11, 5, Blocks.AIR);
+        if (lid) fill(h, 6, 10, 1, 19, 10, 5, Blocks.BEDROCK);
+        h.setBlock(lid ? 18 : 10, 1, 3, Blocks.CLAY);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_dive")
+    public static void divesForWhatLiesAtTheBottom(GameTestHelper h) {
+        pool(h, false);
+        BotPlayer bot = spawn(h, 2, 11, 3);
+        bot.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
+        bot.brain.accept(Order.gather("minecraft:clay", h.absolutePos(new BlockPos(10, 1, 3)), 12, 1));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.CLAY_BALL) > 0, "bot at " + h.relativePos(bot.blockPosition()) + " air " + bot.getAirSupply());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 3000, batch = "npc_dive_lid")
+    public static void turnsBackInTimeUnderARoof(GameTestHelper h) {
+        pool(h, true);
+        BotPlayer bot = spawn(h, 2, 11, 3);
+        bot.brain.accept(Order.gather("minecraft:clay", h.absolutePos(new BlockPos(18, 1, 3)), 12, 1));
+        float[] least = {20};
+        h.onEachTick(() -> least[0] = Math.min(least[0], bot.getHealth()));
+        h.succeedWhen(() -> { // gets it or gives up, but does not drown
+            h.assertTrue(least[0] >= 20, "ran out of air: health " + least[0]);
+            h.assertTrue(bot.record.order.type == Order.Type.FOLLOW && !bot.isUnderWater(), "bot at " + h.relativePos(bot.blockPosition()) + " air " + bot.getAirSupply());
+            done(bot);
+        });
+    }
+
     @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_swim")
     public static void swimsAcross(GameTestHelper h) {
         lane(h, 0, 20, 3);

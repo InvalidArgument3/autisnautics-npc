@@ -103,6 +103,11 @@ public final class BotBrain {
         BotManager.get().tell(rec(), msg);
     }
 
+    /** How often it has had to break off what it did under water to breathe. */
+    int dives() {
+        return breath.dives();
+    }
+
     /** Whatever it was waiting for an answer to will not be answered: ask again. */
     public void rethink() {
         nav.stop();
