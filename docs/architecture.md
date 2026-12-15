@@ -14,7 +14,7 @@ command staff, army control and formations.
 |---|---|
 | `BotConnection` | A `Connection` on an `EmbeddedChannel` that never sends or receives. |
 | `BotPacketListener` | `ServerGamePacketListenerImpl` subclass swapped in by `PlayerListMixin` that drops outgoing packets without encoding them (no per-tick allocation for packets nobody reads). |
-| `PlayerList.placeNewPlayer` | Bots join through the normal login path, so they are in the player list, the tab list, entity tracking, and clients render them as players with equipment and a skin (copied from a named Mojang profile when `/npc hire` is given one, otherwise the default skin for the bot's UUID). |
+| `PlayerList.placeNewPlayer` | Bots join through the normal login path, so they are in the player list and entity tracking, and clients render them as players with equipment and a skin (copied from a named Mojang profile when `/npc hire` is given one, otherwise the default skin for the bot's UUID). |
 | `BotPlayer.tick()` | Runs `ServerPlayer.tick()` (game mode, block breaking, menus), then the brain (sets the same inputs a client would: `zza/xxa`, jumping, sprinting, look, selected slot), then `Player.doTick()` (physics, item pickup, food, attack cooldown, item use). A real player gets the last part from its connection tick; we call it directly. |
 | Actions | Only player calls: `attack`, `swing`, `gameMode.handleBlockBreakAction`, `gameMode.useItemOn`, `gameMode.useItem`, inventory slot changes, `openMenu`. That is why other mods' items should work unchanged: they see a `ServerPlayer` doing what a client asked for. |
 
@@ -25,14 +25,14 @@ is explicitly treated as "not a real player" by many mods (they skip it). We wan
 
 | Topic | Decision | Where |
 |---|---|---|
-| Player count / max players | Bots do **not** count towards `max-players`; a full server still admits real players. They do show in the tab list (they are players, and the owner wants to see them). The server list ping count includes them; revisit if the owner minds. | `PlayerListMixin.countRealPlayers` |
+| Player count / max players | Bots do **not** count towards `max-players`; a full server still admits real players. They are hidden from the tab list, `/list` and the server-list ping (owner's ruling). Clients still get a player-info entry, with `listed=false`, because they need it to draw the bot and its skin. | `PlayerListMixin` |
 | Join/leave chat | No "joined the game" broadcast for bots (they wake/sleep often); the owner gets a private message instead. | `PlayerListMixin.noJoinMessage` |
 | Sleeping | Bots never block skipping the night. | `SleepStatusMixin` |
 | Advancements | Bots earn none (no announcements, no recipe-unlock spam, no files). | `PlayerAdvancementsMixin` |
 | Stats | Not recorded (`awardStat` is a no-op). | `BotPlayer` |
 | Chunk loading | Bots do **not** load view-distance chunks like a player and do not drive mob spawning. An awake, working bot holds a small chunk ticket (`ticketRadius`, default 3 → 3x3 chunks). | `ChunkMapMixin`, `BotManager` |
 | Ticking when far away | A bot is either **awake** (a `BotPlayer` in the world) or **asleep** (only its `BotRecord` + playerdata file; costs nothing). Idle bots (stay, or follow with the owner far away) sleep when no real player is within `idleSleepDistance` (128), and all of a player's bots sleep while the owner is offline (`sleepWhenOwnerOffline`). They wake when a player comes near / the owner logs in. | `BotManager` |
-| Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns next to its owner after `respawnDelayTicks`. **Owner decision pending** (open question 3). | `BotManager.respawn` |
+| Death | Player-like: the bot drops its inventory (gamerule `keepInventory` applies as for players), says how it died, respawns next to its owner after `respawnDelayTicks`. `dropItemsOnDeath=false` makes it keep its items. The owner has not ruled on the default yet. | `BotManager.respawn` |
 | Ownership | Each bot has one owner UUID; only the owner commands it, opens its inventory or dismisses it. Ops (permission 2, including the console) can list and command any bot by name. | `BotRecord.isOwner`, `NpcCommands.resolve` |
 | Client-mod checks and kicks | A bot has no client, so it claims every network channel (`hasChannel` is always true; whatever mods then send it is dropped) and ignores kicks while the server runs. Found on the full pack: Aeronautics Player Tilt kicks any player that doesn't negotiate its channel, which kicked bots every second. Vanilla `/kick` therefore doesn't remove a bot; use `/npc dismiss`. Kicks during shutdown still save the bot and put it to sleep. | `BotPacketListener` |
 | Limit | `maxBotsPerPlayer` (default 4). | `NpcConfig` |
@@ -74,7 +74,33 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 - `PathService`: all searches run on the server thread under a shared per-tick budget: `nodesPerTick` (4000) and a hard `maxMicrosPerTick` (2500 µs) across *all* bots. Two reusable search slots; more requests wait in a queue. A search that hits `maxNodes` returns the best partial path and the bot continues from its end. Memory and per-tick cost do not grow with the number of bots.
 - Safety: never breaks a block with a block entity (chests, machines, anything holding data) or one in `#autisnautics_npc:never_break` (beds, doors, trapdoors, gates, rails, glass, torches, lanterns, spawners, farmland, infested blocks), never places anything but `#autisnautics_npc:scaffold_blocks` (dirt, cobble and friends, `#c:cobblestones`), both switchable off in config (`allowBreaking`, `allowPlacing`).
 
-Planned (core, after MVP): moving-frame pathing on Sable ships (path in ship-local coordinates, re-anchor each tick), grapple (Yo Hooks) and Adventurer's Harness moves as path edges, door/trapdoor/fence-gate handling, parkour jumps, lava/fall-damage awareness beyond the current safe-drop rule, async search off-thread over a chunk snapshot once profiling says the main-thread budget is the bottleneck.
+- Doors and gates: opened by hand on the way and closed behind the bot; iron doors count as walls.
+- Parkour: sprint jumps over gaps, only where the landing and the flight path are clear.
+- Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. The bot digs or drops down to a target below it instead of bridging in the air.
+
+### Moving frames (Sable)
+
+A ship's blocks live in a far-away *plot* of the same level, and its pose maps plot to world. `Ships` wraps that.
+
+- Positions on a ship are kept in plot coordinates ("native"), so orders, paths and landings stay right while the ship moves. Each search runs in one frame (the world, or one ship's plot) and samples the other frames through their poses. Boarding is a path to the edge of the old frame, a step or jump, then a new search in the new one.
+- A block of a *moving* ship counts as floor only if it is there now and still will be 15 ticks from now. Jumps aim at where the landing will be. If there is no way aboard yet, the bot waits and tries again (20 ticks apart, up to 60 tries) before it gives up.
+- Bots never break or place blocks across frames.
+- Sable leaves player-to-ship collision to the client. A bot has no client, so `SableCollisionMixin` makes it collide on the server like a mob; `SableCompat` carries it with the deck.
+
+### Grapples
+
+Used when there is no walkable path, or when it is much quicker (`useGrapples`). `GrappleTravel` picks an anchor by ray casts, at most once a second, and steers in the air.
+
+- **Yo Hooks**: the cable hauls the bot in. It needs something to hook at least one block above the landing. Range depends on the hook's tier (iron 12, diamond 21 blocks). Too close under a cliff, the bot backs off first.
+- **Adventurer's Harness**: one fling. The bot simulates the flight and fires only if it lands within about a block of the target without fall damage. Costs harness fuel as for anyone. Limit: from a standing start a fling does not clear a flat gap of about 10 blocks; the bot then says it can't get there.
+
+Both go through reflection, so neither mod is a dependency.
+
+### Land claims (Open Parties and Claims)
+
+A bot has exactly its owner's rights. OPAC identifies players by UUID, so `OpacCompat` (OPAC's addon access overrider) and `OpacGroupMixin` (party/ally exceptions) answer for the bot with the owner's answer; there is no bypass. `Protection` asks the same question before acting, so the pathfinder treats blocks in a foreign claim as unbreakable and unplaceable, the gatherer skips them, and attack orders on protected entities are refused with a message.
+
+Still planned: async search over a chunk snapshot, if profiling ever shows the main-thread budget is the bottleneck.
 
 ## 4. Command item, commands, hiring
 
@@ -97,8 +123,8 @@ that is our reference:
 |---|---|
 | Command baton (`ItemCommandBaton`, `NpcCommand`: MOVE / ATTACK / ATTACK_AREA / GUARD / SET_HOME, ray-traced targets, selection of commanded NPCs) | **UX copied, code written ourselves** (`CommandStaffItem`). AW2's code is tied to its NPC entity class, 1.12 networking and key-bind packets; ours is a plain item with server-side ray-trace and `Order`s. |
 | Formations / army control | Ours for now (spiral spacing). AW2 has no real formation system beyond per-NPC targets; the owner's ask is "formations and all that", so lines/columns/wedges are our own design (later phase). |
-| Hiring (AW2: player-owned NPCs made from an item, upkeep at a town hall) | Ours: contract item + config limit. Upkeep/payment is an open question for the owner. |
-| Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, compatible with our licence) and, if the Warhost author publishes source, their block converter. The bot builds a template by placing blocks itself, as a player would. |
+| Hiring (AW2: player-owned NPCs made from an item, upkeep at a town hall) | Ours: contract item + config limit. Owner's ruling: paper + gold ingot + 3 emeralds, 4 bots per player, no upkeep. |
+| Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, compatible with our licence) (owner's ruling: port from AW2 only, not from Warhost). The bot builds a template by placing blocks itself, as a player would. |
 | NPC AI, worksites, vehicles, factions | Not reused: our bots are players with their own controller; worksites map onto our gather/craft orders later. |
 
 Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or-later from the first commit
@@ -109,6 +135,9 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 - The jar loads with the full pack on a dedicated server with no errors or warnings from this mod (409 mods; the 41 client-only mods in the client instance must be left out of a dedicated server, e.g. Sodium, Iris, IAS, Better Clouds, TeamsOffline, Certain Questing Additions).
 - Bots are treated as players by other mods, which is the goal. Seen in the full-pack log: EnigmaticLegacy grants starter gear, Sable starts its player authentication, OPAC refreshes forceload tickets, Artifacts sends configs, iPortal logs a player login.
 - Before bots claimed every channel, EMI warned "can't send EMI packet ... missing the channel" on each bot login; with the claim it is silent.
+
+- All mod integrations are optional: `compat.mixins.json` is not required, and each integration switches itself off with one log line if its mod is missing or has changed. Tested with only NeoForge, with each mod alone, and with the full pack.
+- Without Sable or OPAC the log has two harmless `Error loading class` mixin warnings for the missing classes.
 
 ## 7. Server cost rules (hot paths)
 
@@ -121,7 +150,7 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 
 - **Phase 0** (done): design, this document, scaffold, pathfinder core with tests.
 - **Phase 1 MVP** (done): hire (item + op command), ownership, staff + commands (follow, stay, come, goto, guard, attack, gather), pathfinder with walk/jump/swim/ladder/break/tower/bridge, melee, gather (mine/chop), full inventory + give/take, persistence, sleep/wake cost model, gametests.
-- **Phase 2 — movement core:** Sable ship pathing, Yo Hooks grapple, Adventurer's Harness, doors/gates, parkour, smarter descents.
+- **Phase 2 — movement core** (done): Sable ship pathing, Yo Hooks grapple, Adventurer's Harness, doors/gates, parkour, smarter descents, OPAC claims, bots hidden from player lists.
 - **Phase 3 — player tasks:** craft from the recipe graph with auto-gather, Curios/accessory slots, backpacks (pack mule), eat/heal management, chests (deposit/withdraw).
 - **Phase 4 — combat breadth:** Iron's Arms & Artifice guns (aim, reload), Iron's Spellbooks casting, Better Combat / Simply Swords combos, shields, bows; Warhost-style formations and army orders, selection groups.
 - **Phase 5 — building:** AW2 `.aws` template port, hut/house presets, "build shelter" order.
