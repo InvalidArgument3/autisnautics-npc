@@ -20,14 +20,7 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.EmptyBlockGetter;
-import net.minecraft.world.level.block.BaseFireBlock;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.CampfireBlock;
-import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FallingBlock;
-import net.minecraft.world.level.block.FenceGateBlock;
-import net.minecraft.world.level.block.SweetBerryBushBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -42,7 +35,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Classifies blocks for the search. Reads only already-loaded chunks (never loads one), caches every answer
+ * The world as it is, for searches that a snapshot cannot answer: near ships and contraptions, and where land rights
+ * depend on the block. Server thread only. Reads only already-loaded chunks (never loads one), caches every answer
  * for the duration of one search, and keeps its maps between searches to avoid allocation.
  * <p>
  * A search runs in one frame: the world, or the plot of the ship the bot stands on. Cells that are empty in
@@ -55,8 +49,6 @@ import java.util.List;
  * bot has had time to step or jump onto it.
  */
 final class McPathWorld implements PathWorld {
-    /** Longest a bot will spend breaking one block that is in its way. */
-    private static final float MAX_BREAK_TICKS = 160f;
     /** How far around the straight line to the goal ships are considered. */
     private static final double SHIP_MARGIN = 24;
     /** Ticks a jump onto a moving ship takes. */
@@ -199,32 +191,13 @@ final class McPathWorld implements PathWorld {
     }
 
     private byte classify(BlockState st, int x, int y, int z) {
-        if (st.isAir()) return AIR;
-        if (isDanger(st)) return DANGER;
-        if (st.is(BlockTags.CLIMBABLE)) return CLIMB;
-        Block b = st.getBlock();
-        if (b instanceof DoorBlock || b instanceof FenceGateBlock) {
-            boolean byHand = !(b instanceof DoorBlock door) || door.type().canOpenByHand();
-            if (st.getValue(BlockStateProperties.OPEN)) return DOOR;
-            return byHand && (chunkFree(x, z) || Protection.canUse(bot, new BlockPos(x, y, z))) ? DOOR : SOLID;
-        }
-        VoxelShape shape = st.getCollisionShape(level, mpos.set(x, y, z));
-        if (shape.isEmpty()) {
-            FluidState fluid = st.getFluidState();
-            if (fluid.isEmpty()) return AIR;
-            return fluid.is(FluidTags.WATER) ? WATER : DANGER; // unknown modded fluids: keep out
-        }
-        double top = shape.max(Direction.Axis.Y);
-        if (top > 1.0) return TALL;
-        if (top <= Navigator.LOW_TOP) return LOW;
-        return top <= 0.6 ? SLAB : SOLID;
+        byte t = Snapshots.classify(st, level, mpos.set(x, y, z));
+        // a shut one needs the right to open it
+        return t == DOOR && !st.getValue(BlockStateProperties.OPEN) && !chunkFree(x, z) && !Protection.canUse(bot, new BlockPos(x, y, z)) ? SOLID : t;
     }
 
     private static boolean isDanger(BlockState st) {
-        Block b = st.getBlock();
-        return st.getFluidState().is(FluidTags.LAVA) || b instanceof BaseFireBlock || b == Blocks.CACTUS
-            || b instanceof SweetBerryBushBlock || b == Blocks.POWDER_SNOW || b == Blocks.MAGMA_BLOCK || b == Blocks.WITHER_ROSE
-            || b == Blocks.COBWEB || b instanceof CampfireBlock && st.getValue(CampfireBlock.LIT);
+        return Snapshots.isDanger(st);
     }
 
     // ------------------------------------------------------------------ the other frames
@@ -363,7 +336,7 @@ final class McPathWorld implements PathWorld {
             } else {
                 float progress = InventoryHelper.bestSpeed(bot, st) / hardness / (InventoryHelper.canHarvest(bot, st) ? 30f : 100f);
                 float ticks = (float) Math.ceil(1f / progress);
-                perState = ticks > MAX_BREAK_TICKS ? INF : ticks;
+                perState = ticks > Snapshots.MAX_BREAK_TICKS ? INF : ticks;
             }
             stateBreak.put(st, perState);
         }

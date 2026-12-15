@@ -89,9 +89,17 @@ public final class Crafter {
         this.stations = new BlockFinder(bot);
     }
 
+    /** The workers have been replaced. */
+    void rethink() {
+        gatherer.rethink();
+        stations.reset();
+        survey = null;
+    }
+
     void reset() {
         Clicks.close(bot);
         phase = Phase.SURVEY;
+        if (survey != null) survey.cancel();
         survey = null;
         asked = null;
         plan = null;
@@ -127,7 +135,7 @@ public final class Crafter {
                         : Component.translatable("autisnautics_npc.msg.crafted", o.progress, goalName(o)));
                     return;
                 }
-                if (survey == null) survey = new Survey(bot.serverLevel(), o.pos, o.radius);
+                if (survey == null) survey = new Survey(BotManager.get().thinking, bot.serverLevel(), o.pos, o.radius);
                 if (!survey.step()) return;
                 asked = BotManager.get().crafting.ask(bot.serverLevel().getServer(), question(o));
                 survey = null;

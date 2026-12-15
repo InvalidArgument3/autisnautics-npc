@@ -103,6 +103,11 @@ public final class Navigator {
         return !badSteps.isEmpty() && (badSteps.get(BlockPos.asLong(x, y, z)) >> m.ordinal() & 1) != 0;
     }
 
+    /** Steps not to try again yet: where they lead, and which moves (a bit each). */
+    Long2IntOpenHashMap badSteps() {
+        return badSteps;
+    }
+
     /** A jump that went wrong, or anything else that did so twice, is not tried again for a while. */
     private void remember(int x, int y, int z, Move m) {
         if (frame != null || m == Move.WALK || m == Move.DIAGONAL || m == Move.SWIM) return; // somebody was in the way

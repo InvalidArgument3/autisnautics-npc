@@ -1,59 +1,61 @@
 package dev.autisnautics.npc.craft;
 
+import dev.autisnautics.npc.ai.Thinking;
+import dev.autisnautics.npc.think.Answer;
+import dev.autisnautics.npc.think.Dispatcher;
+import dev.autisnautics.npc.think.Job;
+import dev.autisnautics.npc.think.Section;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
+
+import javax.annotation.Nullable;
 
 /**
- * Counts which blocks there are around a place, from the bottom of the world up. One look per craft order, a few
- * chunk sections per tick, loaded chunks only. The result is a table of counts that a planner thread can have.
+ * Counts which blocks there are around a place, from the bottom of the world up, in loaded chunks only. One look per
+ * craft order, on a worker thread. The result is a table of counts that a planner thread can have.
  */
 public final class Survey {
-    private static final int SECTIONS_PER_TICK = 16;
+    private final Thinking thinking;
+    private final Dispatcher.Ask ask;
+    @Nullable private Reference2IntOpenHashMap<BlockState> counts;
 
-    private final ServerLevel level;
-    private final int x0, x1, z0, z1, top;
-    private int x, z, index;
-    private final Reference2IntOpenHashMap<BlockState> counts = new Reference2IntOpenHashMap<>();
+    public Survey(Thinking thinking, ServerLevel level, BlockPos around, int radius) {
+        this.thinking = thinking;
+        LongArrayList keys = new LongArrayList();
+        int top = Math.min(level.getMaxSection() - 1, around.getY() + radius >> 4);
+        for (int x = around.getX() - radius >> 4; x <= around.getX() + radius >> 4; x++) {
+            for (int z = around.getZ() - radius >> 4; z <= around.getZ() + radius >> 4; z++) {
+                for (int y = level.getMinSection(); y <= top; y++) keys.add(Section.key(x, y, z));
+            }
+        }
+        int terrain = thinking.snapshots.of(level).id;
+        ask = thinking.dispatcher.ask(new Dispatcher.Question() {
+            @Override public Job job(long[] sections, long[] chunks, boolean last) {
+                return new Job.Count(terrain, keys.toLongArray(), last);
+            }
 
-    public Survey(ServerLevel level, BlockPos around, int radius) {
-        this.level = level;
-        x0 = SectionPos.blockToSectionCoord(around.getX() - radius);
-        x1 = SectionPos.blockToSectionCoord(around.getX() + radius);
-        z0 = SectionPos.blockToSectionCoord(around.getZ() - radius);
-        z1 = SectionPos.blockToSectionCoord(around.getZ() + radius);
-        top = SectionPos.blockToSectionCoord(around.getY() + radius);
-        x = x0;
-        z = z0;
+            @Override public boolean remote() {
+                return false; // nothing here could tell whether the numbers are right
+            }
+        }, this::done, true);
+    }
+
+    private void done(Answer a) {
+        counts = new Reference2IntOpenHashMap<>();
+        if (!(a instanceof Answer.Counted c)) return;
+        for (int k = 2; k < c.counts().length; k++) if (c.counts()[k] > 0) counts.addTo(thinking.snapshots.state(k), c.counts()[k]);
     }
 
     /** True when done. */
     public boolean step() {
-        int work = SECTIONS_PER_TICK;
-        while (work > 0) {
-            if (x > x1) return true;
-            LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
-            if (chunk == null || index >= chunk.getSectionsCount() || chunk.getSectionYFromSectionIndex(index) > top) {
-                index = 0;
-                work--;
-                if (++z > z1) {
-                    z = z0;
-                    x++;
-                }
-                continue;
-            }
-            LevelChunkSection s = chunk.getSection(index++);
-            if (s.hasOnlyAir()) continue;
-            s.getStates().count((st, n) -> {
-                if (!st.isAir()) counts.addTo(st, n);
-            });
-            work--;
-        }
-        return false;
+        return counts != null;
+    }
+
+    public void cancel() {
+        thinking.dispatcher.cancel(ask);
     }
 
     /** Only after {@link #step} returned true; not touched again after that. */

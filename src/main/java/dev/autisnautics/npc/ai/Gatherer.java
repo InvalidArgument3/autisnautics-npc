@@ -75,6 +75,12 @@ public final class Gatherer {
         finder.reset();
     }
 
+    /** The workers have been replaced. */
+    void rethink() {
+        finder.reset();
+        if (climb != null) climb.rethink();
+    }
+
     /** Fetches blocks to pillar up with, for what is too high to reach. */
     @Nullable private Gatherer climb;
     private int climbNeed;

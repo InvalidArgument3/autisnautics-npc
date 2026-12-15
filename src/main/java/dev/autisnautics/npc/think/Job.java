@@ -1,0 +1,65 @@
+package dev.autisnautics.npc.think;
+
+import dev.autisnautics.npc.path.Goal;
+import dev.autisnautics.npc.path.Path;
+
+import javax.annotation.Nullable;
+
+/** A question about the world that can be answered from snapshots alone. Immutable; carries no Minecraft object. */
+public sealed interface Job {
+    int terrain();
+
+    /** Sections known to be needed, so that they can be at hand before the work starts. */
+    long[] sections();
+
+    /** The same job after more sections have been looked up. With {@code last}, what is still missing counts as not loaded. */
+    Job with(long[] sections, boolean last);
+
+    /**
+     * Find a way.
+     *
+     * @param avoid feet positions, packed, with the moves (a bit each, in {@code avoidMoves}) not to enter them by
+     * @param chunks with land protection: chunks whose rights were looked up, packed (x << 32 | z & 0xFFFFFFFF) and sorted; null without
+     * @param free   for each of them, whether the bot may change and use everything there
+     * @param known a path to the same goal found for a bot that can do the same
+     */
+    record Route(int terrain, long[] sections, boolean last, Goal goal, int x, int y, int z, int maxNodes, int tools, boolean canBreak, boolean canPlace, boolean canParkour,
+                 int maxFall, long[] avoid, int[] avoidMoves, @Nullable long[] chunks, @Nullable boolean[] free, @Nullable Path known) implements Job {
+        @Override public Route with(long[] sections, boolean last) {
+            return new Route(terrain, sections, last, goal, x, y, z, maxNodes, tools, canBreak, canPlace, canParkour, maxFall, avoid, avoidMoves, chunks, free, known);
+        }
+    }
+
+    /**
+     * Look for the best few blocks to mine or use.
+     *
+     * @param kinds   what to look for, sorted
+     * @param x       the middle of the area, as are y and z
+     * @param fromX   the bot's eyes, as are fromY and fromZ
+     * @param column  all heights, not only within the radius
+     * @param buried  also take what has to be dug free, if nothing lies open much nearer
+     * @param natural logs only from trees
+     * @param toUse   to be used where it stands, not mined
+     * @param skip    positions not wanted, packed and sorted
+     */
+    record Scan(int terrain, long[] sections, boolean last, int[] kinds, int x, int y, int z, int radius, double fromX, double fromY, double fromZ, int tools,
+                boolean column, boolean buried, boolean natural, boolean toUse, long[] skip) implements Job {
+        @Override public Scan with(long[] sections, boolean last) {
+            return new Scan(terrain, sections, last, kinds, x, y, z, radius, fromX, fromY, fromZ, tools, column, buried, natural, toUse, skip);
+        }
+    }
+
+    /** Count the blocks of each kind in whole sections. */
+    record Count(int terrain, long[] sections, boolean last) implements Job {
+        @Override public Count with(long[] sections, boolean last) {
+            return new Count(terrain, sections, last);
+        }
+    }
+
+    /** Check a path that somebody else found. */
+    record Check(Route route, Path path) implements Job {
+        @Override public int terrain() { return route.terrain(); }
+        @Override public long[] sections() { return route.sections(); }
+        @Override public Check with(long[] sections, boolean last) { return new Check(route.with(sections, last), path); }
+    }
+}

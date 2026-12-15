@@ -4,6 +4,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.ai.PathService;
+import dev.autisnautics.npc.ai.Thinking;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
@@ -48,7 +49,8 @@ public final class BotManager {
     public final MinecraftServer server;
     public final BotRegistry registry;
     public final Metrics metrics = new Metrics();
-    public final PathService paths = new PathService(metrics);
+    public Thinking thinking = new Thinking(metrics);
+    public PathService paths = thinking.paths;
     public final CraftPlanning crafting = new CraftPlanning();
     private int tickCount, lastCraft;
 
@@ -77,7 +79,16 @@ public final class BotManager {
         if (instance == null) return;
         for (BotRecord r : new ArrayList<>(instance.registry.all())) instance.sleep(r);
         instance.crafting.stop();
+        instance.thinking.stop();
         instance = null;
+    }
+
+    /** Tags and with them what the workers were told about blocks may be different now: start over. */
+    public void reloaded() {
+        thinking.stop();
+        thinking = new Thinking(metrics);
+        paths = thinking.paths;
+        for (BotRecord r : registry.all()) if (r.entity != null) r.entity.brain.rethink();
     }
 
     public static boolean isBot(@Nullable Player p) {
@@ -309,7 +320,7 @@ public final class BotManager {
         tickCount++;
         metrics.tick(paths.queued());
         long t = System.nanoTime();
-        paths.tick();
+        thinking.tick();
         t = metrics.part(Metrics.Part.PATHS, t);
         boolean slow = tickCount % 20 == 0;
         for (BotRecord r : registry.all().toArray(new BotRecord[0])) {

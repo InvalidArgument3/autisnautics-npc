@@ -103,6 +103,13 @@ public final class BotBrain {
         BotManager.get().tell(rec(), msg);
     }
 
+    /** Whatever it was waiting for an answer to will not be answered: ask again. */
+    public void rethink() {
+        nav.stop();
+        gatherer.rethink();
+        crafter.rethink();
+    }
+
     public void onWake() {
         nav.stop();
         combat.reset();

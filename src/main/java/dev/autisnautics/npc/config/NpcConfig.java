@@ -9,6 +9,9 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue PATH_NODES_PER_TICK;
     public static final ModConfigSpec.IntValue PATH_MAX_NODES;
     public static final ModConfigSpec.IntValue PATH_MAX_MICROS_PER_TICK;
+    public static final ModConfigSpec.IntValue WORKER_THREADS;
+    public static final ModConfigSpec.IntValue SNAPSHOT_MICROS_PER_TICK;
+    public static final ModConfigSpec.IntValue SNAPSHOT_SECTIONS;
     public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
     public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
     public static final ModConfigSpec.IntValue TICKET_RADIUS;
@@ -37,10 +40,17 @@ public final class NpcConfig {
                 "false: it keeps everything, including Curios and other accessory slots, and respawns with it.")
             .define("dropItemsOnDeath", true);
         b.pop();
+        b.push("thinking");
+        WORKER_THREADS = b.comment("Threads that search paths and look for blocks for the bots. 0: chosen by the number of processors, at most 4.",
+                "-1: path searches run on the server thread, within the limits below.").worldRestart().defineInRange("workerThreads", 0, -1, 64);
+        SNAPSHOT_MICROS_PER_TICK = b.comment("Time per tick the server thread may spend on copying parts of the world for those threads, in microseconds.")
+            .defineInRange("snapshotMicrosPerTick", 2000, 100, 50000);
+        SNAPSHOT_SECTIONS = b.comment("How many 16x16x16 sections of the world to keep copies of, about 5 kB each.").defineInRange("snapshotSections", 16384, 256, 1000000);
+        b.pop();
         b.push("pathfinding");
-        PATH_NODES_PER_TICK = b.comment("Search nodes expanded per server tick across all bots.").defineInRange("nodesPerTick", 4000, 100, 200000);
+        PATH_NODES_PER_TICK = b.comment("Search nodes expanded per server tick by searches that have to run on the server thread (near ships and contraptions, and where land claims make exceptions).").defineInRange("nodesPerTick", 4000, 100, 200000);
         PATH_MAX_NODES = b.comment("Nodes one search may expand before it settles for a partial path.").defineInRange("maxNodes", 20000, 1000, 1000000);
-        PATH_MAX_MICROS_PER_TICK = b.comment("Hard time budget for pathfinding per tick, in microseconds.").defineInRange("maxMicrosPerTick", 2500, 100, 50000);
+        PATH_MAX_MICROS_PER_TICK = b.comment("Hard time budget for those searches per tick, in microseconds.").defineInRange("maxMicrosPerTick", 2500, 100, 50000);
         ALLOW_BREAKING = b.comment("Bots may break blocks that are in their way.").define("allowBreaking", true);
         ALLOW_PLACING = b.comment("Bots may tower up and bridge with scaffold blocks from their inventory.").define("allowPlacing", true);
         USE_GRAPPLES = b.comment("Bots that carry a Yo Hooks hook or wear a fuelled Adventurer's Harness may use it to reach places",

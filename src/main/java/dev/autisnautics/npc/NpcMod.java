@@ -12,6 +12,7 @@ import dev.autisnautics.npc.item.CommandStaffItem;
 import dev.autisnautics.npc.item.HireContractItem;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -25,6 +26,8 @@ import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.TagsUpdatedEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -55,11 +58,25 @@ public final class NpcMod {
             BotManager m = BotManager.getOrNull();
             if (m != null) m.tick();
         });
+        NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
+        NeoForge.EVENT_BUS.addListener((ChunkEvent.Unload e) -> chunk(e, false));
+        NeoForge.EVENT_BUS.addListener((TagsUpdatedEvent e) -> {
+            BotManager m = BotManager.getOrNull();
+            if (m != null && e.getUpdateCause() == TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD) m.server.execute(m::reloaded);
+        });
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> NpcCommands.register(e.getDispatcher()));
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
         Compat.init();
         LOG.info("[autisnautics_npc] loaded");
+    }
+
+    private static void chunk(ChunkEvent e, boolean loaded) {
+        BotManager m = BotManager.getOrNull();
+        if (m == null || !(e.getLevel() instanceof ServerLevel level)) return;
+        int x = e.getChunk().getPos().x, z = e.getChunk().getPos().z;
+        if (m.server.isSameThread()) m.thinking.snapshots.chunk(level, x, z, loaded);
+        else m.server.execute(() -> m.thinking.snapshots.chunk(level, x, z, loaded));
     }
 
     private static void creativeTab(BuildCreativeModeTabContentsEvent e) {

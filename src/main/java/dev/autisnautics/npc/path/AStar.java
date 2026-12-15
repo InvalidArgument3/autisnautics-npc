@@ -5,7 +5,10 @@ import java.util.Arrays;
 /**
  * Budgeted A* over block positions. One instance is reused for many searches (arrays grow once and are
  * kept), and a search can be advanced a few thousand nodes per tick with {@link #step(int)}.
- * Not thread-safe: run it on the server thread, where the world may be read.
+ * One thread at a time; which one depends on what its {@link PathWorld} may be read from.
+ * <p>
+ * Given a path that another search found to the same goal, it stops as soon as joining that path is known to cost at
+ * most a tenth more than the best way there is.
  */
 public final class AStar {
     public enum Status { IDLE, RUNNING, FOUND, PARTIAL, FAILED }
@@ -40,6 +43,17 @@ public final class AStar {
     private int found = -1;
     private int expanded;
 
+    private static final double JOIN_SLACK = 1.1;
+    private Path known;
+    private final LongIntMap knownAt = new LongIntMap(256);
+    private int joinNode = -1, joinAt;
+    private double joinCost;
+
+    // asking whether one step is possible, instead of searching
+    private boolean probing, probeHit;
+    private int probeX, probeY, probeZ;
+    private Move probeMove;
+
     public AStar() {
         allocate(4096);
     }
@@ -59,6 +73,16 @@ public final class AStar {
     }
 
     public void start(PathWorld world, Goal goal, int sx, int sy, int sz, int maxNodes) {
+        start(world, goal, sx, sy, sz, maxNodes, null);
+    }
+
+    /** @param known a complete path to the same goal for a bot with the same abilities, or null */
+    public void start(PathWorld world, Goal goal, int sx, int sy, int sz, int maxNodes, Path known) {
+        this.known = known;
+        this.joinNode = -1;
+        this.joinCost = Double.POSITIVE_INFINITY;
+        knownAt.clear();
+        if (known != null) for (int i = 0; i < known.length() - 1; i++) knownAt.put(pack(known.x[i], known.y[i], known.z[i]), i);
         this.world = world;
         this.goal = goal;
         this.maxNodes = maxNodes;
@@ -87,6 +111,7 @@ public final class AStar {
                 return status;
             }
             int cur = pop();
+            if (known != null && join(cur)) return status;
             if (goal.isGoal(nx[cur], ny[cur], nz[cur])) {
                 found = cur;
                 status = Status.FOUND;
@@ -107,7 +132,54 @@ public final class AStar {
         return status;
     }
 
+    /** Notes where the known path can be joined. True when no other way can be much better than that. */
+    private boolean join(int cur) {
+        int k = knownAt.get(pack(nx[cur], ny[cur], nz[cur]));
+        if (k >= 0) {
+            double c = g[cur] + known.cost - known.at[k];
+            if (c < joinCost && leads(nx[cur], ny[cur], nz[cur], Move.of(move[cur]), known.x[k + 1], known.y[k + 1], known.z[k + 1], known.move(k + 1))) {
+                joinCost = c;
+                joinNode = cur;
+                joinAt = k;
+            }
+        }
+        if (joinCost > f[cur] * JOIN_SLACK + 1) return false;
+        found = joinNode;
+        status = Status.FOUND;
+        return true;
+    }
+
+    private boolean leads(int x, int y, int z, Move by, int tx, int ty, int tz, Move m) {
+        probing = true;
+        probeHit = false;
+        probeX = tx; probeY = ty; probeZ = tz; probeMove = m;
+        expand(x, y, z, by, -1, 0);
+        probing = false;
+        return probeHit;
+    }
+
+    /**
+     * Whether a path's steps from node {@code from} on are steps this search would take in that world: the index of the
+     * first node that cannot be reached from the one before it, or -1. Only while no search is running.
+     */
+    public int firstBadStep(PathWorld in, Path p, int from) {
+        world = in;
+        try {
+            for (int i = Math.max(1, from); i < p.length(); i++) {
+                if (!leads(p.x[i - 1], p.y[i - 1], p.z[i - 1], p.move(i - 1), p.x[i], p.y[i], p.z[i], p.move(i))) return i;
+            }
+            return -1;
+        } finally {
+            world = null;
+        }
+    }
+
     private void finishPartial() {
+        if (joinNode >= 0) { // ran out of nodes, but there is a way
+            found = joinNode;
+            status = Status.FOUND;
+            return;
+        }
         if (bestNode > 0 && startScore - bestScore >= MIN_PARTIAL_IMPROVEMENT) {
             found = bestNode;
             status = Status.PARTIAL;
@@ -120,6 +192,7 @@ public final class AStar {
         status = Status.IDLE;
         world = null;
         goal = null;
+        known = null;
     }
 
     /** The path for a FOUND or PARTIAL search. */
@@ -127,33 +200,43 @@ public final class AStar {
         if (found < 0) return null;
         int len = 0;
         for (int i = found; i >= 0; i = parent[i]) len++;
-        int[] px = new int[len], py = new int[len], pz = new int[len];
-        byte[] pm = new byte[len];
+        boolean joined = status == Status.FOUND && found == joinNode;
+        int rest = joined ? known.length() - joinAt - 1 : 0;
+        int[] px = new int[len + rest], py = new int[len + rest], pz = new int[len + rest];
+        byte[] pm = new byte[len + rest];
+        float[] at = new float[len + rest];
         int k = len - 1;
         for (int i = found; i >= 0; i = parent[i], k--) {
-            px[k] = nx[i]; py[k] = ny[i]; pz[k] = nz[i]; pm[k] = move[i];
+            px[k] = nx[i]; py[k] = ny[i]; pz[k] = nz[i]; pm[k] = move[i]; at[k] = (float) g[i];
         }
-        Path p = new Path(px, py, pz, pm, status == Status.FOUND, g[found]);
+        for (int i = 0; i < rest; i++) {
+            int j = joinAt + 1 + i;
+            px[len + i] = known.x[j]; py[len + i] = known.y[j]; pz[len + i] = known.z[j]; pm[len + i] = known.move[j];
+            at[len + i] = (float) (g[found] + known.at[j] - known.at[joinAt]);
+        }
+        Path p = new Path(px, py, pz, pm, at, status == Status.FOUND);
         world = null;
         goal = null;
+        known = null;
         return p;
     }
 
     // ---------------------------------------------------------------- moves
 
     private void expand(int cur) {
-        final int x = nx[cur], y = ny[cur], z = nz[cur];
+        expand(nx[cur], ny[cur], nz[cur], Move.of(move[cur]), cur, g[cur]);
+    }
+
+    private void expand(final int x, final int y, final int z, final Move prevMove, final int cur, final double base) {
         final PathWorld w = world;
         final byte feet = w.type(x, y, z);
-        final byte prevMove = move[cur];
         // a block placed by the move that led here is not in the world yet
-        final boolean placedBelow = prevMove == Move.PILLAR.ordinal() || prevMove == Move.BRIDGE.ordinal();
+        final boolean placedBelow = prevMove == Move.PILLAR || prevMove == Move.BRIDGE;
         final byte below = placedBelow ? PathWorld.SOLID : w.type(x, y - 1, z);
         final boolean inWater = feet == PathWorld.WATER;
         final boolean onClimb = feet == PathWorld.CLIMB;
         final boolean solidBelow = PathWorld.solid(below);
         final double floor = floorOffset(feet, below);
-        final double base = g[cur];
         // over water a body falls in: nothing to jump from, unlike at its surface
         final boolean foothold = solidBelow || inWater || onClimb || supports(below) || PathWorld.selfSupporting(feet);
         final boolean afloat = inWater && w.type(x, y + 1, z) == PathWorld.AIR;
@@ -369,6 +452,10 @@ public final class AStar {
         byte below = world.type(x, y - 1, z);
         if (below == PathWorld.DANGER && feet != PathWorld.WATER) return;
         if (feet == PathWorld.RAISED && !PathWorld.passable(world.type(x, y + 2, z))) return; // head would not fit
+        if (probing) {
+            if (x == probeX && y == probeY && z == probeZ && m == probeMove) probeHit = true;
+            return;
+        }
         long key = pack(x, y, z);
         int id = index.get(key);
         if (id < 0) {
