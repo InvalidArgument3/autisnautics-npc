@@ -234,6 +234,26 @@ public final class BotManager {
         bot.fallDistance = 0;
     }
 
+    /** A place to stand close by that no block and nobody else is in, so that a crowd does not pile up in one spot. */
+    private static Vec3 freeSpot(ServerLevel level, Vec3 around) {
+        List<dev.ryanhcode.sable.companion.SubLevelAccess> ships = new ArrayList<>();
+        Ships.collect(level, new net.minecraft.world.phys.AABB(around, around).inflate(8), ships);
+        if (!ships.isEmpty()) return around; // a deck is not where its blocks are
+        BlockPos c = BlockPos.containing(around.x, around.y + 0.1, around.z);
+        Vec3 fallback = null;
+        for (BlockPos p : BlockPos.withinManhattan(c, 7, 3, 7)) {
+            if (!level.isLoaded(p)) continue;
+            double top = level.getBlockState(p.below()).getCollisionShape(level, p.below()).max(net.minecraft.core.Direction.Axis.Y);
+            if (!(top > 0.4 && top <= 1) || !level.getFluidState(p).isEmpty() || level.getBlockState(p.below()).is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) continue;
+            Vec3 at = new Vec3(p.getX() + 0.5, p.getY() - 1 + top, p.getZ() + 0.5);
+            net.minecraft.world.phys.AABB body = net.minecraft.world.entity.EntityType.PLAYER.getDimensions().makeBoundingBox(at);
+            if (!level.noBlockCollision(null, body)) continue;
+            if (level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, body.inflate(0.1), e -> e.isAlive()).isEmpty()) return at;
+            if (fallback == null) fallback = at;
+        }
+        return fallback != null ? fallback : around;
+    }
+
     private void respawn(BotRecord r) {
         BotPlayer old = r.entity;
         if (old != null) {
@@ -254,7 +274,7 @@ public final class BotManager {
             pos = Vec3.atBottomCenterOf(level.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, s));
         }
         if (r.order.type == Order.Type.ATTACK) r.order = r.order.resume != null ? r.order.resume : Order.follow();
-        BotPlayer bot = wake(r, level, pos);
+        BotPlayer bot = wake(r, level, freeSpot(level, pos));
         revive(bot);
         tell(r, Component.translatable("autisnautics_npc.msg.respawned"));
     }

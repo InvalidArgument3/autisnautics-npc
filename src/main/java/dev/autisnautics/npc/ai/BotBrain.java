@@ -41,6 +41,7 @@ public final class BotBrain {
     public final Gatherer gatherer;
     public final Crafter crafter;
     private final Hauler hauler;
+    private final Breath breath;
 
     @Nullable private LivingEntity threat;
     private int scanTimer;
@@ -60,6 +61,7 @@ public final class BotBrain {
         this.gatherer = new Gatherer(bot, nav, miner, this);
         this.crafter = new Crafter(bot, nav, miner, this);
         this.hauler = new Hauler(bot, nav, this);
+        this.breath = new Breath(bot, nav);
     }
 
     private BotRecord rec() {
@@ -125,6 +127,7 @@ public final class BotBrain {
         bot.setSprinting(false);
 
         nav.closeDoors();
+        if (breath.tick()) return;
         if (eating()) return;
 
         Order o = rec().order;

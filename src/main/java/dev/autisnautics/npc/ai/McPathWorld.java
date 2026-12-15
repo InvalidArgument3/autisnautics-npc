@@ -117,8 +117,8 @@ final class McPathWorld implements PathWorld {
     }
 
     @Override
-    public boolean jumpFailed(int x, int y, int z) {
-        return frame == null && bot.brain.nav.jumpFailed(x, y, z);
+    public boolean stepFailed(int x, int y, int z, dev.autisnautics.npc.path.Move move) {
+        return frame == null && bot.brain.nav.stepFailed(x, y, z, move);
     }
 
     /** Whether the answers of this search go out of date because something in it is moving. */

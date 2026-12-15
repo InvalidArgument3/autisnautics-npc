@@ -27,6 +27,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +47,8 @@ public final class Navigator {
     /** Collision this low (carpet, thin snow, a closed trapdoor) is walked over. */
     static final double LOW_TOP = 0.2;
 
-    private static final int MAX_STEP_TICKS = 160;
+    private static final int MAX_STEP_TICKS = 160, MAX_DIG_TICKS = 1200;
+    private static final int BAD_STEP_TICKS = 600;
     private static final int MAX_FAILURES = 4;
     private static final int MAX_PARTIALS = 40;
     /** How often to look again, once a second, for a way onto or off a moving ship. */
@@ -70,8 +73,11 @@ public final class Navigator {
     @Nullable private Path path;
     private Vec3 pos = Vec3.ZERO; // the bot's feet in the frame, updated each tick
     private int idx;
-    /** Where jumps were to land that did not work out. */
-    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet badJumps = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /** Steps that did not work out: where they lead, and which moves (a bit each). */
+    private final Long2IntOpenHashMap badSteps = new Long2IntOpenHashMap();
+    private long lastBad;
+    @Nullable private Move lastBadMove;
+    private int badUntil;
     private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown, sinceSearch;
     private int waitTicks;
     private boolean jumped, runUp, overMovingShip;
@@ -93,8 +99,20 @@ public final class Navigator {
         return state;
     }
 
-    boolean jumpFailed(int x, int y, int z) {
-        return !badJumps.isEmpty() && badJumps.contains(BlockPos.asLong(x, y, z));
+    boolean stepFailed(int x, int y, int z, Move m) {
+        return !badSteps.isEmpty() && (badSteps.get(BlockPos.asLong(x, y, z)) >> m.ordinal() & 1) != 0;
+    }
+
+    /** A jump that went wrong, or anything else that did so twice, is not tried again for a while. */
+    private void remember(int x, int y, int z, Move m) {
+        if (frame != null || m == Move.WALK || m == Move.DIAGONAL || m == Move.SWIM) return; // somebody was in the way
+        long at = BlockPos.asLong(x, y, z);
+        boolean again = at == lastBad && m == lastBadMove;
+        lastBad = at;
+        lastBadMove = m;
+        if (m != Move.PARKOUR && !again) return;
+        badSteps.put(at, badSteps.get(at) | 1 << m.ordinal());
+        badUntil = bot.tickCount + BAD_STEP_TICKS;
     }
 
     public boolean busy() {
@@ -139,6 +157,7 @@ public final class Navigator {
     }
 
     private void search() {
+        if (bot.tickCount > badUntil) badSteps.clear();
         path = null;
         idx = 0;
         stepTicks = 0;
@@ -298,10 +317,7 @@ public final class Navigator {
 
     private void fail() {
         if (NpcDebug.ON) NpcDebug.log("{} step failed at idx {} pos {} (failures {})", bot.getGameProfile().getName(), idx, pos, failures + 1);
-        if (path != null && frame == null && idx < path.length() && path.move(idx) == Move.PARKOUR) {
-            if (badJumps.size() > 32) badJumps.clear(); // not for ever: the place may change
-            badJumps.add(BlockPos.asLong(path.x[idx], path.y[idx], path.z[idx]));
-        }
+        if (path != null && idx < path.length()) remember(path.x[idx], path.y[idx], path.z[idx], path.move(idx));
         if (++failures > MAX_FAILURES || target == null) {
             state = State.FAILED;
             path = null;
@@ -338,7 +354,7 @@ public final class Navigator {
             return;
         }
         if (!p.complete && !backingOff && bot.onGround() && !miner.busy() && tryGrapple()) return; // in range on the way to nowhere
-        if (++stepTicks > MAX_STEP_TICKS) {
+        if (++stepTicks > (miner.busy() ? MAX_DIG_TICKS : MAX_STEP_TICKS)) {
             fail();
             return;
         }
@@ -361,6 +377,14 @@ public final class Navigator {
                 return;
             }
             case BRIDGE -> {
+                if (ty > py) { // from the water
+                    if (!hasCollision(tx, ty - 1, tz)) {
+                        blockIntoWater(px, pz, tx, ty - 1, tz);
+                        return;
+                    }
+                    walk(p, m, tx, ty, tz, py);
+                    return;
+                }
                 if (!hasCollision(tx, ty - 1, tz)) {
                     bridge(px, py, pz, tx, ty, tz);
                     return;
@@ -543,6 +567,7 @@ public final class Navigator {
         if (shape.isEmpty() || shape.max(Direction.Axis.Y) <= LOW_TOP) return false;
         bot.zza = 0;
         bot.setSprinting(false);
+        if (bot.isInWater()) bot.setJumping(true);
         if (frame != null) { // the search breaks nothing on a ship: something was put here since
             fail();
             return true;
@@ -696,6 +721,27 @@ public final class Navigator {
             placeCooldown = 4;
             if (!place(against, dir) && ++placeFails > 6) fail();
         }
+    }
+
+    /** Stay afloat in one's own column and put a block into the water next to it, against a bank or the bottom. */
+    private void blockIntoWater(int px, int pz, int x, int y, int z) {
+        bot.setJumping(true);
+        if (!selectScaffold()) {
+            fail();
+            return;
+        }
+        double dx = px + 0.5 - pos.x, dz = pz + 0.5 - pos.z;
+        if (dx * dx + dz * dz > 0.02) {
+            Look.face(bot, px + 0.5, pz + 0.5);
+            bot.zza = 0.4f;
+        }
+        if (placeCooldown-- > 0) return;
+        placeCooldown = 4;
+        for (Direction d : Direction.values()) {
+            if (d == Direction.UP || !hasCollision(x + d.getStepX(), y + d.getStepY(), z + d.getStepZ())) continue;
+            if (place(new BlockPos(x, y, z).relative(d), d.getOpposite())) return;
+        }
+        if (++placeFails > 12) fail();
     }
 
     private boolean place(BlockPos against, Direction face) {

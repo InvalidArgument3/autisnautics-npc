@@ -9,6 +9,8 @@ public final class Costs {
     public static final double SWIM = WALK * 2.2;
     public static final double PLACE = 8.0;
     public static final double BREAK_OVERHEAD = 4.0;
+    /** Digging takes this much longer while swimming. */
+    public static final double DIG_AFLOAT = 5.0;
     public static final double DOOR = 6.0;
     /** On top of the walking cost: a jump over a gap can go wrong. */
     public static final double PARKOUR = 5.5;

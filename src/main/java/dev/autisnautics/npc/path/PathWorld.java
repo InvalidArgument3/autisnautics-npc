@@ -37,8 +37,8 @@ public interface PathWorld {
         return true;
     }
 
-    /** Whether a jump that should land here has just gone wrong. */
-    default boolean jumpFailed(int x, int y, int z) {
+    /** Whether this way of getting here has just gone wrong. */
+    default boolean stepFailed(int x, int y, int z, Move move) {
         return false;
     }
 

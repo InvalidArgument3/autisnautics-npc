@@ -162,6 +162,56 @@ public final class NpcGameTests {
         });
     }
 
+    /** Out of a pool with walls that rise {@code high} blocks over the one the water comes up to. */
+    private static void climbsOut(GameTestHelper h, int high, Block wall, int blocks) {
+        fill(h, 0, 0, 0, 12, 4 + high, 6, wall);
+        fill(h, 2, 1, 2, 6, 4 + high, 4, Blocks.AIR);
+        fill(h, 2, 1, 2, 6, 4, 4, Blocks.WATER);
+        BotPlayer bot = spawn(h, 3, 3, 3);
+        if (blocks > 0) bot.getInventory().add(new ItemStack(Items.COBBLESTONE, blocks));
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(10, 5 + high, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(bot.isAlive(), "drowned");
+            h.assertTrue(near(h, bot, 10, 5 + high, 3, 1.3), "bot at " + h.relativePos(bot.blockPosition()) + ", air " + bot.getAirSupply());
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 400, batch = "npc_bank0")
+    public static void climbsOutOntoALevelBank(GameTestHelper h) {
+        climbsOut(h, 0, Blocks.STONE, 0);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 900, batch = "npc_bank1")
+    public static void climbsOutOntoABankOneUp(GameTestHelper h) {
+        climbsOut(h, 1, Blocks.DIRT, 0);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_bank2")
+    public static void climbsOutOntoABankTwoUp(GameTestHelper h) {
+        climbsOut(h, 2, Blocks.DIRT, 0);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_bank2b")
+    public static void buildsItsWayOutWhereItCannotDig(GameTestHelper h) {
+        climbsOut(h, 2, Blocks.BEDROCK, 8);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 800, batch = "npc_float")
+    public static void staysAfloatWithNoWayOut(GameTestHelper h) {
+        fill(h, 0, 0, 0, 12, 10, 6, Blocks.BEDROCK);
+        fill(h, 2, 1, 2, 6, 10, 4, Blocks.AIR);
+        fill(h, 2, 1, 2, 6, 6, 4, Blocks.WATER);
+        BotPlayer bot = spawn(h, 3, 2, 3);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(10, 11, 3))));
+        h.runAtTickTime(700, () -> {
+            h.assertTrue(bot.isAlive() && bot.getHealth() >= bot.getMaxHealth(), "health " + bot.getHealth());
+            h.assertTrue(bot.getAirSupply() > 200, "air " + bot.getAirSupply());
+            done(bot);
+            h.succeed();
+        });
+    }
+
     @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_melee")
     public static void killsZombieWithSword(GameTestHelper h) {
         fill(h, 0, 0, 0, 16, 0, 16, Blocks.STONE);
