@@ -110,7 +110,7 @@ public final class Navigator {
 
     /** A jump that went wrong, or anything else that did so twice, is not tried again for a while. */
     private void remember(int x, int y, int z, Move m) {
-        if (frame != null || m == Move.WALK || m == Move.DIAGONAL || m == Move.SWIM) return; // somebody was in the way
+        if (frame != null || m == Move.WALK || m == Move.DIAGONAL) return; // somebody was in the way
         long at = BlockPos.asLong(x, y, z);
         boolean again = at == lastBad && m == lastBadMove;
         lastBad = at;
@@ -436,7 +436,7 @@ public final class Navigator {
         if (m == Move.ASCEND && dist < 1.4 && bot.onGround() && floorAt(tx, ty, tz) - pos.y > 0.6) jump = true;
         if (m == Move.CLIMB_UP) jump = true;
         if (bot.horizontalCollision && bot.onGround() && m != Move.CLIMB_DOWN && m != Move.DIG_DOWN && m != Move.FALL) jump = true;
-        if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision && ty >= py)) jump = true;
+        if (bot.isInWater() && (ty >= pos.y - 0.3 || bot.horizontalCollision && ty >= py && m != Move.SWIM)) jump = true; // a swimmer too high for a low passage has to sink
         bot.setJumping(jump);
         // what a client does when a swimmer holds the sneak key; drifting down takes more air than there is
         if (!jump && bot.isInWater() && ty < pos.y - 0.3) bot.setDeltaMovement(bot.getDeltaMovement().add(0, -0.04, 0));

@@ -258,6 +258,9 @@ public final class Dispatcher {
         }
         a.fetched = supplies.fetch(a.job.terrain(), a.job.sections(), a.fetched);
         if (a.fetched < a.job.sections().length) return false;
+        if (a.job instanceof Job.Scan && a.fetched > 0) { // the wanted blocks may be of kinds first met in these sections
+            a.job = a.question.job(a.sections, a.chunks, a.rounds >= MAX_ROUNDS);
+        }
         queue.poll();
         a.id = nextId++;
         a.runner = r;

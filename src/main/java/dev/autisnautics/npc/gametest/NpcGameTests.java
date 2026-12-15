@@ -172,6 +172,23 @@ public final class NpcGameTests {
         h.setBlock(lid ? 18 : 10, 1, 3, Blocks.CLAY);
     }
 
+    @GameTest(template = "arena", timeoutTicks = 800, batch = "npc_dive_passage")
+    public static void swimsThroughALowPassage(GameTestHelper h) {
+        fill(h, 0, 0, 0, 16, 6, 6, Blocks.BEDROCK);
+        fill(h, 4, 1, 3, 12, 2, 3, Blocks.WATER); // two high, between two shafts
+        fill(h, 4, 1, 3, 4, 6, 3, Blocks.WATER);
+        fill(h, 12, 1, 3, 12, 6, 3, Blocks.WATER);
+        BotPlayer bot = spawn(h, 2, 7, 3);
+        fill(h, 8, 7, 0, 8, 11, 6, Blocks.BEDROCK); // not over land
+        fill(h, 0, 7, 0, 16, 11, 0, Blocks.BARRIER);
+        fill(h, 0, 7, 6, 16, 11, 6, Blocks.BARRIER);
+        bot.brain.accept(Order.goTo(h.absolutePos(new BlockPos(14, 7, 3))));
+        h.succeedWhen(() -> {
+            h.assertTrue(near(h, bot, 14, 7, 3, 1.3), "bot at " + h.relativePos(bot.blockPosition()));
+            done(bot);
+        });
+    }
+
     @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_dive")
     public static void divesForWhatLiesAtTheBottom(GameTestHelper h) {
         pool(h, false);

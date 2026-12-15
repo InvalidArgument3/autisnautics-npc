@@ -371,4 +371,22 @@ public class ThinkingTest {
         d.tick();
         assertEquals(List.of("c"), said);
     }
+
+    @Test
+    void findsBlocksOfAKindFirstMetInTheSnapshotsItAskedFor() {
+        World w = new World();
+        w.set(9, 0, 0, w.log);
+        Dispatcher d = new Dispatcher(new Metrics(), w);
+        Fake local = new Fake();
+        local.trusted = true;
+        d.local(local);
+        AtomicReference<Answer> got = new AtomicReference<>();
+        d.ask((sections, chunks, last) -> new Job.Scan(0, sections, last, w.taken == 0 ? new int[0] : new int[]{w.log},
+            0, 0, 0, 12, 0.5, 1.6, 0.5, 0, false, false, false, false, false, new long[0]), got::set, false);
+        for (int i = 0; i < 5 && got.get() == null; i++) {
+            local.answer(d, i, w.thinker().answer(local.jobs.get(i)));
+            d.tick();
+        }
+        assertEquals(AStar.pack(9, 0, 0), assertInstanceOf(Answer.Found.class, got.get()).found()[0]);
+    }
 }
