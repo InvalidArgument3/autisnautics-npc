@@ -21,7 +21,8 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue DROP_ITEMS_ON_DEATH;
     public static final ModConfigSpec.BooleanValue USE_GRAPPLES;
     public static final ModConfigSpec.IntValue CRAFT_SEARCH_RADIUS;
-    public static final ModConfigSpec.BooleanValue CRAFT_DIG_FOR_ORES;
+    public static final ModConfigSpec.BooleanValue MINE_UNSEEN_ORE;
+    public static final ModConfigSpec.IntValue MINE_LENGTH;
     public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
 
     static {
@@ -59,8 +60,11 @@ public final class NpcConfig {
         b.push("crafting");
         CRAFT_SEARCH_RADIUS = b.comment("How far around the place where it was asked a bot looks for material, in blocks (all heights, loaded chunks only).")
             .defineInRange("searchRadius", 48, 8, 128);
-        CRAFT_DIG_FOR_ORES = b.comment("true: a bot digs for buried ore and stone it needs and knows where it is. false: it only takes what lies open.")
-            .define("digForBuriedBlocks", true);
+        MINE_UNSEEN_ORE = b.comment("false: bots only go for ore they can see, in the open or in a cave they can get to. When a craft order needs ore and",
+                "none is in sight, the bot digs a mine at a level where there is some and takes what it uncovers. Stone, dirt and the like are not affected.",
+                "true: bots know where all ore is and dig straight to it, which is much quicker.")
+            .define("mineUnseenOre", false);
+        MINE_LENGTH = b.comment("How many blocks of tunnel a bot digs for one sort of ore before it gives up.").defineInRange("mineLength", 400, 16, 10000);
         CRAFT_MAX_PLAN_MILLIS = b.comment("Give up planning a craft order after this long. Planning runs on its own thread, so this does not hold up the server.")
             .defineInRange("maxPlanMillis", 5000, 100, 60000);
         b.pop();

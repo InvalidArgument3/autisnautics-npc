@@ -23,6 +23,8 @@ import xaero.pac.common.server.player.config.api.v2.IPlayerConfigAPI;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -34,7 +36,7 @@ import java.util.UUID;
  * ("party members may open doors"), which the API has no hook for. A bot never gets more than its owner: there
  * is no full pass anywhere. Only loaded when OPAC is installed.
  */
-final class OpacCompat implements Protection.Rules, IChunkAccessOverriderAPI {
+final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessOverriderAPI {
     private static final ChunkAccessOverride PASS = new ChunkAccessOverride(ChunkAccessOverrideType.PASS);
     private static final ChunkAccessOverride ALLOW = new ChunkAccessOverride(ChunkAccessOverrideType.ALLOW);
     private static final ChunkAccessOverride PROTECT = new ChunkAccessOverride(ChunkAccessOverrideType.PROTECT);
@@ -43,16 +45,23 @@ final class OpacCompat implements Protection.Rules, IChunkAccessOverriderAPI {
         OpacCompat c = new OpacCompat();
         NeoForge.EVENT_BUS.addListener((OPACServerAddonRegisterEvent e) -> e.getContext().getChunkAccessOverriderManagerAPI().register(c));
         Protection.install(c);
-        Teams.FRIENDS.add(OpacCompat::counts);
+        Teams.add(c);
     }
 
-    private static boolean counts(MinecraftServer server, UUID player, UUID other) {
+    @Override
+    public boolean counts(MinecraftServer server, UUID player, UUID other) {
         IPartyManagerAPI parties = OpenPACServerAPI.get(server).getPartyManager();
         IServerPartyAPI p = parties.getPartyByMember(player);
         if (p == null) return false;
         if (p.getMemberInfo(other) != null) return true;
         IServerPartyAPI o = parties.getPartyByMember(other);
         return o != null && p.isAlly(o.getId());
+    }
+
+    @Override
+    public Collection<UUID> members(MinecraftServer server, UUID player) {
+        IServerPartyAPI p = OpenPACServerAPI.get(server).getPartyManager().getPartyByMember(player);
+        return p == null ? List.of() : p.getMemberInfoStream().map(m -> m.getUUID()).toList();
     }
 
     @Nonnull

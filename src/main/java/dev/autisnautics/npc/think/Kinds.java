@@ -23,6 +23,8 @@ public final class Kinds {
     public static final int LEAVES = 128;
     /** Leaves that grew there, or what giant fungi have instead. */
     public static final int GROWN = 256;
+    /** Ore, which a bot may have to see before it goes for it. */
+    public static final int ORE = 512;
 
     public static final int AIR = 0, UNLOADED = 1;
     public static final int MAX = 1 << 16;

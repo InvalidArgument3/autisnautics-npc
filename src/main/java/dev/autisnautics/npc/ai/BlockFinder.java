@@ -4,6 +4,7 @@ import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.think.Answer;
 import dev.autisnautics.npc.think.Dispatcher;
 import dev.autisnautics.npc.think.Job;
@@ -41,7 +42,7 @@ final class BlockFinder {
     private static final int MAX_TRIES = 4;
 
     private final BotPlayer bot;
-    final LongOpenHashSet blacklist = new LongOpenHashSet();
+    final LongOpenHashSet blacklist;
     /** Refused when asked about exactly: not to be offered again in this search. */
     private final LongOpenHashSet refused = new LongOpenHashSet();
     @Nullable private Dispatcher.Ask ask;
@@ -54,9 +55,16 @@ final class BlockFinder {
     @Nullable private Predicate<BlockState> predicate;
     @Nullable private BlockPos best;
     @Nullable private BlockState tooHard;
+    @Nullable private BlockState hidden;
+    private int level;
 
     BlockFinder(BotPlayer bot) {
+        this(bot, new LongOpenHashSet());
+    }
+
+    BlockFinder(BotPlayer bot, LongOpenHashSet blacklist) {
         this.bot = bot;
+        this.blacklist = blacklist;
     }
 
     void reset() {
@@ -64,7 +72,7 @@ final class BlockFinder {
         blacklist.clear();
     }
 
-    private void stop() {
+    void stop() {
         if (ask != null) BotManager.get().thinking.dispatcher.cancel(ask);
         ask = null;
         answer = null;
@@ -85,6 +93,17 @@ final class BlockFinder {
     @Nullable
     BlockState tooHard() {
         return tooHard;
+    }
+
+    /** There is this, but nowhere that the bot may know of. */
+    @Nullable
+    BlockState hidden() {
+        return hidden;
+    }
+
+    /** The height at which most of that is. */
+    int level() {
+        return level;
     }
 
     void start(Predicate<BlockState> predicate, BlockPos anchor, int radius, Mode mode) {
@@ -113,7 +132,7 @@ final class BlockFinder {
         answer = null;
         ask = thinking.dispatcher.ask((sections, chunks, last) -> new Job.Scan(thinking.snapshots.of(level).id, sections, last, thinking.snapshots.kinds(predicate),
             anchor.getX(), anchor.getY(), anchor.getZ(), radius, from.x, from.y, from.z, thinking.snapshots.toolsOf(bot).id,
-            mode.column, mode.buried, mode.natural, mode.toUse, skipped), a -> answer = a, false);
+            mode.column, mode.buried, mode.natural, !NpcConfig.MINE_UNSEEN_ORE.get(), mode.toUse, skipped), a -> answer = a, false);
     }
 
     /** True when finished. */
@@ -129,8 +148,10 @@ final class BlockFinder {
     /** Takes the first block on the list that is still there and that the bot may touch. */
     private boolean judge() {
         ask = null;
-        Answer.Found found = answer instanceof Answer.Found f ? f : new Answer.Found(new long[0], -1, false);
+        Answer.Found found = answer instanceof Answer.Found f ? f : new Answer.Found(new long[0], -1, -1, 0);
+        this.level = found.level();
         ServerLevel level = bot.serverLevel();
+        hidden = found.hidden() < 0 ? null : BotManager.get().thinking.snapshots.state(found.hidden());
         tooHard = found.tooHard() < 0 ? null : BotManager.get().thinking.snapshots.state(found.tooHard());
         for (long at : found.found()) {
             BlockPos p = BlockPos.of(at);

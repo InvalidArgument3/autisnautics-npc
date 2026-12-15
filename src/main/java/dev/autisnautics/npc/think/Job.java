@@ -39,13 +39,14 @@ public sealed interface Job {
      * @param column  all heights, not only within the radius
      * @param buried  also take what has to be dug free, if nothing lies open much nearer
      * @param natural logs only from trees
+     * @param seen    only ore the bot could see: with a side open to the air that it stands in, caves and all
      * @param toUse   to be used where it stands, not mined
      * @param skip    positions not wanted, packed and sorted
      */
     record Scan(int terrain, long[] sections, boolean last, int[] kinds, int x, int y, int z, int radius, double fromX, double fromY, double fromZ, int tools,
-                boolean column, boolean buried, boolean natural, boolean toUse, long[] skip) implements Job {
+                boolean column, boolean buried, boolean natural, boolean seen, boolean toUse, long[] skip) implements Job {
         @Override public Scan with(long[] sections, boolean last) {
-            return new Scan(terrain, sections, last, kinds, x, y, z, radius, fromX, fromY, fromZ, tools, column, buried, natural, toUse, skip);
+            return new Scan(terrain, sections, last, kinds, x, y, z, radius, fromX, fromY, fromZ, tools, column, buried, natural, seen, toUse, skip);
         }
     }
 

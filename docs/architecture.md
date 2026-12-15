@@ -61,8 +61,8 @@ Skills under the brain:
 
 - `Navigator`: follows a path; walk, sprint, jump, swim, climb, break blocks in the way, place blocks to tower/bridge.
 - `Miner`: player-paced block breaking through `ServerPlayerGameMode` (correct tool chosen from inventory, break speed, drops).
-- `Combat`: melee with the best weapon in inventory; looks at the target, waits for full attack charge, jump-crits, retargets whoever hit it or its owner. Threats: anything `Enemy`, mobs targeting the bot or owner, players who just hurt either; neutral mobs and tamed animals are left alone.
-- `Gatherer`: finds the nearest matching block (palette check skips whole sections; scan spread over ticks), paths to it, mines it, collects drops; repeats until count/radius exhausted or inventory full.
+- `Combat`: melee with the best weapon in inventory; looks at the target, waits for full attack charge, jump-crits, retargets whoever hit it, its owner or anyone in the owner's party. Threats: anything `Enemy`, mobs targeting one of those, players who just hurt one of them (if PvP is on and claims allow it); neutral mobs and tamed animals are left alone.
+- `Gatherer`: finds the nearest matching block (a worker looks through snapshots and names the best eight, the server thread takes the first that is still there and allowed), paths to it, mines it, collects drops; repeats until count/radius exhausted or inventory full.
 - `Crafter`: carries out a craft plan (below). `Hauler`: deposits to and withdraws from any container a player can open and shift-click, with the backpack's contents included.
 - `Breath`: floats when there is nothing else to do, surfaces when air runs low, and looks for the nearest air pocket under a roof.
 - `InventoryHelper`: best tool/weapon/food/scaffold block, slot selection.
@@ -82,6 +82,20 @@ tables and furnaces. Deciding is separate from acting:
 - The bot makes the tool tier a block needs, and places and takes back its own table and furnace.
 - A craft order is saved like any other. After a restart it plans again from what it now has.
 
+### Ore: only what a bot can see
+
+Blocks tagged `#c:ores` are special. By default (`mineUnseenOre = false`) a bot only goes for ore that it could plausibly see:
+the ore has an open side, and that side belongs to the open space the bot stands in, up to 96 steps away round corners.
+So cliffs, open pits and caves with a way in count; a sealed cave does not. A worker finds that space with one flood fill
+per scan, and only if there is exposed ore to judge, so there are no ray casts. Stone, dirt, logs and so on are not affected.
+
+When a craft order needs ore and none is in sight, `Mine` looks for it: down to the level where most of that ore is around
+here (but not into the lava levels), then tunnels back and forth, 4 blocks apart, within the search radius. Where exactly the
+ore lies has no influence on where the tunnel goes. Every two blocks it looks around, and takes what has come to light. After `mineLength`
+(400) blocks of tunnel it gives up and says so. A gather order never starts a mine; it ends with "I can't see any more ...".
+
+With `mineUnseenOre = true` bots know where all ore is and dig straight to it.
+
 ### Worn items and backpacks
 
 - **Curios / Accessories**: `/npc equip|unequip <bot> [item]`; the slots also show in the give/take screen.
@@ -94,7 +108,8 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 - `path/AStar`: block-grid A* with a binary heap and a primitive `long → int` open-addressing map (`LongIntMap`); node arrays are preallocated and reused, so a search allocates nothing per node.
 - Moves (`Move`): `WALK`, `DIAGONAL`, `ASCEND` (jump up 1), `FALL` (safe drop), `SWIM`, `CLIMB_UP`/`CLIMB_DOWN` (ladders, vines, scaffolding), `DIG_DOWN`, `PILLAR` (jump-place below), `BRIDGE` (place against a side). Any move may first break the blocks in its way, costed by the bot's best tool's break time. Costs in `Costs` are in ticks, so the heuristic is admissible.
 - `PathWorld` is the interface the search sees; `McPathWorld` implements it over the live level (reads chunk sections directly, never loads chunks, treats unloaded as solid) and `AStarTest` uses an in-memory one, which is how the core has plain JUnit tests.
-- `PathService`: all searches run on the server thread under a shared per-tick budget: `nodesPerTick` (4000) and a hard `maxMicrosPerTick` (2500 µs) across *all* bots. Two reusable search slots; more requests wait in a queue. A search that hits `maxNodes` returns the best partial path and the bot continues from its end. Memory and per-tick cost do not grow with the number of bots.
+- `PathService` turns every request into a job for a worker thread (next section). Only searches near ships and contraptions, and those that a land claim with exceptions has stopped, run on the server thread (`ServerThreadSearch`), under a shared budget: `nodesPerTick` and `maxMicrosPerTick`. A search that hits `maxNodes` returns the best partial path and the bot continues from its end.
+- Sharing: a search that meets a path found within the last minute to the same goal, by a bot with the same abilities and rights, joins it. A search that came to nothing is not repeated from the same spot for 2 s, then 4 s, up to 60 s. Goals that keep failing queue behind the others.
 - Safety: never breaks a block with a block entity (chests, machines, anything holding data) or one in `#autisnautics_npc:never_break` (beds, doors, trapdoors, gates, rails, glass, torches, lanterns, spawners, farmland, infested blocks), never places anything but `#autisnautics_npc:scaffold_blocks` (dirt, cobble and friends, `#c:cobblestones`), both switchable off in config (`allowBreaking`, `allowPlacing`).
 
 - Doors and gates: opened by hand on the way and closed behind the bot; iron doors count as walls.
@@ -132,9 +147,22 @@ A bot has exactly its owner's rights. OPAC identifies players by UUID, so `OpacC
 
 ### Parties (FTB Teams)
 
-Bots can make their own party, invite players, accept invites and leave (`/npc party create|invite|join|leave|info`). Changes run as FTB Teams' own commands with the bot as the sender, so its limits and permissions apply. A bot accepts an invite by itself only if its owner or a fellow bot is in that party; otherwise it tells its owner. It never attacks members or allies of its own or its owner's party, nor of its owner's OPAC party. A dismissed bot leaves its party, handing over ownership first. FTB Teams has no way to set the enemy rank, so enemies are not recognised through it.
+Bots can make their own party, invite players, accept invites and leave (`/npc party create|invite|join|leave|info`). Changes run as FTB Teams' own commands with the bot as the sender, so its limits and permissions apply. A bot accepts an invite by itself only if its owner or a fellow bot is in that party; otherwise it tells its owner. It never attacks members or allies of its own or its owner's party, nor of its owner's OPAC party.
+It defends everyone online in its owner's party (FTB Teams or OPAC, members but not allies) as it defends its owner: whoever hurt one of them in the last 5 seconds and is within 24 blocks of the bot is a target, unless they are friends themselves, PvP is off, or a claim protects them. A dismissed bot leaves its party, handing over ownership first. FTB Teams has no way to set the enemy rank, so enemies are not recognised through it.
 
-Still planned: async search over a chunk snapshot, if profiling ever shows the main-thread budget is the bottleneck.
+## 3b. Thinking off the server thread
+
+The `think` package holds everything that is needed to think about a piece of world without Minecraft: no game classes, no locks.
+
+1. **Snapshots** (`ai/Snapshots`, server thread). A `Section` is an immutable copy of 16x16x16 blocks, reduced to small numbers (`Kinds`: what a block is to a body, whether it can be broken, and so on). Taken when a job first needs it, at most `snapshotMicrosPerTick` per tick, dropped when the chunk unloads or after long disuse. A mixin on block changes marks a section as out of date; it is copied again when next needed, with a new stamp.
+2. **Jobs** (`Job`): a path search, a block scan, a count for the craft planner, or a check of a path. Everything else the worker needs is in the job: start, goal, tools, land rights by chunk, steps that failed.
+3. **Workers** (`LocalPool`, `workerThreads`) run a `Thinker` each, with its own reused search memory. A job that runs into a section that was not copied yet answers `Need`, and is asked again once it is there.
+4. **Answers** (`Dispatcher`) land in a lock-free inbox that the server thread empties once per tick. It never waits for a worker.
+5. **Check before use**. An answer carries the stamps of the sections that the path runs through. If one has changed, a `Check` job walks the path through the new snapshot and cuts it where it no longer holds. Blocks from scans are looked at in the live world, with the exact claim question. Every step is still checked in the live world when the bot takes it, as before.
+
+What stays on the server thread: taking snapshots, everything the bot's body does, claims questions with exceptions, ships, contraptions, grapples, and choosing whom to fight (a few microseconds per bot).
+
+`/npc stats` (ops) shows where the time goes: server thread time per tick by part, searches per second, queue, waiting and search times, worker use. `/npc stats json` gives running totals for scripts.
 
 ## 4. Command item, commands, hiring
 
@@ -177,9 +205,9 @@ Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or
 ## 7. Server cost rules (hot paths)
 
 - Sleeping bots cost nothing; awake idle bots run a few comparisons per tick.
-- Threat scans every 10 ticks, block scans spread over ticks (4 chunk sections per tick, palette pre-check).
+- Threat scans every 10 ticks. Block scans and path searches run on worker threads; only copying the world for them costs server time, within a budget.
 - Craft planning runs off the main thread; at most one craft click per tick across all bots.
-- Pathfinding budgeted globally (above). No per-tick allocation in the brain, navigator or A*.
+- No per-tick allocation in the brain, navigator or A*.
 - Bots receive no packets (dropped before encoding) and don't load view-distance chunks or spawn mobs.
 
 ## 8. Roadmap

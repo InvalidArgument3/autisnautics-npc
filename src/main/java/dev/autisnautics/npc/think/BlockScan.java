@@ -2,6 +2,7 @@ package dev.autisnautics.npc.think;
 
 import dev.autisnautics.npc.path.AStar;
 
+import javax.annotation.Nullable;
 import java.util.Arrays;
 
 /** Finds the blocks nearest to a bot that it could mine or use, in a {@link Terrain}. */
@@ -31,7 +32,9 @@ final class BlockScan {
         count = 0;
         last = null;
         int tooHard = -1;
-        boolean hidden = false;
+        int hidden = -1;
+        int[] depths = null;
+        view = null;
         int minX = j.x() - j.radius() >> 4, maxX = j.x() + j.radius() >> 4, minZ = j.z() - j.radius() >> 4, maxZ = j.z() + j.radius() >> 4;
         int minY = (j.column() ? terrain.minY : Math.max(terrain.minY, j.y() - j.radius())) >> 4, maxY = Math.min(terrain.maxY - 1, j.y() + j.radius()) >> 4;
         int n = 0;
@@ -81,8 +84,11 @@ final class BlockScan {
                 if (Arrays.binarySearch(j.skip(), pos) >= 0) continue;
                 if (!j.toUse()) {
                     int open = open(x, y, z);
-                    if (open == 0 && !j.buried()) {
-                        hidden = true;
+                    boolean mustSee = j.seen() && kinds.is(kind, Kinds.ORE);
+                    if (open == 0 && (!j.buried() || mustSee) || mustSee && !visible(j, x, y, z)) {
+                        hidden = kind;
+                        if (depths == null) depths = new int[(terrain.maxY - terrain.minY >> 2) + 1];
+                        depths[y - terrain.minY >> 2]++;
                         continue;
                     }
                     if (open < 2) {
@@ -98,7 +104,85 @@ final class BlockScan {
             }
         }
         if (missingCount > 0 && !j.last()) return new Answer.Need(Arrays.copyOf(missing, missingCount), new long[0]);
-        return new Answer.Found(Arrays.copyOf(best, count), tooHard, hidden);
+        return new Answer.Found(Arrays.copyOf(best, count), tooHard, hidden, level(depths));
+    }
+
+    /** Where most of it is, going by bands of twelve blocks. */
+    private int level(int[] depths) {
+        int most = 0, at = 0;
+        for (int i = 0; depths != null && i < depths.length; i++) {
+            int n = 2 * depths[i] + (i > 0 ? depths[i - 1] : 0) + (i + 1 < depths.length ? depths[i + 1] : 0);
+            if (n > most) {
+                most = n;
+                at = i;
+            }
+        }
+        return terrain.minY + (at << 2) + 1;
+    }
+
+    // ------------------------------------------------------------------ what can be seen
+
+    /** Steps from the bot through open space: round a few corners, but not to the far end of every cave. */
+    private static final int VIEW = 96, VIEW_UP = 16, VIEW_MARGIN = 4;
+
+    /** The open space around the bot that it can look and walk into, found once per scan and only if there is ore to judge. */
+    @Nullable private java.util.BitSet view;
+    private int vx, vy, vz, vw, vh, vd;
+
+    private boolean visible(Job.Scan j, int x, int y, int z) {
+        if (view == null) look(j);
+        for (int i = 0; i < 6; i++) {
+            int c = cell(x + DX[i], y + DY[i], z + DZ[i]);
+            if (c >= 0 && view.get(c)) return true;
+        }
+        return false;
+    }
+
+    private int cell(int x, int y, int z) {
+        x -= vx;
+        y -= vy;
+        z -= vz;
+        return x < 0 || y < 0 || z < 0 || x >= vw || y >= vh || z >= vd ? -1 : (y * vd + z) * vw + x;
+    }
+
+    private void look(Job.Scan j) {
+        int r = j.radius() + VIEW_MARGIN;
+        int ex = (int) Math.floor(j.fromX()), ey = (int) Math.floor(j.fromY()), ez = (int) Math.floor(j.fromZ());
+        if (Math.abs(ex - j.x()) > r || Math.abs(ez - j.z()) > r || ey < j.y() - r && !j.column()) { // not there yet: what will it see when it is?
+            ex = j.x();
+            ey = j.y();
+            ez = j.z();
+        }
+        for (int up = 0; up < 24 && !kinds.is(kind(ex, ey, ez), Kinds.OPEN); up++) ey++;
+        vx = j.x() - r;
+        vz = j.z() - r;
+        vw = vd = 2 * r + 1;
+        vy = j.column() ? terrain.minY : Math.max(terrain.minY, j.y() - r);
+        vh = Math.max(1, Math.min(terrain.maxY, Math.max(ey, Math.min(j.y() + r, ey + VIEW_UP)) + VIEW_UP) - vy);
+        view = new java.util.BitSet(vw * vd * vh);
+        int start = cell(ex, ey, ez);
+        if (start < 0 || !kinds.is(kind(ex, ey, ez), Kinds.OPEN)) return;
+        int[] now = new int[1024], next = new int[1024];
+        int n = 1;
+        now[0] = start;
+        view.set(start);
+        for (int step = 0; step < VIEW && n > 0; step++) {
+            int m = 0;
+            for (int k = 0; k < n; k++) {
+                int c = now[k], x = vx + c % vw, z = vz + c / vw % vd, y = vy + c / (vw * vd);
+                for (int i = 0; i < 6; i++) {
+                    int d = cell(x + DX[i], y + DY[i], z + DZ[i]);
+                    if (d < 0 || view.get(d) || !kinds.is(kind(x + DX[i], y + DY[i], z + DZ[i]), Kinds.OPEN)) continue;
+                    view.set(d);
+                    if (m == next.length) next = Arrays.copyOf(next, m * 2);
+                    next[m++] = d;
+                }
+            }
+            int[] t = now;
+            now = next;
+            next = t;
+            n = m;
+        }
     }
 
     /** Nothing that scores worse than this is of use: the list is full of better ones, or it has one that is far better. */

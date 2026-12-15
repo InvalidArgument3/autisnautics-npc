@@ -20,9 +20,10 @@ public sealed interface Answer {
     /**
      * @param found   the best blocks, best first, packed
      * @param tooHard a kind that was passed over because the bot's tools get nothing out of it, or -1
-     * @param hidden  something was passed over because it is buried
+     * @param hidden  a kind that was passed over because it is buried, or ore that the bot cannot see, or -1
+     * @param level   the height at which most of that is
      */
-    record Found(long[] found, int tooHard, boolean hidden) implements Answer {}
+    record Found(long[] found, int tooHard, int hidden, int level) implements Answer {}
 
     /** @param counts by kind */
     record Counted(int[] counts) implements Answer {}

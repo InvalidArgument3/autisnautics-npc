@@ -10,7 +10,12 @@ import net.minecraft.world.entity.player.Player;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -19,10 +24,11 @@ import java.util.UUID;
  */
 public final class Teams {
     /** Who is with whom. */
-    @FunctionalInterface
-    interface Friends {
+    public interface Friends {
         /** True if {@code other} is a member or ally of the party that {@code player} is in. */
         boolean counts(MinecraftServer server, UUID player, UUID other);
+        /** The members of the party that {@code player} is in, no allies; none if in no party. */
+        Collection<UUID> members(MinecraftServer server, UUID player);
     }
 
     /** What a bot can do in a party. The answers are for the one who gave the command. */
@@ -40,10 +46,24 @@ public final class Teams {
         void onMessage(BotPlayer bot, Component message);
     }
 
-    static final List<Friends> FRIENDS = new ArrayList<>();
+    private static final int MEMBERS_TICKS = 40;
+
+    private static final List<Friends> FRIENDS = new ArrayList<>();
+    private static final Map<UUID, Members> MEMBERS = new HashMap<>();
     @Nullable static Parties parties;
 
+    private record Members(List<ServerPlayer> online, int tick) {}
+
     private Teams() {}
+
+    public static void add(Friends f) {
+        FRIENDS.add(f);
+    }
+
+    public static void remove(Friends f) {
+        FRIENDS.remove(f);
+        MEMBERS.clear();
+    }
 
     @Nullable
     public static Parties parties() {
@@ -64,6 +84,33 @@ public final class Teams {
             }
         }
         return false;
+    }
+
+    /**
+     * Everyone online in the party of the bot's owner, whom the bot defends like its owner. Other bots in it count;
+     * the list is the same for all bots of one owner and may be two seconds old.
+     */
+    public static List<ServerPlayer> party(BotPlayer bot) {
+        if (FRIENDS.isEmpty()) return List.of();
+        int now = bot.server.getTickCount();
+        Members m = MEMBERS.get(bot.record.owner);
+        if (m == null || now - m.tick >= MEMBERS_TICKS || now < m.tick) {
+            Set<UUID> ids = new HashSet<>();
+            for (Friends f : FRIENDS) ids.addAll(f.members(bot.server, bot.record.owner));
+            List<ServerPlayer> online = new ArrayList<>();
+            for (UUID id : ids) {
+                ServerPlayer p = bot.server.getPlayerList().getPlayer(id);
+                if (p != null) online.add(p);
+            }
+            if (MEMBERS.size() > 1000) MEMBERS.clear();
+            MEMBERS.put(bot.record.owner, m = new Members(online, now));
+        }
+        return m.online;
+    }
+
+    /** The server has stopped: do not keep its players. */
+    public static void forget() {
+        MEMBERS.clear();
     }
 
     /** The owner of this player if it is a bot (awake or not), otherwise the player. */

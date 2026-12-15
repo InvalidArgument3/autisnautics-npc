@@ -24,6 +24,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.common.Tags;
 
 import javax.annotation.Nullable;
 import java.util.List;
@@ -39,7 +40,7 @@ public final class Gatherer {
 
     enum Result { RUNNING, DONE, NONE, FULL, NO_TOOL }
 
-    private static final int COLLECT_TICKS = 80;
+    private static final int COLLECT_TICKS = 80, COLLECT_ORE_TICKS = 240;
     private static final int MAX_IN_THE_WAY = 8;
 
     private final BotPlayer bot;
@@ -47,12 +48,13 @@ public final class Gatherer {
     private final Miner miner;
     private final BotBrain brain;
     private final BlockFinder finder;
+    private final Mine mine;
     private Phase phase = Phase.FIND;
     @Nullable private String spec;
     @Nullable private Predicate<BlockState> predicate;
     @Nullable private BlockPos current;
     @Nullable private BlockPos lastMined;
-    private int collectTicks, inTheWay;
+    private int patience, collectTicks, inTheWay;
     private int mined;
     private int blacklistAge;
 
@@ -62,6 +64,7 @@ public final class Gatherer {
         this.miner = miner;
         this.brain = brain;
         this.finder = new BlockFinder(bot);
+        this.mine = new Mine(bot, nav, finder);
     }
 
     public void reset() {
@@ -73,11 +76,13 @@ public final class Gatherer {
         mined = 0;
         clearing = null;
         finder.reset();
+        mine.reset();
     }
 
     /** The workers have been replaced. */
     void rethink() {
         finder.reset();
+        mine.reset();
         if (climb != null) climb.rethink();
     }
 
@@ -122,7 +127,8 @@ public final class Gatherer {
         switch (r) {
             case DONE -> brain.finish(Component.translatable("autisnautics_npc.msg.gather_done", o.progress, o.blocks));
             case FULL -> brain.finish(Component.translatable("autisnautics_npc.msg.inventory_full", o.progress, o.blocks));
-            case NONE -> brain.finish(Component.translatable(predicate == null ? "autisnautics_npc.msg.unknown_block" : "autisnautics_npc.msg.gather_none",
+            case NONE -> brain.finish(Component.translatable(predicate == null ? "autisnautics_npc.msg.unknown_block"
+                    : finder.hidden() != null ? "autisnautics_npc.msg.gather_unseen" : "autisnautics_npc.msg.gather_none",
                 o.blocks, o.radius, o.progress));
             case NO_TOOL -> {
                 BlockState hard = finder.tooHard();
@@ -183,10 +189,29 @@ public final class Gatherer {
                 blacklistAge = 0;
                 finder.blacklist.clear();
             }
-            if (!finder.running()) finder.start(predicate, anchor, radius, mode);
-            if (!finder.step()) return Result.RUNNING;
-            current = finder.result();
-            if (current == null) return finder.tooHard() != null ? Result.NO_TOOL : Result.NONE;
+            if (mine.open()) { // dig on, until something comes to light
+                Mine.State s = mine.tick(predicate);
+                if (s == Mine.State.DIGGING) return Result.RUNNING;
+                if (s == Mine.State.NO_TOOL) return Result.NO_TOOL;
+                if (s == Mine.State.EXHAUSTED) {
+                    brain.say(Component.translatable("autisnautics_npc.msg.mine_empty", mine.length(), mine.ore().getBlock().getName()));
+                    return Result.NONE;
+                }
+                current = mine.found();
+            } else {
+                if (!finder.running()) finder.start(predicate, anchor, radius, mode);
+                if (!finder.step()) return Result.RUNNING;
+                current = finder.result();
+                if (current == null) {
+                    if (mode == BlockFinder.Mode.MATERIAL && finder.hidden() != null && NpcConfig.ALLOW_BREAKING.get()) {
+                        BlockState ore = finder.hidden();
+                        mine.start(anchor, radius, finder.level(), ore);
+                        brain.say(Component.translatable("autisnautics_npc.msg.mine", ore.getBlock().getName(), mine.level()));
+                        return Result.RUNNING;
+                    }
+                    return finder.tooHard() != null ? Result.NO_TOOL : Result.NONE;
+                }
+            }
             phase = Phase.GOTO;
             if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
@@ -252,6 +277,7 @@ public final class Gatherer {
                         break;
                     }
                     mined++;
+                    patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS; // worth digging after
                     lastMined = current;
                     collectTicks = 0;
                     phase = Phase.COLLECT;
@@ -262,7 +288,7 @@ public final class Gatherer {
                 }
             }
             case COLLECT -> {
-                if (++collectTicks > COLLECT_TICKS) {
+                if (++collectTicks > patience) {
                     nav.stop();
                     phase = Phase.FIND;
                     break;

@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,22 +23,31 @@ import java.util.UUID;
  * FTB Teams. State is read through its API; changes go through its own /ftbteams commands, run as the bot, so
  * its permissions, party size limit and messages apply as they do to a player.
  */
-final class FtbTeams implements Teams.Parties {
+final class FtbTeams implements Teams.Parties, Teams.Friends {
     private static final String NAME = "FTB Teams";
     private static final String JOIN = "/ftbteams party join ";
 
     static void init() {
         FtbTeams t = new FtbTeams();
-        Teams.FRIENDS.add(FtbTeams::counts);
+        Teams.add(t);
         Teams.parties = t;
     }
 
-    private static boolean counts(MinecraftServer server, UUID player, UUID other) {
+    @Override
+    public boolean counts(MinecraftServer server, UUID player, UUID other) {
         return Compat.attempt(NAME, false, () -> {
             Team t = party(player);
             if (t == null) return false;
             TeamRank r = t.getRankForPlayer(other);
             return r == TeamRank.ALLY || r.isMemberOrBetter(); // "invited" ranks between the two and is neither
+        });
+    }
+
+    @Override
+    public Collection<UUID> members(MinecraftServer server, UUID player) {
+        return Compat.attempt(NAME, List.of(), () -> {
+            Team t = party(player);
+            return t == null ? List.<UUID>of() : t.getMembers();
         });
     }
 

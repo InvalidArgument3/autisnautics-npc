@@ -5,6 +5,7 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -41,6 +42,19 @@ import java.util.UUID;
 public final class NpcGameTests {
     private static final UUID OWNER = UUID.fromString("00000000-0000-4000-8000-00000000beef");
     private static int counter;
+
+    /**
+     * The test server ticks as fast as it can, so an answer that takes a worker a few milliseconds would come dozens of
+     * ticks late. Give the workers about as much of a tick as they have on a real server.
+     */
+    static {
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.tick.ServerTickEvent.Post e) -> {
+            BotManager m = BotManager.getOrNull();
+            for (int i = 0; i < 40 && m != null && m.thinking.dispatcher.running() > 0 && m.thinking.dispatcher.inboxEmpty(); i++) {
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+        });
+    }
 
     private NpcGameTests() {}
 
@@ -439,7 +453,7 @@ public final class NpcGameTests {
             fill(h, t[0], 1, t[1], t[0], 5, t[1], Blocks.OAK_LOG);
         }
         fill(h, 14, 1, 3, 18, 2, 7, Blocks.STONE);
-        if (ore) fill(h, 15, 1, 4, 17, 1, 5, Blocks.IRON_ORE); // under stone
+        if (ore) fill(h, 14, 1, 4, 17, 1, 5, Blocks.IRON_ORE); // under stone, but it shows on one side
     }
 
     private static Order craft(GameTestHelper h, String item, int n, Order resume) {
@@ -576,6 +590,123 @@ public final class NpcGameTests {
             h.assertTrue(bot.getHealth() >= 18, "health " + bot.getHealth());
             h.assertTrue(count(bot, Items.GOLDEN_APPLE) == 1 && count(bot, Items.ROTTEN_FLESH) == 5, "ate the wrong thing");
             done(bot);
+        });
+    }
+
+    // ------------------------------------------------------------------ ore in and out of sight
+
+    /** Iron in a block of stone, next to a hollow that nothing leads to. */
+    private static void hiddenOre(GameTestHelper h, Block around) {
+        fill(h, 0, 0, 0, 20, 0, 12, Blocks.STONE);
+        fill(h, 12, 1, 2, 18, 5, 8, around);
+        h.setBlock(new BlockPos(15, 2, 5), Blocks.IRON_ORE);
+        h.setBlock(new BlockPos(15, 3, 5), Blocks.AIR);
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_ore_unseen")
+    public static void leavesOreAloneThatItCannotSee(GameTestHelper h) {
+        hiddenOre(h, Blocks.STONE);
+        BotPlayer bot = spawn(h, 4, 1, 5);
+        bot.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        bot.brain.accept(Order.gather("minecraft:iron_ore", h.absolutePos(new BlockPos(10, 1, 5)), 12, 1));
+        boolean[] told = {false};
+        h.succeedWhen(() -> {
+            if (!told[0]) {
+                h.assertTrue(bot.record.order.type == Order.Type.FOLLOW, "still looking");
+                h.assertBlockPresent(Blocks.IRON_ORE, new BlockPos(15, 2, 5));
+                told[0] = true;
+                NpcConfig.MINE_UNSEEN_ORE.set(true); // and now it may know
+                bot.brain.accept(Order.gather("minecraft:iron_ore", h.absolutePos(new BlockPos(10, 1, 5)), 12, 1));
+            }
+            h.assertBlockNotPresent(Blocks.IRON_ORE, new BlockPos(15, 2, 5));
+            NpcConfig.MINE_UNSEEN_ORE.set(false);
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 3000, batch = "npc_ore_none")
+    public static void givesUpMiningInTheEnd(GameTestHelper h) {
+        hiddenOre(h, Blocks.BEDROCK);
+        int length = NpcConfig.MINE_LENGTH.get();
+        NpcConfig.MINE_LENGTH.set(24);
+        BotPlayer bot = spawn(h, 4, 1, 5);
+        for (ItemStack s : List.of(new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.FURNACE), new ItemStack(Items.COAL, 4))) bot.getInventory().add(s);
+        bot.brain.accept(Order.craft("minecraft:iron_ingot", 1, h.absolutePos(new BlockPos(10, 1, 5)), 12, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(bot.record.order.type == Order.Type.STAY, "still at it");
+            NpcConfig.MINE_LENGTH.set(length);
+            done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 6000, batch = "npc_ore_mine")
+    public static void digsAMineForOreItCannotSee(GameTestHelper h) {
+        fill(h, 0, 0, 0, 20, 6, 20, Blocks.STONE);
+        fill(h, 0, 0, 0, 20, 0, 20, Blocks.BEDROCK);
+        fill(h, 4, 3, 4, 16, 3, 4, Blocks.IRON_ORE); // a ring of it, all the way round
+        fill(h, 4, 3, 16, 16, 3, 16, Blocks.IRON_ORE);
+        fill(h, 4, 3, 4, 4, 3, 16, Blocks.IRON_ORE);
+        fill(h, 16, 3, 4, 16, 3, 16, Blocks.IRON_ORE);
+        fill(h, 10, 2, 10, 10, 3, 10, Blocks.AIR);
+        BotPlayer bot = spawn(h, 10, 2, 10);
+        for (ItemStack s : List.of(new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.FURNACE), new ItemStack(Items.COAL, 4))) bot.getInventory().add(s);
+        bot.brain.accept(Order.craft("minecraft:iron_ingot", 2, h.absolutePos(new BlockPos(10, 2, 10)), 9, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.IRON_INGOT) >= 2, "no iron; " + bot.record.order.describe().getString() + " at " + h.relativePos(bot.blockPosition()));
+            done(bot);
+        });
+    }
+
+    // ------------------------------------------------------------------ the owner's party
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_party")
+    public static void defendsTheOwnersParty(GameTestHelper h) {
+        fill(h, 0, 0, 0, 20, 0, 8, Blocks.STONE);
+        MinecraftServer server = h.getLevel().getServer();
+        java.util.function.BiFunction<UUID, Integer, BotPlayer> someone = (owner, x) -> BotManager.get().hire(owner, "gametest", "P" + (++counter) + "_" + (System.nanoTime() % 10000),
+            h.getLevel(), h.absoluteVec(new Vec3(x + 0.5, 1, 4.5)), null, true).entity;
+        BotPlayer bot = spawn(h, 2, 1, 4);
+        BotPlayer member = someone.apply(UUID.randomUUID(), 14), ally = someone.apply(UUID.randomUUID(), 6), stranger = someone.apply(UUID.randomUUID(), 8);
+        Teams.Friends party = new Teams.Friends() {
+            @Override public boolean counts(MinecraftServer s, UUID player, UUID other) {
+                return player.equals(OWNER) && (other.equals(member.getUUID()) || other.equals(ally.getUUID()));
+            }
+
+            @Override public java.util.Collection<UUID> members(MinecraftServer s, UUID player) {
+                return player.equals(OWNER) ? List.of(OWNER, member.getUUID()) : List.of();
+            }
+        };
+        Teams.add(party);
+        for (BotPlayer b : List.of(bot, member, ally, stranger)) b.brain.accept(Order.stay(b.blockPosition()));
+        boolean pvp = server.isPvpAllowed();
+        try {
+            server.setPvpAllowed(true);
+            h.assertFalse(bot.brain.combat.isThreat(stranger, null), "has done nothing");
+            member.setLastHurtByMob(stranger);
+            h.assertTrue(bot.brain.combat.isThreat(stranger, null), "hit one of the party");
+            server.setPvpAllowed(false);
+            h.assertFalse(bot.brain.combat.isThreat(stranger, null), "no fighting between players here");
+            server.setPvpAllowed(true);
+            member.setLastHurtByMob(ally);
+            h.assertFalse(bot.brain.combat.isThreat(ally, null), "is an ally");
+            h.assertFalse(bot.brain.combat.isThreat(member, null), "is in the party");
+        } finally {
+            server.setPvpAllowed(pvp);
+        }
+        for (BotPlayer b : List.of(ally, stranger)) done(b);
+        // far outside the distance at which it minds monsters by itself while it stays
+        Zombie z = h.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(17, 1, 4));
+        z.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+        bot.getInventory().add(new ItemStack(Items.IRON_SWORD));
+        h.onEachTick(() -> {
+            if (member.isAlive() && z.isAlive()) member.setLastHurtByMob(z);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(z.getLastHurtByMob() == bot || z.getCombatTracker() != null && bot.position().distanceTo(z.position()) < 4 && z.getHealth() < z.getMaxHealth(), "does not help, at " + h.relativePos(bot.blockPosition()));
+            Teams.remove(party);
+            z.discard();
+            done(bot);
+            done(member);
         });
     }
 }

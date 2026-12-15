@@ -313,8 +313,7 @@ public final class Crafter {
             gatherer.reset();
         }
         Item want = item(g.item());
-        BlockFinder.Mode mode = NpcConfig.CRAFT_DIG_FOR_ORES.get() ? BlockFinder.Mode.MATERIAL : BlockFinder.Mode.SURFACE;
-        Gatherer.Result r = gatherer.work(String.join(";", g.blocks()), o.pos, o.radius, mode, () -> have(want) >= target);
+        Gatherer.Result r = gatherer.work(String.join(";", g.blocks()), o.pos, o.radius, BlockFinder.Mode.MATERIAL, () -> have(want) >= target);
         switch (r) {
             case DONE -> { return true; }
             case FULL -> conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));

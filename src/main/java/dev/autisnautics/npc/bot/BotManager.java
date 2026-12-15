@@ -80,6 +80,7 @@ public final class BotManager {
         for (BotRecord r : new ArrayList<>(instance.registry.all())) instance.sleep(r);
         instance.crafting.stop();
         instance.thinking.stop();
+        Teams.forget();
         instance = null;
     }
 

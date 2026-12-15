@@ -193,14 +193,43 @@ class ThinkingTest {
         World w = new World();
         w.set(3, -2, 3, w.log);          // nearer, but shut in
         w.set(9, 0, 0, w.log).set(12, 0, 0, w.log);
-        Job.Scan s = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, false, false, false, new long[0]);
+        Job.Scan s = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, false, false, false, false, new long[0]);
         Answer.Found f = assertInstanceOf(Answer.Found.class, full(w, s));
         assertEquals(AStar.pack(9, 0, 0), f.found()[0]);
-        assertTrue(f.hidden());
-        Job.Scan skip = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, false, false, false, new long[]{AStar.pack(9, 0, 0)});
+        assertEquals(w.log, f.hidden());
+        Job.Scan skip = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, false, false, false, false, new long[]{AStar.pack(9, 0, 0)});
         assertEquals(AStar.pack(12, 0, 0), ((Answer.Found) full(w, skip)).found()[0]);
-        Job.Scan dig = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, true, false, false, new long[]{AStar.pack(9, 0, 0), AStar.pack(12, 0, 0)});
+        Job.Scan dig = new Job.Scan(0, new long[0], false, new int[]{w.log}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, true, false, false, false, new long[]{AStar.pack(9, 0, 0), AStar.pack(12, 0, 0)});
         assertEquals(AStar.pack(3, -2, 3), ((Answer.Found) full(w, dig)).found()[0]);
+    }
+
+    static Answer.Found ore(World w, int ore, boolean buried, boolean seen) {
+        return (Answer.Found) full(w, new Job.Scan(0, new long[0], false, new int[]{ore}, 0, 0, 0, 24, 0.5, 1.6, 0.5, 0, false, buried, false, seen, false, new long[0]));
+    }
+
+    @Test
+    void goesOnlyForOreItCouldSee() {
+        World w = new World();
+        int ore = w.kinds.add(PathWorld.SOLID, Kinds.ORE);
+        w.tools.add(10);
+        w.set(4, -3, 0, ore);                                        // shut in
+        w.set(6, -10, 0, ore).set(7, -10, 0, Kinds.AIR);             // at a cave nobody can get to
+        Answer.Found f = ore(w, ore, true, true);
+        assertEquals(0, f.found().length);
+        assertEquals(ore, f.hidden());
+        assertTrue(Math.abs(f.level() - -6) <= 8, "at " + f.level());
+        assertEquals(2, ore(w, ore, true, false).found().length, "unless told to");
+        for (int y = -10; y < 0; y++) w.set(8, y, 0, Kinds.AIR);     // a shaft down to that cave
+        w.terrain.all().clear();
+        f = ore(w, ore, true, true);
+        assertArrayEquals(new long[]{AStar.pack(6, -10, 0)}, f.found());
+    }
+
+    @Test
+    void stoneIsNoSecret() {
+        World w = new World();
+        w.set(4, -3, 0, w.stone);
+        assertEquals(AStar.pack(4, -3, 0), ore(w, w.stone, true, true).found()[0]);
     }
 
     // ------------------------------------------------------------------ handing over

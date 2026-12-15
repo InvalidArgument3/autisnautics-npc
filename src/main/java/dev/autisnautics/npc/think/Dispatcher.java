@@ -90,6 +90,11 @@ public final class Dispatcher {
         return inbox::add;
     }
 
+    /** No answer is waiting to be collected. */
+    public boolean inboxEmpty() {
+        return inbox.isEmpty();
+    }
+
     public void local(Runner r) {
         local = r;
     }

@@ -37,6 +37,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.neoforged.neoforge.common.Tags;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -306,6 +307,7 @@ public final class Snapshots implements Dispatcher.Supplies {
         if ((b instanceof DoorBlock || b instanceof FenceGateBlock) && !st.getValue(BlockStateProperties.OPEN)) f |= Kinds.SHUT;
         if (shape(st, level, pos).isEmpty()) f |= Kinds.OPEN;
         if (st.is(BlockTags.LOGS)) f |= Kinds.LOG;
+        if (st.is(Tags.Blocks.ORES)) f |= Kinds.ORE;
         if (b instanceof LeavesBlock) f |= Kinds.LEAVES;
         if (b instanceof LeavesBlock && st.hasProperty(LeavesBlock.PERSISTENT) && !st.getValue(LeavesBlock.PERSISTENT) || st.is(BlockTags.WART_BLOCKS)) f |= Kinds.GROWN;
         int k = kinds.add(type, f);

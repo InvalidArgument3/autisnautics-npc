@@ -47,17 +47,23 @@ public final class Combat {
         if (e == bot || !e.isAlive() || e == owner || e instanceof ArmorStand || !Protection.canAttack(bot, e)) return false;
         if (e instanceof BotPlayer other && other.record.owner.equals(bot.record.owner)) return false;
         if (e instanceof Player p) {
-            // only players who just hurt the bot or its owner
-            return !p.isCreative() && !p.isSpectator() && (recentlyHurtBy(bot, p) || owner != null && recentlyHurtBy(owner, p))
+            // only players who just hurt the bot or someone it defends, and whom it can hurt
+            return !p.isCreative() && !p.isSpectator() && hurtOneOfUs(p, owner) && bot.canHarmPlayer(p)
                 && !Teams.friends(bot, p); // a party member's stray hit is no reason to fight
         }
         if (e instanceof TamableAnimal t && t.isTame()) return false;
         if (e instanceof Mob m) {
             LivingEntity target = m.getTarget();
-            if (target == bot || (owner != null && target == owner)) return true;
+            if (target != null && (target == bot || target == owner || target instanceof ServerPlayer p && Teams.party(bot).contains(p))) return true;
             if (e instanceof NeutralMob) return false; // endermen, piglins, wolves: leave them be
         }
         return e instanceof Enemy;
+    }
+
+    private boolean hurtOneOfUs(Player attacker, @Nullable ServerPlayer owner) {
+        if (recentlyHurtBy(bot, attacker) || owner != null && recentlyHurtBy(owner, attacker)) return true;
+        for (ServerPlayer p : Teams.party(bot)) if (p.level() == bot.level() && recentlyHurtBy(p, attacker)) return true;
+        return false;
     }
 
     private static boolean recentlyHurtBy(LivingEntity victim, LivingEntity attacker) {
@@ -73,9 +79,16 @@ public final class Combat {
             return attacker;
         }
         if (owner != null) {
-            LivingEntity a = owner.getLastHurtByMob();
-            if (a != null && recentlyHurtBy(owner, a) && a.distanceToSqr(bot) < 24 * 24 && isThreat(a, owner)) return a;
+            attacker = attackerOf(owner, owner);
+            if (attacker != null) return attacker;
         }
+        LivingEntity nearest = null;
+        for (ServerPlayer p : Teams.party(bot)) { // the owner's party: the same range and rules
+            if (p == owner || p == bot || p.level() != bot.level()) continue;
+            attacker = attackerOf(p, owner);
+            if (attacker != null && (nearest == null || attacker.distanceToSqr(bot) < nearest.distanceToSqr(bot))) nearest = attacker;
+        }
+        if (nearest != null) return nearest;
         List<LivingEntity> list = bot.level().getEntitiesOfClass(LivingEntity.class, new AABB(center, center).inflate(radius), e -> isThreat(e, owner));
         LivingEntity best = null;
         double bestD = Double.MAX_VALUE;
@@ -87,6 +100,13 @@ public final class Combat {
             }
         }
         return best;
+    }
+
+    /** Who just hurt this player, if the bot is near enough to do something about it and should. */
+    @Nullable
+    private LivingEntity attackerOf(ServerPlayer victim, @Nullable ServerPlayer owner) {
+        LivingEntity a = victim.getLastHurtByMob();
+        return a != null && recentlyHurtBy(victim, a) && a.level() == bot.level() && a.distanceToSqr(bot) < 24 * 24 && isThreat(a, owner) ? a : null;
     }
 
     /** One tick of fighting {@code target}. */
