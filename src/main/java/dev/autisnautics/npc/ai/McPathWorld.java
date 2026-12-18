@@ -49,8 +49,6 @@ import java.util.List;
  * bot has had time to step or jump onto it.
  */
 final class McPathWorld implements PathWorld {
-    /** How far around the straight line to the goal ships are considered. */
-    private static final double SHIP_MARGIN = 24;
     /** Ticks a jump onto a moving ship takes. */
     private static final double LEAD = 15;
 
@@ -73,6 +71,8 @@ final class McPathWorld implements PathWorld {
     private LevelChunk lastChunk;
     private long lastChunkKey;
 
+    private java.util.List<AABB> machineFields = java.util.List.of();
+
     McPathWorld() {
         types.defaultReturnValue((byte) -1);
         breaks.defaultReturnValue(-1f);
@@ -91,14 +91,18 @@ final class McPathWorld implements PathWorld {
         this.maxFall = Costs.MAX_FALL + Mth.clamp((int) ((bot.getHealth() - 10) / 2.5), 0, 4);
         this.minY = level.getMinBuildHeight();
         this.maxY = level.getMaxBuildHeight();
+        // Do not trap a bot that starts inside a field.
+        machineFields = frame == null ? MachineFields.nearby(bot).stream()
+            .filter(box -> !box.intersects(bot.getBoundingBox())).toList() : java.util.List.of();
         types.clear();
         breaks.clear();
         chunkAccess.clear();
         stateBreak.clear();
         ships.clear();
-        Ships.collect(level, new AABB(bot.position(), goalInWorld).inflate(SHIP_MARGIN), ships);
+        AABB bounds = PathService.movingBounds(bot.position(),goalInWorld);
+        Ships.collect(level, bounds, ships);
         contraptions.clear();
-        if (frame == null) Contraptions.collect(level, new AABB(bot.position(), goalInWorld).inflate(SHIP_MARGIN), contraptions);
+        if (frame == null) Contraptions.collect(level, bounds, contraptions);
         if (frame != null) ships.remove(frame);
         frameMoves = Ships.moving(frame);
         anyMoves = frameMoves && frame != null;
@@ -176,6 +180,7 @@ final class McPathWorld implements PathWorld {
     @Override
     public byte type(int x, int y, int z) {
         if (frame == null) {
+            if (MachineFields.intersects(machineFields, x, y, z)) return DANGER;
             if (y < minY) return DANGER; // the void
             if (y >= maxY) return AIR;
         }
@@ -280,8 +285,8 @@ final class McPathWorld implements PathWorld {
         LevelChunk c = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
         if (c == null) return source == null ? UNLOADED : AIR;
         BlockState st = c.getBlockState(mpos.set(x, y, z));
-        if (st.isAir()) return AIR;
         if (isDanger(st)) return DANGER;
+        if (st.isAir()) return AIR;
         if (st.is(BlockTags.CLIMBABLE)) return CLIMB;
         VoxelShape shape = st.getCollisionShape(level, mpos);
         if (shape.isEmpty()) return st.getFluidState().isEmpty() ? AIR : st.getFluidState().is(FluidTags.WATER) ? WATER : DANGER;
@@ -294,8 +299,9 @@ final class McPathWorld implements PathWorld {
         int y = Mth.floor(p.y);
         BlockPos at = new BlockPos(Mth.floor(p.x), y, Mth.floor(p.z));
         BlockState st = Contraptions.block(sampled, at);
-        if (st == null || st.isAir()) return AIR;
+        if (st == null) return AIR;
         if (isDanger(st)) return DANGER;
+        if (st.isAir()) return AIR;
         VoxelShape shape = st.getCollisionShape(EmptyBlockGetter.INSTANCE, at);
         if (shape.isEmpty()) return AIR;
         double h = p.y - y;
@@ -329,12 +335,12 @@ final class McPathWorld implements PathWorld {
         float perState = stateBreak.getFloat(st);
         if (perState < 0) {
             float hardness = st.getDestroySpeed(level, mpos.set(x, y, z));
-            if (hardness < 0) {
+            if (hardness < 0 || !InventoryHelper.canHarvest(bot, st)) {
                 perState = INF;
             } else if (hardness == 0) {
                 perState = 1f;
             } else {
-                float progress = InventoryHelper.bestSpeed(bot, st) / hardness / (InventoryHelper.canHarvest(bot, st) ? 30f : 100f);
+                float progress = InventoryHelper.bestSpeed(bot, st) / hardness / 30f;
                 float ticks = (float) Math.ceil(1f / progress);
                 perState = ticks > Snapshots.MAX_BREAK_TICKS ? INF : ticks;
             }

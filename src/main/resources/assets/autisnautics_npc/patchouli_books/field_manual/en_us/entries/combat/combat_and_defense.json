@@ -1,0 +1,18 @@
+{
+  "name": "Combat & Party Defense",
+  "icon": "minecraft:iron_sword",
+  "category": "autisnautics_npc:combat",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Engagement & Roles",
+      "text": "NPCs automatically detect nearby threats and engage using the best gear in their inventory.$(br)$(li)$(#006680)/npc attack <bot> <entity>$() orders a focused target.$(li)$(#006680)/npc guard <bot> [pos] [radius]$() patrols and defends an area (radius 1-64, default 8)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Weapons, Shields & Mods",
+      "text": "$(li)Melee weapons and offhand shields are used for close-quarters combat and blocking.$(li)Bows and ranged weapons engage distant targets.$(li)Optional integrations: Better Combat combos, Simply Swords, and Iron's Spellbooks (via $(o)attack_near$(), $(o)attack_far$(), $(o)heal_self$(), $(o)heal_others$(), and $(o)protect$() spell tags)."
+    }
+  ]
+}

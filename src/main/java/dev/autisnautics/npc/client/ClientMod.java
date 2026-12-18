@@ -1,0 +1,50 @@
+package dev.autisnautics.npc.client;
+
+import dev.autisnautics.npc.NpcMod;
+import dev.autisnautics.npc.item.CommandStaffItem;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
+import net.neoforged.neoforge.client.gui.ConfigurationScreen;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
+import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
+
+/**
+ * Client entry point (S2): the wheel key (R by default), only while a command staff is held.
+ * Nothing in common code may name this class; a dedicated server never loads it.
+ */
+@Mod(value = NpcMod.MODID, dist = Dist.CLIENT)
+public final class ClientMod {
+    public static final KeyMapping WHEEL = new KeyMapping(
+        "key.autisnautics_npc.wheel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.categories.autisnautics_npc");
+
+    public ClientMod(IEventBus modBus, ModContainer container) {
+        container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        modBus.addListener((RegisterKeyMappingsEvent e) -> e.register(WHEEL));
+        modBus.addListener((RegisterMenuScreensEvent e) -> e.register(NpcMod.BOT_INVENTORY.get(), BotInventoryScreen::new));
+        NeoForge.EVENT_BUS.addListener(ClientMod::tick);
+        NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->
+            DebugOverlay.clear());
+    }
+
+    private static void tick(ClientTickEvent.Post e) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) return;
+        if (mc.screen != null || !WHEEL.isDown() || !WHEEL.consumeClick()) return;
+        boolean offhand = !(mc.player.getMainHandItem().getItem() instanceof CommandStaffItem)
+            && mc.player.getOffhandItem().getItem() instanceof CommandStaffItem;
+        ItemStack held = offhand ? mc.player.getOffhandItem() : mc.player.getMainHandItem();
+        if (!(held.getItem() instanceof CommandStaffItem)) return;
+        mc.setScreen(new WheelScreen(CommandStaffItem.mode(held), offhand));
+    }
+}

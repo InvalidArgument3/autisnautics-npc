@@ -4,11 +4,13 @@ import com.mojang.logging.LogUtils;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Packs;
+import dev.autisnautics.npc.compat.Wearables;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
 import dev.autisnautics.npc.craft.Plan;
+import dev.autisnautics.npc.craft.RecipeBook;
 import dev.autisnautics.npc.craft.RecipeBook.Station;
 import dev.autisnautics.npc.craft.Survey;
 import net.minecraft.core.BlockPos;
@@ -53,9 +55,10 @@ import java.util.function.Predicate;
  */
 public final class Crafter {
     private static final Logger LOG = LogUtils.getLogger();
-    private enum Phase { SURVEY, PLAN, RUN, TIDY }
+    private enum Phase { SURVEY, PLAN, RUN, SCOUT, SITE, RETURN, TIDY }
 
     private static final int MAX_REPLANS = 12;
+    private static final int MAX_STEP_TICKS = 30 * 60 * 20;
     private static final int STATION_SEARCH = 24;
 
     private final BotPlayer bot;
@@ -63,14 +66,23 @@ public final class Crafter {
     private final BotBrain brain;
     private final Gatherer gatherer;
     private final BlockFinder stations;
+    private final FarmWork farm;
+    private final ResourceSearch search;
+    private Item sought;
+    @Nullable private String toolBlock;
+    @Nullable private String sources;
+    @Nullable private Component searchFailure;
 
     private Phase phase = Phase.SURVEY;
     @Nullable private Survey survey;
     @Nullable private CompletableFuture<Plan> asked;
     @Nullable private Plan plan;
-    private int step, replans;
-    private boolean announced;
+    private int step, replans, stepTicks;
+    private String reason = "";
+    private boolean announced, mineExhausted, clawTransferFailed;
+    private Set<BlockState> handHarvest = Set.of();
     @Nullable private Component report; // said once everything is tidied up
+    private boolean reportFailed;
     private final Set<String> bannedRecipes = new HashSet<>(), avoid = new HashSet<>();
 
     // the step at hand
@@ -78,7 +90,10 @@ public final class Crafter {
     private int made, wait, stalls;
     @Nullable private BlockPos station;
     private boolean searched, goingBack, wentBack;
+    private net.minecraft.world.level.block.entity.BlockEntity activePot;
     @Nullable private BlockPos land, back; // where it last stood on dry ground; where it goes back to
+    private CreateProcessing processing;
+    private int processed;
     private int loaded, smelted;   // smelt: in the furnace now, taken out so far
     private int smeltTicks;
 
@@ -88,6 +103,8 @@ public final class Crafter {
         this.brain = brain;
         this.gatherer = new Gatherer(bot, nav, miner, brain);
         this.stations = new BlockFinder(bot);
+        this.search = new ResourceSearch(bot, nav);
+        this.farm = new FarmWork(bot, nav, miner, brain);
     }
 
     /** The workers have been replaced. */
@@ -99,30 +116,42 @@ public final class Crafter {
 
     void reset() {
         Clicks.close(bot);
+        search.reset();
+        toolBlock = null;
         phase = Phase.SURVEY;
         if (survey != null) survey.cancel();
         survey = null;
         asked = null;
         plan = null;
         replans = 0;
+        clawTransferFailed = false;
+        handHarvest = Set.of();
+        reason = "";
         land = null;
+        mineExhausted = false;
         announced = false;
         report = null;
+        reportFailed = false;
         bannedRecipes.clear();
         avoid.clear();
         beginStep();
     }
 
     private void beginStep() {
+        farm.reset();
+        stepTicks = 0;
         target = -1;
         made = 0;
         wait = 0;
         stalls = 0;
         station = null;
+        activePot = null;
         searched = false;
         goingBack = false;
         back = null;
         wentBack = false;
+        processing = null;
+        processed = 0;
         loaded = 0;
         smelted = 0;
         smeltTicks = 0;
@@ -130,13 +159,49 @@ public final class Crafter {
         stations.reset();
     }
 
+    String debugAction(Order o) {
+        if (phase == Phase.SCOUT || phase == Phase.RETURN) return search.status() + " for " + id(sought);
+        if (phase == Phase.SITE) return "collecting " + id(sought) + " away from home";
+        String task = phase.name();
+        if (phase == Phase.RUN && plan != null && step < plan.steps().size()) {
+            task = (step + 1) + "/" + plan.steps().size() + " " + switch (plan.steps().get(step)) {
+                case Plan.Supply f -> "withdraw " + f.item() + " x" + f.count();
+                case Plan.Farm f -> "farm " + f.item() + " x" + f.count();
+                case Plan.Gather g -> "collect " + g.item() + " x" + g.count();
+                case Plan.Craft c -> "craft " + c.item() + " at " + c.station();
+                case Plan.Smelt m -> "smelt " + m.item() + " " + smelted + "/" + m.times();
+            };
+        }
+        return task + " for " + o.blocks + (reason.isEmpty() ? "" : " | " + reason);
+    }
+
+    // Count real pickups as well as menu outputs. Re-evaluate after loss, even across a restart.
+    private void inventoryProgress(Order o) {
+        if (o.blocks.startsWith("@")) return;
+        int now = have(item(o.blocks));
+        if (o.initialStock < 0) o.initialStock = Math.max(0, now - o.progress);
+        o.progress = Math.max(0, now - o.initialStock);
+    }
+
     void tick(Order o) {
+        if (++stepTicks > (farm.active() ? 144000 : MAX_STEP_TICKS)) {
+            if (phase == Phase.TIDY) brain.finish(report, reportFailed);
+            else conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
+            return;
+        }
         if (bot.onGround() && !bot.isInWater()) land = Ships.nativeBlock(bot);
         switch (phase) {
             case SURVEY -> {
+                // A saved trip or a suspended parent job resumes from real inventory at the original work site.
+                if (o.scoutAway) {
+                    sought = o.blocks.startsWith("@") ? net.minecraft.world.item.Items.AIR : item(o.blocks);
+                    returnHome(o, null);
+                    return;
+                }
+                if (survey == null) inventoryProgress(o);
                 if (o.count > 0 && o.progress >= o.count) {
                     conclude(o.blocks.startsWith("@") ? Component.translatable("autisnautics_npc.msg.got_tool", goalName(o))
-                        : Component.translatable("autisnautics_npc.msg.crafted", o.progress, goalName(o)));
+                        : Component.translatable("autisnautics_npc.msg.crafted", o.progress, goalName(o)), false);
                     return;
                 }
                 if (survey == null) survey = new Survey(BotManager.get().thinking, bot.serverLevel(), o.pos, o.radius);
@@ -158,6 +223,13 @@ public final class Crafter {
                 LOG.info("[autisnautics_npc] <{}> plan for {} x{}: {} in {} us {}", bot.record.name, o.blocks, o.count - o.progress, plan.status(), plan.micros(),
                     plan.ok() ? plan.steps() : plan.missing());
                 if (!plan.ok()) {
+                    if (plan.status() == Plan.Status.MISSING && !plan.missing().isEmpty() && !mineExhausted
+                            && plan.missing().stream().allMatch(m -> m.why() == Plan.Why.NOT_NEARBY)
+                            && search.allowed(o)) {
+                        Plan.Missing m = plan.missing().getFirst();
+                        explore(o, item(m.item()), m.count(), String.join(";", m.from()));
+                        return;
+                    }
                     conclude(plan.status() == Plan.Status.TOO_COMPLEX ? Component.translatable("autisnautics_npc.msg.craft_complex", goalName(o)) : explain(o, plan));
                     return;
                 }
@@ -169,12 +241,20 @@ public final class Crafter {
             }
             case RUN -> {
                 if (step >= plan.steps().size()) {
+                    inventoryProgress(o);
                     phase = Phase.SURVEY; // counts as done there, or goes on if something was lost on the way
                     if (o.progress < o.count && ++replans > MAX_REPLANS) conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
                     return;
                 }
                 Plan.Step s = plan.steps().get(step);
                 boolean done = switch (s) {
+                    case Plan.Supply f -> {
+                        Order get = bot.record.supplies.supply(bot, o, item(f.item()).getDefaultInstance(), f.item(), f.count());
+                        if (get == null) replan("supply rule changed");
+                        else brain.accept(get);
+                        yield false;
+                    }
+                    case Plan.Farm f -> farm(o, f);
                     case Plan.Gather g -> gather(o, g);
                     case Plan.Craft c -> craft(o, c);
                     case Plan.Smelt m -> smelt(o, m);
@@ -184,8 +264,10 @@ public final class Crafter {
                     beginStep();
                 }
             }
+            case SCOUT, RETURN -> travel(o);
+            case SITE -> collectAway(o);
             case TIDY -> {
-                if (takeBack(o)) brain.finish(report);
+                if (takeBack(o)) brain.finish(report, reportFailed);
             }
         }
     }
@@ -197,13 +279,22 @@ public final class Crafter {
         Set<String> tools = new HashSet<>();
         Inventory inv = bot.getInventory();
         for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) count(inv.getItem(i), stock, tools);
-        for (ItemStack s : Packs.contents(bot)) count(s, stock, tools);
+        var packed = Packs.contents(bot);
+        for (ItemStack s : packed) count(s, stock, tools);
+        // Only immutable block states cross to the recipe worker. Recheck gear before gathering.
+        var tier = clawTransferFailed ? dev.autisnautics.npc.compat.DiggingClaws.snapshot(bot)
+            : Wearables.miningTier(bot,packed);
+        handHarvest = tier.tier()==null ? Set.of() : survey.counts().keySet().stream()
+            .filter(BlockState::requiresCorrectToolForDrops).filter(tier::harvests)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
         for (BlockPos p : o.placed) { // its own table and furnace, still standing somewhere
             BlockState st = bot.level().isLoaded(p) ? bot.level().getBlockState(p) : Blocks.AIR.defaultBlockState();
             if (CraftPlanning.station(st) != null) stock.merge(id(st.getBlock().asItem()), 1, Integer::sum);
         }
-        return new CraftPlanning.Question(o.blocks, o.count - o.progress, stock, tools, survey.counts(), Set.of(),
-            Set.copyOf(bannedRecipes), Set.copyOf(avoid), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
+        // Milk buckets return empty buckets. Finish one cake before planning the next batch.
+        int amount = o.blocks.equals("minecraft:cake") ? 1 : o.count - o.progress;
+        return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), Set.of(),
+            Set.copyOf(bannedRecipes), Set.copyOf(avoid), bot.record.supplies.supplyItems(bot, o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
     }
 
     private static void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {
@@ -239,7 +330,10 @@ public final class Crafter {
 
     private void announce(Order o, Plan p) {
         Map<String, Integer> fetch = new java.util.LinkedHashMap<>();
-        for (Plan.Step s : p.steps()) if (s instanceof Plan.Gather g) fetch.merge(g.item(), g.count(), Integer::sum);
+        for (Plan.Step s : p.steps()) {
+            if (s instanceof Plan.Gather g) fetch.merge(g.item(), g.count(), Integer::sum);
+            if (s instanceof Plan.Farm f) fetch.merge(f.item(), f.count(), Integer::sum);
+        }
         if (fetch.isEmpty()) return;
         List<Component> parts = fetch.entrySet().stream().<Component>map(e -> Component.literal(e.getValue() + " ").append(name(e.getKey()))).toList();
         brain.say(Component.translatable("autisnautics_npc.msg.craft_fetch", goalName(o), list(parts)));
@@ -260,14 +354,22 @@ public final class Crafter {
     // ------------------------------------------------------------------ ending
 
     private void conclude(Component msg) {
+        conclude(msg, true);
+    }
+
+    private void conclude(Component msg, boolean failed) {
         Clicks.close(bot);
         nav.stop();
         report = msg;
+        reportFailed = failed;
+        reason = msg.getString();
+        if (failed) brain.miner.note(bot, reason.substring(0, Math.min(100, reason.length())));
         phase = Phase.TIDY;
         beginStep();
     }
 
     private void replan(String why) {
+        reason = "replan " + (replans + 1) + ": " + why;
         LOG.info("[autisnautics_npc] <{}> new plan: {}", bot.record.name, why);
         Clicks.close(bot);
         nav.stop();
@@ -280,6 +382,10 @@ public final class Crafter {
     private boolean takeBack(Order o) {
         while (!o.placed.isEmpty()) {
             BlockPos p = o.placed.get(0);
+            if (!bot.level().isLoaded(p)) {
+                o.placed.remove(0);
+                continue;
+            }
             BlockState st = bot.level().getBlockState(p);
             boolean leave = CraftPlanning.station(st) == null || !InventoryHelper.canHarvest(bot, st)
                 || InventoryHelper.isFull(bot) && !Packs.stowExtra(bot);
@@ -310,19 +416,145 @@ public final class Crafter {
         return n;
     }
 
+    void breed(Order o) {
+        if (++stepTicks > 2400) brain.finish(Component.literal("Could not reach a breeding pair."), true);
+        else farm.breed(o);
+    }
+
+    private boolean farm(Order o, Plan.Farm f) {
+        Item want = item(f.item());
+        if (target < 0) {
+            if (!takeBack(o)) return false;
+            target = have(want) + f.count();
+        }
+        int remaining = target - have(want);
+        if (remaining <= 0 && !farm.pending()) return true;
+        String failure = farm.tick(o, want, remaining);
+        if (failure != null) {
+            if (farm.absent() && search.allowed(o)) explore(o, want, remaining, null);
+            else conclude(Component.literal(failure));
+        }
+        return false;
+    }
+
+    private void explore(Order o, Item ingredient, int needed, @Nullable String blocks) {
+        Clicks.close(bot);
+        beginStep();
+        sought = ingredient;
+        sources = blocks;
+        if (blocks != null && !clawTransferFailed) {
+            var tier = Wearables.miningTier(bot,Packs.contents(bot));
+            for (String spec : blocks.split(";")) {
+                var id = ResourceLocation.tryParse(RecipeBook.blockId(spec));
+                if (id == null) continue;
+                var state = BuiltInRegistries.BLOCK.get(id).defaultBlockState();
+                if (state.requiresCorrectToolForDrops() && tier.harvests(state)) {
+                    Wearables.prepareHands(bot,false);
+                    break;
+                }
+            }
+        }
+        searchFailure = null;
+        toolBlock = null;
+        target = have(sought) + needed;
+        search.start(o, sought, blocks == null ? state -> FarmWork.cropMatches(ingredient, state) : Gatherer.parse(blocks));
+        phase = Phase.SCOUT;
+    }
+
+    private void travel(Order o) {
+        switch (search.tick(o)) {
+            case MOVING -> { }
+            case CHECK_SITE -> {
+                phase = Phase.SITE;
+                farm.reset();
+                gatherer.reset();
+            }
+            case EXHAUSTED -> returnHome(o, Component.literal("Search exhausted. I still need ")
+                .append(sought.getDescription()).append("."));
+            case STRANDED -> conclude(Component.literal("I couldn't get back to " + o.pos.toShortString()
+                + " after searching for ").append(sought.getDescription()));
+            case HOME -> {
+                search.reset();
+                o.scoutAway = false;
+                if (toolBlock != null) {
+                    brain.accept(Order.craft("@" + toolBlock, 1, o.pos, o.radius, o));
+                    return;
+                }
+                if (searchFailure != null) conclude(searchFailure);
+                else {
+                    o.scoutIndex = 0;
+                    beginStep();
+                    phase = Phase.SURVEY;
+                    announced = false;
+                    avoid.clear();
+                }
+            }
+        }
+    }
+
+    private void returnHome(Order o, @Nullable Component failure) {
+        searchFailure = failure;
+        search.home(o);
+        phase = Phase.RETURN;
+        stepTicks = 0;
+    }
+
+    private void collectAway(Order o) {
+        int needed = target - have(sought);
+        if (needed <= 0 && !farm.pending()) {
+            returnHome(o, null);
+            return;
+        }
+        if (sources == null) {
+            String error = farm.tick(o, sought, needed);
+            if (error == null) return;
+            if (!farm.absent()) {
+                returnHome(o, Component.literal(error));
+                return;
+            }
+        } else {
+            Gatherer.Result result = gatherer.work(sources, o.workCenter(), Math.min(32, NpcConfig.EXPLORE_RADIUS.get()),
+                BlockFinder.Mode.MATERIAL, () -> have(sought) >= target);
+            if (result == Gatherer.Result.RUNNING) return;
+            if (result == Gatherer.Result.DONE) { returnHome(o, null); return; }
+            if (result == Gatherer.Result.FULL) {
+                returnHome(o, Component.literal("My inventory is full."));
+                return;
+            }
+            if (result == Gatherer.Result.NO_TOOL) {
+                BlockState hard = gatherer.neededToolFor();
+                if (hard != null && !o.blocks.startsWith("@") && o.toolAttempts < 3) {
+                    o.toolAttempts++;
+                    toolBlock = BuiltInRegistries.BLOCK.getKey(hard.getBlock()).toString();
+                    returnHome(o, null);
+                } else returnHome(o, Component.literal("I need a better tool for ").append(sought.getDescription()));
+                return;
+            }
+        }
+        search.next(o);
+        phase = Phase.SCOUT;
+    }
+
     private boolean gather(Order o, Plan.Gather g) {
         if (target < 0) {
             if (!takeBack(o)) return false; // going off: take the table and furnace along
+            var matches = Gatherer.parse(String.join(";", g.blocks()));
+            if (matches != null && handHarvest.stream().anyMatch(matches)) Wearables.prepareHands(bot,false);
             target = have(item(g.item())) + g.count();
             gatherer.reset();
         }
         Item want = item(g.item());
         Gatherer.Result r = gatherer.work(String.join(";", g.blocks()), o.pos, o.radius, BlockFinder.Mode.MATERIAL, () -> have(want) >= target);
+        if (g.item().equals(o.blocks)) inventoryProgress(o);
         switch (r) {
             case DONE -> { return true; }
             case FULL -> conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));
-            case NO_TOOL -> replan("needs another tool for " + g.blocks());
+            case NO_TOOL -> {
+                clawTransferFailed = true;
+                replan("needs another tool for " + g.blocks());
+            }
             case NONE -> {
+                mineExhausted |= gatherer.mineExhausted();
                 for (String b : g.blocks()) avoid.add(dev.autisnautics.npc.craft.RecipeBook.blockId(b));
                 replan("cannot get to any more " + g.blocks());
             }
@@ -335,6 +567,9 @@ public final class Crafter {
 
     private static Block block(Station s) {
         return switch (s) {
+            case MILL, PRESS, COOKING_POT, CUTTING_BOARD -> BuiltInRegistries.BLOCK.get(ResourceLocation.parse(s.item));
+            case STONECUTTER -> Blocks.STONECUTTER;
+            case SMITHING -> Blocks.SMITHING_TABLE;
             case TABLE -> Blocks.CRAFTING_TABLE;
             case FURNACE -> Blocks.FURNACE;
             case BLAST_FURNACE -> Blocks.BLAST_FURNACE;
@@ -349,7 +584,14 @@ public final class Crafter {
             Clicks.close(bot);
             return true;
         }
-        boolean open = s == Station.TABLE ? bot.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu : bot.containerMenu instanceof AbstractFurnaceMenu;
+        boolean open = switch (s) {
+            case COOKING_POT -> CookingPot.open(bot, station);
+            case TABLE -> bot.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu;
+            case STONECUTTER -> bot.containerMenu instanceof net.minecraft.world.inventory.StonecutterMenu;
+            case SMITHING -> bot.containerMenu instanceof net.minecraft.world.inventory.SmithingMenu;
+            case MILL, PRESS, CUTTING_BOARD, HAND -> false;
+            default -> bot.containerMenu instanceof AbstractFurnaceMenu;
+        };
         if (open) return true;
         Block b = block(s);
         if (station != null && !bot.level().getBlockState(station).is(b)) station = null;
@@ -362,7 +604,31 @@ public final class Crafter {
             if (!stations.step()) return false;
             searched = true;
             BlockPos p = stations.result();
-            if (p != null && Protection.canUse(bot, p) && (s == Station.TABLE || empty(p))) station = p;
+            if ((s == Station.PRESS || s == Station.MILL) && (p == null || !CreateProcessing.empty(bot, p, s))) {
+                if (p == null) {
+                    avoid.add(s.item);
+                    replan(s == Station.MILL ? "need an empty powered millstone" : "need a powered mechanical press over an empty depot");
+                } else {
+                    stations.blacklist.add(p.asLong());
+                    searched = false;
+                }
+                return false;
+            }
+            if (s == Station.CUTTING_BOARD && p != null && !emptyBoard(p)) {
+                stations.blacklist.add(p.asLong());
+                searched = false;
+                return false;
+            }
+            if (s == Station.COOKING_POT && p != null && (!Protection.canUse(bot, p) || !CookingPot.available(bot, p))) {
+                stations.blacklist.add(p.asLong());
+                searched = false;
+                return false;
+            }
+            if (p != null && Protection.canUse(bot, p) && (!s.smelts() || empty(p))) station = p;
+            if (s == Station.COOKING_POT && station == null) {
+                conclude(Component.literal("I need an empty cooking pot over a heat source."));
+                return false;
+            }
         }
         if (goingBack) { // no room where it is (a shaft, under water): try where it was asked
             if (back == null) back = land != null && bot.level().isLoaded(o.pos) && !bot.level().getFluidState(o.pos).isEmpty() ? land : o.pos;
@@ -416,6 +682,7 @@ public final class Crafter {
             return false;
         }
         nav.stop();
+        if (s == Station.CUTTING_BOARD || s == Station.PRESS || s == Station.MILL) return true;
         if (--wait > 0) return false;
         wait = 5;
         if (Clicks.open(bot, station)) return false; // next tick, like a screen coming up
@@ -472,6 +739,27 @@ public final class Crafter {
             Clicks.close(bot);
             return true;
         }
+        if (c.station() == Station.CUTTING_BOARD && loaded > 0) {
+            collectCut(o, c);
+            return false;
+        }
+        if (activePot != null && (station == null || !bot.level().isLoaded(station)
+                || bot.level().getBlockEntity(station) != activePot)) {
+            conclude(Component.literal("I lost the pot I was cooking in."));
+            return false;
+        }
+        if (processing != null) {
+            if (--wait > 0) return false;
+            wait = 4;
+            int amount = processing.collect(bot);
+            if (amount < 0) conclude(Component.literal("Check the " + c.station().item + ". I couldn't collect my output."));
+            else if (amount > 0) {
+                processed += amount;
+                if (processed >= c.made()) made = c.times();
+                processing = null;
+            }
+            return false;
+        }
         if (!atStation(o, c.station())) return false;
         if (--wait > 0) return false;
         // every change of the grid makes the game look through all recipes, so bots take turns
@@ -482,7 +770,33 @@ public final class Crafter {
             replan("recipe " + c.recipe() + " is gone");
             return false;
         }
-        fetch(h);
+        if (c.station() == Station.CUTTING_BOARD) {
+            cut(c, h);
+            return false;
+        }
+        if (c.station() == Station.COOKING_POT) {
+            cook(o, c, h);
+            return false;
+        }
+        var selected = RecipeSupplies.prepare(bot, h, false, true);
+        if (selected == null) {
+            replan("missing usable ingredients for " + c.recipe());
+            return false;
+        }
+        if (c.station() == Station.PRESS || c.station() == Station.MILL) {
+            int slot = slotOf(stack -> RecipeSupplies.plain(stack) && stack.is(selected.getFirst()));
+            processing = slot < 0 ? null : CreateProcessing.start(bot, station, slot, c.station(), h.value());
+            if (processing == null) {
+                stations.blacklist.add(station.asLong());
+                station = null;
+                searched = false;
+            }
+            return false;
+        }
+        if (c.station() == Station.STONECUTTER || c.station() == Station.SMITHING) {
+            transform(o, c, h, selected);
+            return false;
+        }
         RecipeBookMenu<?, ?> menu = (RecipeBookMenu<?, ?>) bot.containerMenu;
         Slot result = menu.getSlot(menu.getResultSlotIndex());
         bot.getRecipeBook().add(h); // a player looks it up
@@ -500,7 +814,7 @@ public final class Crafter {
             if (InventoryHelper.isFull(bot) && !Packs.stowExtra(bot)) {
                 conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));
             } else if (++stalls > 2) {
-                if (!out.is(want) && hasAll(h)) bannedRecipes.add(c.recipe()); // the grid makes something else of it
+                if (!out.is(want) && RecipeSupplies.prepare(bot, h, false, false) != null) bannedRecipes.add(c.recipe()); // the grid makes something else of it
                 replan("crafting " + c.recipe() + " gave " + out);
             }
             return false;
@@ -514,24 +828,183 @@ public final class Crafter {
 
     /** Counts what was asked for as soon as it exists, so a restart does not make it twice. */
     private void progress(Order o, Item i, int n) {
-        if (o.blocks.startsWith("@") ? step == plan.steps().size() - 1 : i == item(o.blocks)) o.progress += n;
+        if (o.blocks.startsWith("@") ? step == plan.steps().size() - 1 : i == item(o.blocks)) {
+            o.progress += n;
+            // Cakes are planned individually to reuse the buckets left by the previous cake.
+            if (i == net.minecraft.world.item.Items.CAKE && o.progress < o.count) o.supplyAttempts.clear();
+            replans = 0;
+        }
     }
 
-    private boolean hasAll(RecipeHolder<?> h) {
-        for (Ingredient in : h.value().getIngredients()) if (!in.isEmpty() && slotOf(in) < 0) return false;
-        return true;
+    /** Use one set of unmodified inputs and take only the expected result. */
+    private void transform(Order o, Plan.Craft c, RecipeHolder<?> recipe, List<Item> selected) {
+        var menu = bot.containerMenu;
+
+        Item want = item(c.item());
+        int before = have(want);
+        boolean ready = menu.stillValid(bot) && station != null && Protection.canUse(bot, station);
+        for (int i = 0; ready && i < selected.size(); i++) {
+            var in = selected.get(i);
+            Slot source = Clicks.find(bot, menu, s -> RecipeSupplies.plain(s) && s.is(in));
+            var dest = menu.getSlot(i);
+            ready = source != null && !dest.hasItem() && dest.mayPlace(source.getItem())
+                && Clicks.move(bot, menu, source, dest, 1) == 1;
+        }
+        if (ready && menu instanceof net.minecraft.world.inventory.StonecutterMenu cutter) {
+            ready = false;
+            var options = cutter.getRecipes();
+            for (int i=0; i<options.size(); i++) {
+                if (options.get(i).id().equals(recipe.id())) {
+                    ready = cutter.clickMenuButton(bot, i);
+                    break;
+                }
+            }
+        }
+        Slot result = menu.getSlot(selected.size());
+        if (ready && result.getItem().is(want) && result.mayPickup(bot)) Clicks.shift(bot, menu, result);
+        // Both menus return remaining inputs to the player when closed.
+        Clicks.close(bot);
+        int got = have(want) - before;
+        if (got <= 0) {
+            bannedRecipes.add(c.recipe());
+            replan("could not transform " + c.recipe());
+        } else {
+            made++;
+            progress(o, want, got);
+        }
     }
 
-    /** Get ingredients out of the backpack that are not in the inventory. */
-    private void fetch(RecipeHolder<?> h) {
-        Map<Ingredient, Integer> need = new java.util.LinkedHashMap<>();
-        for (Ingredient in : h.value().getIngredients()) if (!in.isEmpty()) need.merge(in, 1, Integer::sum);
-        need.forEach((in, n) -> {
-            int has = 0;
-            Inventory inv = bot.getInventory();
-            for (int i = 0; i < Inventory.INVENTORY_SIZE && has < n; i++) if (in.test(inv.getItem(i))) has += inv.getItem(i).getCount();
-            if (has < n) Packs.fetch(bot, in, n - has);
-        });
+    private boolean emptyBoard(BlockPos p) {
+        var board = bot.level().getBlockEntity(p);
+        if (board == null) return false;
+        try {
+            return (boolean)board.getClass().getMethod("isEmpty").invoke(board);
+        } catch (ReflectiveOperationException e) { return false; }
+    }
+
+    private void cut(Plan.Craft c, RecipeHolder<?> h) {
+        if (!emptyBoard(station) || !Protection.canUse(bot, station) || !bot.level().mayInteract(bot, station)) {
+            stations.blacklist.add(station.asLong());
+            station = null;
+            searched = false;
+            return;
+        }
+        RecipeSupplies.prepare(bot, h, false, true);
+        Ingredient tool = CraftPlanning.boardTool(h.value());
+        Predicate<ItemStack> usable = s -> tool.test(s) && !InventoryHelper.nearlyBroken(s);
+        if (slotOf(usable) < 0) Packs.fetch(bot, usable, 1);
+        int input = slotOf(s -> s.getComponentsPatch().isEmpty() && h.value().getIngredients().getFirst().test(s));
+        if (input < 0 || slotOf(usable) < 0) {
+            replan("missing input or usable cutting tool");
+            return;
+        }
+        target = have(item(c.item()));
+        InventoryHelper.select(bot, input);
+        bot.setShiftKeyDown(false);
+        // Farmer's Delight accepts a whole stack but processes one unit per click.
+        // Offer one unit and return the untouched remainder even if the click fails.
+        ItemStack hand = bot.getMainHandItem();
+        ItemStack reserve = hand.split(hand.getCount() - 1);
+        try {
+            Clicks.use(bot, station, Direction.UP);
+        } finally {
+            if (!reserve.isEmpty()) {
+                if (bot.getMainHandItem().isEmpty()) bot.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, reserve);
+                else bot.getInventory().placeItemBackInInventory(reserve);
+            }
+        }
+        if (emptyBoard(station)) {
+            bannedRecipes.add(c.recipe());
+            replan("board refused the ingredient");
+            return;
+        }
+        // Selecting an ingredient from the backpack may have displaced the tool.
+        int knife = slotOf(usable);
+        if (knife >= 0) {
+            InventoryHelper.select(bot, knife);
+            Clicks.use(bot, station, Direction.UP);
+        }
+        if (!emptyBoard(station)) {
+            conclude(Component.literal("The cutting board still holds my ingredient. Check the tool and recipe."));
+            return;
+        }
+        loaded = c.made() / c.times();
+        smeltTicks = 0;
+    }
+
+    private void collectCut(Order o, Plan.Craft c) {
+        Item output = item(c.item());
+        int got = have(output) - target;
+        if (got >= loaded) {
+            nav.stop();
+            made++;
+            progress(o, output, got);
+            loaded = 0;
+            return;
+        }
+        if (++smeltTicks > 160) {
+            conclude(Component.literal("I couldn't pick up the cutting board output."));
+            return;
+        }
+        if (smeltTicks < 6) return;
+        var drops = bot.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+            AABB.ofSize(Ships.toWorld(bot.level(), station.getCenter()), 10, 8, 10),
+            e -> e.isAlive() && e.getItem().is(output));
+        if (drops.isEmpty()) return;
+        var drop = drops.getFirst();
+        nav.moveTo(Target.feet(Ships.nativePos(drop), 0.6), drop.getId());
+        nav.tick();
+    }
+
+    private void cook(Order o, Plan.Craft c, RecipeHolder<?> h) {
+        var menu = bot.containerMenu;
+        var want = item(c.item());
+        if (station == null || !Protection.canUse(bot, station) || !menu.stillValid(bot)) {
+            conclude(Component.literal("I lost access to the cooking pot."));
+            return;
+        }
+        if (loaded == 0) {
+            if (!CookingPot.available(bot, station)) {
+                Clicks.close(bot);
+                stations.blacklist.add(station.asLong());
+                station = null;
+                searched = false;
+                return;
+            }
+            var selected = RecipeSupplies.prepare(bot, h, true, true);
+            if (selected == null || !CookingPot.load(bot, h, selected)) {
+                bannedRecipes.add(c.recipe());
+                replan("could not load " + c.recipe());
+                return;
+            }
+            activePot = bot.level().getBlockEntity(station);
+            loaded = c.made() / c.times();
+            smeltTicks = 0;
+            return;
+        }
+        Slot output = menu.getSlot(8);
+        if (!output.getItem().is(want)) {
+            if (output.hasItem() || ++smeltTicks > 400)
+                conclude(Component.literal("The pot stopped cooking the expected meal. Check its contents and heat."));
+            return;
+        }
+        if (output.getItem().getCount() > loaded) {
+            conclude(Component.literal("The pot contains extra servings. I left them in place."));
+            return;
+        }
+        int before = have(want);
+        Clicks.shift(bot, menu, output);
+        int got = have(want) - before;
+        if (got == 0) {
+            if (!Packs.stowExtra(bot)) conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));
+            return;
+        }
+        progress(o, want, got);
+        loaded -= got;
+        if (loaded == 0) {
+            made++;
+            activePot = null;
+        }
     }
 
     // ------------------------------------------------------------------ smelt
@@ -595,13 +1068,13 @@ public final class Crafter {
         loaded = Clicks.move(bot, menu, from, menu.getSlot(0), n);
         int burn = (m.fuelCount() * loaded + m.times() - 1) / m.times();
         Item planned = fuel;
-        if (slotOf(s -> s.is(planned)) < 0 && Packs.fetch(bot, s -> s.is(planned), burn) == 0) {
-            int other = slotOf(Crafter::anyFuel); // the planned planks went into something else meanwhile
+        if (slotOf(s -> RecipeSupplies.plain(s) && s.is(planned)) < 0 && Packs.fetch(bot, s -> RecipeSupplies.plain(s) && s.is(planned), burn) == 0) {
+            int other = slotOf(s -> RecipeSupplies.plain(s) && anyFuel(s)); // the planned planks went into something else meanwhile
             if (other >= 0) fuel = bot.getInventory().getItem(other).getItem();
         }
         Item burning = fuel;
         for (int tries = 0; tries < 4 && burn > 0; tries++) {
-            Slot f = Clicks.find(bot, menu, s -> s.is(burning));
+            Slot f = Clicks.find(bot, menu, s -> RecipeSupplies.plain(s) && s.is(burning));
             if (f == null) break;
             burn -= Clicks.move(bot, menu, f, menu.getSlot(1), burn);
         }

@@ -8,6 +8,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -26,6 +27,64 @@ public final class Miner {
     private float progress;
     private boolean started, failed;
     private int ticks;
+    private ItemStack held = ItemStack.EMPTY;
+    private String reason = "";
+    private int reasonUntil;
+
+    @Nullable public Vec3 debugTarget(BotPlayer bot) {
+        return started && pos != null ? Ships.toWorld(bot.level(), Vec3.atCenterOf(pos)) : null;
+    }
+
+    public String debugReason(BotPlayer bot) {
+        return bot.tickCount < reasonUntil ? reason : "";
+    }
+
+    public void note(BotPlayer bot, String message) {
+        reason = message;
+        reasonUntil = bot.tickCount + 80;
+    }
+
+    private boolean refuse(BotPlayer bot, String why) {
+        reset(bot);
+        failed = true;
+        note(bot, why);
+        return false;
+    }
+
+    // The block hook (including HarvestCheck) reads the actual main hand. Probe each
+    // candidate once at the start of a dig, restoring the inventory even on exceptions.
+    private static int choose(BotPlayer bot, BlockState state, BlockPos target, java.util.function.Predicate<ItemStack> allowed) {
+        var inv = bot.getInventory();
+        int selected = inv.selected;
+        int best = -1;
+        float fastest = 0;
+        boolean triedEmpty = false;
+        for (int n = 0; n < 36; n++) {
+            int slot = (selected + n) % 36;
+            ItemStack candidate = inv.getItem(slot);
+            if (!allowed.test(candidate) || InventoryHelper.nearlyBroken(candidate) || candidate.isEmpty() && triedEmpty) continue;
+            triedEmpty |= candidate.isEmpty();
+            ItemStack original = inv.getItem(selected);
+            if (slot != selected) {
+                inv.setItem(selected, candidate);
+                inv.setItem(slot, original);
+            }
+            try {
+                if (!state.canHarvestBlock(bot.level(), target, bot)) continue;
+                float speed = state.getDestroyProgress(bot, bot.level(), target);
+                if (speed > fastest) {
+                    best = slot;
+                    fastest = speed;
+                }
+            } finally {
+                if (slot != selected) {
+                    inv.setItem(slot, candidate);
+                    inv.setItem(selected, original);
+                }
+            }
+        }
+        return best;
+    }
 
     /** In the middle of breaking a block. */
     public boolean busy() {
@@ -50,7 +109,12 @@ public final class Miner {
 
     /** One tick of mining. True once the block is gone. */
     public boolean tick(BotPlayer bot, BlockPos target) {
+        return tick(bot, target, stack -> true);
+    }
+
+    boolean tick(BotPlayer bot, BlockPos target, java.util.function.Predicate<ItemStack> allowed) {
         ServerLevel level = bot.serverLevel();
+        if (!level.isLoaded(target)) return refuse(bot, "unloaded");
         BlockState st = level.getBlockState(target);
         if (st.isAir()) {
             reset(bot);
@@ -66,10 +130,16 @@ public final class Miner {
             failed = true;
             return false;
         }
-        int tool = InventoryHelper.bestTool(bot, st);
-        if (tool >= 0 && tool != bot.getInventory().selected) {
+        if (st.getDestroySpeed(level, target) < 0) return refuse(bot, "unbreakable");
+        if (started && !ItemStack.isSameItemSameComponents(held, bot.getMainHandItem()))
+            return refuse(bot, "mining tool changed");
+        if (!started) {
+            int tool = choose(bot, st, target, allowed);
+            if (tool < 0) return refuse(bot, "no eligible tool or zero progress");
             InventoryHelper.select(bot, tool);
+            held = bot.getMainHandItem().copy();
         }
+        if (!st.canHarvestBlock(level, target, bot)) return refuse(bot, "cannot harvest");
         Vec3 c = Vec3.atCenterOf(target);
         SubLevelAccess ship = Ships.at(level, target);
         Vec3 w = Ships.toWorld(ship, c);
@@ -77,11 +147,8 @@ public final class Miner {
         Direction face = Direction.getNearest(Ships.toLocal(ship, bot.getEyePosition()).subtract(c));
         int maxY = level.getMaxBuildHeight();
         float perTick = st.getDestroyProgress(bot, level, target);
+        if (!(perTick > 0)) return refuse(bot, "no break progress");
         if (!started) {
-            if (perTick <= 0) {
-                failed = true;
-                return false;
-            }
             started = true;
             bot.gameMode.handleBlockBreakAction(target, Action.START_DESTROY_BLOCK, face, maxY, 0);
             bot.swing(InteractionHand.MAIN_HAND, true);
@@ -97,6 +164,8 @@ public final class Miner {
         progress += perTick;
         if (++ticks % 4 == 0) bot.swing(InteractionHand.MAIN_HAND, true);
         if (progress >= 1.0f) {
+            if (level.getBlockState(target) != st || !st.canHarvestBlock(level, target, bot))
+                return refuse(bot, "harvest changed");
             bot.gameMode.handleBlockBreakAction(target, Action.STOP_DESTROY_BLOCK, face, maxY, 0);
             if (level.getBlockState(target) != st) {
                 pos = null;

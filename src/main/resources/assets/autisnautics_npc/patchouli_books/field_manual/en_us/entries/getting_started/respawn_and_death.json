@@ -1,0 +1,23 @@
+{
+  "name": "Death, Respawn & keepInventory",
+  "icon": "minecraft:red_bed",
+  "category": "autisnautics_npc:getting_started",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Respawn Mechanics",
+      "text": "When an ally dies, it reports the death cause to its owner, releases any remote chunk area, and waits $(l)respawnDelayTicks$() (default $(l)100 ticks$() / 5 seconds).$(br2)It then respawns at its $(l)bed, respawn anchor, or world spawn$(), following real player respawn rules and firing NeoForge respawn events."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Items & keepInventory",
+      "text": "Loot preservation combines server config and gamerules:$(br)$(li)$(l)bots.dropItemsOnDeath = true$() (default): bots drop items and XP like players, while still honoring the vanilla $(#006680)keepInventory$() gamerule.$(li)$(l)bots.dropItemsOnDeath = false$(): bots always keep all items, XP, Curios/Accessories, and backpacks on death, even when $(#006680)keepInventory$() is false."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "State After Respawn",
+      "text": "On respawn, health, hunger (20 food, 5 saturation), air, fire, freeze, absorption, and potion effects reset cleanly.$(br2)An active $(l)Attack$() order reverts to the previous standing order (or $(l)Follow$()). If the owner is offline when the timer expires, respawn waits until the owner returns."
+    }
+  ]
+}

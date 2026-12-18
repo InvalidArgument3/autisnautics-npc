@@ -1,0 +1,18 @@
+{
+  "name": "Optional Integrations",
+  "icon": "minecraft:book",
+  "category": "autisnautics_npc:mod_compatibility",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "How Integration Works",
+      "text": "Every mod integration is $(l)optional$(): bots work with only NeoForge installed.$(br2)Each integration is switched on only when its mod is loaded, and turns itself off with one log line if the mod is missing or unsupported.$(br2)Bots are real server-side players, so any mod not listed here still treats them like ordinary players (claims, teams, shops, and so on)."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Planned & Reference",
+      "text": "$(li)$(l)Cobblemon$(): $(o)planned$() (Phase 7) - battle AI for bot-owned Pokemon, not available yet.$(br2)$(li)$(l)Warhost / Ancient Warfare 2$(): design reference only for command staff and formation ideas, not an integration (an AW2 template port is planned for Phase 5).$(br2)Full matrix and details live in the mod's architecture notes."
+    }
+  ]
+}

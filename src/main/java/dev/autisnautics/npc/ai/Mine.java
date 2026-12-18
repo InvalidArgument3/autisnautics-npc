@@ -145,7 +145,7 @@ final class Mine {
             failed++;
         }
         if (failed > MAX_FAILED || length >= NpcConfig.MINE_LENGTH.get() || legs > NpcConfig.MINE_LENGTH.get()) return State.EXHAUSTED;
-        if (!InventoryHelper.canHarvest(bot, ore)) return State.NO_TOOL;
+        if (!InventoryHelper.canHarvest(bot, ore) && !dev.autisnautics.npc.compat.Packs.retrieveTool(bot, ore)) return State.NO_TOOL;
         at = next;
         advance();
         return State.DIGGING;

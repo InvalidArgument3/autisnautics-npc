@@ -1,0 +1,28 @@
+{
+  "name": "Command Reference",
+  "icon": "minecraft:command_block",
+  "category": "autisnautics_npc:command_and_control",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Targeting & Management",
+      "text": "$(o)<bot>$() accepts a name, $(o)all$(), or $(o)g1..g9$() (owners command their own bots; level-2 ops may target any bot by name).$(br)$(li)$(#006680)/npc list$() & $(#006680)/npc info <bot>$()$(li)$(#006680)/npc guide$() (get this book)$(li)$(#006680)/npc inventory <bot>$()$(li)$(#006680)/npc group <bot> <0-9>$()$(li)$(#006680)/npc dismiss <bot>$()$(li)$(#006680)/npc debug all|off$()"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Movement & Combat",
+      "text": "$(li)$(#006680)/npc follow <bot>$()$(li)$(#006680)/npc stay <bot>$()$(li)$(#006680)/npc come <bot>$()$(li)$(#006680)/npc goto <bot> <pos>$()$(li)$(#006680)/npc guard <bot> [pos] [radius]$() (radius 1-64, default 8)$(li)$(#006680)/npc attack <bot> <entity>$()$(li)$(#006680)/npc formation <bot> <shape> [pos|follow]$()"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Tasks & Logistics",
+      "text": "$(li)$(#006680)/npc acquire <bot> <item> [count]$() (alias $(#006680)/npc craft$())$(li)$(#006680)/npc gather <bot> [tag] <block> [radius] [count]$()$(li)$(#006680)/npc deposit <bot> <pos> [item] [count]$()$(li)$(#006680)/npc withdraw <bot> <pos> [item] [count]$()$(li)$(#006680)/npc build <bot> <name> [dry|pos [facing]]$()$(li)$(#006680)/npc give <bot> <to> <item> [count]$()"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Gear, Parties, LLM & Ops",
+      "text": "$(li)$(#006680)/npc equip|unequip <bot> [item]$()$(li)$(#006680)/npc stow|unstow <bot> [item]$()$(li)$(#006680)/npc party create|invite|join|leave|info$()$(li)$(#006680)/npc mode <bot> script|llm$() & $(#006680)/npc ask <bot> \"text\"$()$(li)$(l)Op:$() $(#006680)/npc hire$(), $(#006680)/npc spawn$(), $(#006680)/npc stats [json]$(), $(#006680)/npc recipes$()"
+    }
+  ]
+}

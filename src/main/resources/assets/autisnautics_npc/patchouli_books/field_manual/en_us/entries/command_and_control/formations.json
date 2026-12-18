@@ -1,0 +1,23 @@
+{
+  "name": "Formations",
+  "icon": "minecraft:white_banner",
+  "category": "autisnautics_npc:command_and_control",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Formation Shapes",
+      "text": "Five shapes arrange your allies relative to your horizontal facing:$(br)$(li)$(l)block$(): compact square spiral.$(li)$(l)line$(): horizontal rank (wraps every 9 bots).$(li)$(l)column$(): two-wide marching column.$(li)$(l)wedge$(): V-formation expanding in pairs.$(li)$(l)circle$(): perimeter ring around the center."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Stationary Formations",
+      "text": "Use Staff $(l)Formation$() mode (right-click to cycle shape) before giving a $(l)Move$() or $(l)Guard$() order, or run:$(br2)$(#006680)/npc formation <bot|all|g1..g9> <shape> [x y z]$()$(br2)Slots search loaded terrain up to 4 blocks up/down for solid dry footing. Guard formations keep an 8-block guard radius."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Moving Formations",
+      "text": "Append $(#006680)follow$() to keep shape on the move:$(br)$(#006680)/npc formation <bot|all|g1..g9> <shape> follow$()$(br2)The front row trails 3 blocks behind you. Heading updates after >2 blocks of horizontal travel (turning in place holds formation). Sleeping bots leave their slot open; blocked slots or ship changes fall back to ordinary follow for 100 ticks before retrying."
+    }
+  ]
+}

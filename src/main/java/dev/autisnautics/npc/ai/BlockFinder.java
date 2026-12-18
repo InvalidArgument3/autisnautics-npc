@@ -173,6 +173,20 @@ final class BlockFinder {
         return true;
     }
 
+    // Newly loaded sections can still be missing from the async snapshot when the scout arrives.
+    @Nullable BlockPos nearbySurface() {
+        ServerLevel level = bot.serverLevel();
+        BlockPos here = bot.blockPosition();
+        for (BlockPos p : BlockPos.withinManhattan(here, 12, 2, 12)) {
+            if (!inArea(p) || blacklist.contains(p.asLong()) || !level.isLoaded(p)) continue;
+            BlockState state = level.getBlockState(p);
+            // Leave tree classification and buried deposits to the snapshot worker.
+            if (state.is(BlockTags.LOGS) || !predicate.test(state) || !level.isEmptyBlock(p.above())) continue;
+            if (InventoryHelper.canHarvest(bot, state) && Protection.canBreak(bot, p)) return p.immutable();
+        }
+        return null;
+    }
+
     /** The answer may come from another computer, and is taken for a hint only. */
     private boolean inArea(BlockPos p) {
         double dx = p.getX() - anchor.getX(), dy = mode.column ? 0 : p.getY() - anchor.getY(), dz = p.getZ() - anchor.getZ();
@@ -194,6 +208,7 @@ final class BlockFinder {
         BlockPos.MutableBlockPos p = pos.mutable();
         for (int i = 0; i < 6; i++) {
             p.move(0, -1, 0);
+            if (!level.isLoaded(p)) return false;
             BlockState st = level.getBlockState(p);
             if (!st.is(BlockTags.LOGS) && !(st.getBlock() instanceof LeavesBlock) && !st.getCollisionShape(level, p).isEmpty()) return false;
         }

@@ -56,7 +56,7 @@ final class BlockScan {
             if (nearest * nearest > limit()) break;
             long key = keys[(int) (order[o] & 0xFFFFF)];
             Section s = section(key);
-            if (s == Section.UNLOADED) continue;
+            if (s == Section.UNLOADED || !s.live) continue;
             Section.Cells cells = s.cells();
             boolean[] wanted = null;
             for (int p = 0; p < cells.palette().length; p++) {

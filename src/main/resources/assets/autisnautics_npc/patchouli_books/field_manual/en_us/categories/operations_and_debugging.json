@@ -1,0 +1,6 @@
+{
+  "name": "Debugging, Chunks & Brains",
+  "description": "Live debug overlay (/npc debug), /npc info, remote chunk budgets, dormancy, and distributed remote brain workers.",
+  "icon": "minecraft:compass",
+  "sortnum": 4
+}

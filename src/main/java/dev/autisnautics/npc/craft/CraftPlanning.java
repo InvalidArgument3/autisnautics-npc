@@ -70,7 +70,7 @@ public final class CraftPlanning {
      * @param avoid  blocks that were looked for and could not be had
      */
     public record Question(String goal, int count, Map<String, Integer> stock, Set<String> tools, Reference2IntOpenHashMap<BlockState> around,
-                           Set<Station> near, Set<String> bannedRecipes, Set<String> avoid, long maxMicros) {}
+                           Set<Station> near, Set<String> bannedRecipes, Set<String> avoid, Set<String> supplies, Set<BlockState> handHarvest, String dimension, long maxMicros) {}
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "NPC craft planner");
@@ -84,6 +84,7 @@ public final class CraftPlanning {
     /** A book plus what was worked out about blocks and tools; only used on the planner thread once built. */
     private static final class Known {
         final RecipeBook book;
+        final Set<String> overworldOres = new java.util.HashSet<>(), netherOres = new java.util.HashSet<>();
         final List<Item> tools = new ArrayList<>();
         final Map<Block, int[]> harvest = new HashMap<>();
         final long millis;
@@ -130,8 +131,8 @@ public final class CraftPlanning {
 
     /** "n recipes, ..." for logs and /npc debugging. */
     public CompletableFuture<String> stats(MinecraftServer server) {
-        return book(server).thenApply(k -> String.format("%d recipes, %d items, %d ingredient lists, built in %d ms",
-            k.book.recipeCount(), k.book.itemCount(), k.book.setCount(), k.millis));
+        return book(server).thenApply(k -> String.format("%d workable recipes (%d known in all), %d items, %d ingredient lists, built in %d ms",
+            k.book.recipeCount(), k.book.infoCount(), k.book.itemCount(), k.book.setCount(), k.millis));
     }
 
     // ------------------------------------------------------------------ building the book (planner thread)
@@ -168,12 +169,20 @@ public final class CraftPlanning {
         }
         RecipeBook book = b.build();
         Known k = new Known(book, (System.nanoTime() - t0) / 1_000_000);
+        for (Block block : BuiltInRegistries.BLOCK) {
+            var state = block.defaultBlockState();
+            if (state.is(net.neoforged.neoforge.common.Tags.Blocks.ORES_IN_GROUND_STONE)
+                    || state.is(net.neoforged.neoforge.common.Tags.Blocks.ORES_IN_GROUND_DEEPSLATE))
+                k.overworldOres.add(blockId(block));
+            if (state.is(net.neoforged.neoforge.common.Tags.Blocks.ORES_IN_GROUND_NETHERRACK))
+                k.netherOres.add(blockId(block));
+        }
         for (int i = 0; i < book.itemCount(); i++) {
             Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(book.item(i)));
             if (item.components().has(DataComponents.TOOL)) k.tools.add(item);
         }
-        LOG.info("[autisnautics_npc] recipe book: {} recipes for {} items, {} ingredient lists, {} tools, {} unreadable, {} ms on the planner thread",
-            book.recipeCount(), book.itemCount(), book.setCount(), k.tools.size(), failed, k.millis);
+        LOG.info("[autisnautics_npc] recipe book: {} workable recipes ({} known in all) for {} items, {} ingredient lists, {} tools, {} unreadable, {} ms on the planner thread",
+            book.recipeCount(), book.infoCount(), book.itemCount(), book.setCount(), k.tools.size(), failed, k.millis);
         return k;
     }
 
@@ -189,31 +198,93 @@ public final class CraftPlanning {
         if (out == null || out.isEmpty()) return;
         String id = h.id().toString();
         String item = id(out.getItem());
-        Station st;
+        ResourceLocation typeKey = BuiltInRegistries.RECIPE_TYPE.getKey(type);
+        String typeId = typeKey == null ? "unknown" : typeKey.toString();
+        Station st = null;
         int ticks = 0;
+        boolean special = false;
         if (r instanceof CraftingRecipe c && type == RecipeType.CRAFTING) {
-            if (c.getIngredients().isEmpty()) return; // dyeing, fireworks: what comes out depends on what goes in
-            // a plain grid, or anything else that lists its ingredients one per slot
-            st = fitsHand(c) ? Station.HAND : Station.TABLE;
+            if (c.getIngredients().isEmpty()) special = true; // dyeing, fireworks: what comes out depends on what goes in
+            else st = fitsHand(c) ? Station.HAND : Station.TABLE; // a plain grid, or anything else listing one ingredient per slot
         } else if (r instanceof AbstractCookingRecipe c && (type == RecipeType.SMELTING || type == RecipeType.BLASTING || type == RecipeType.SMOKING)) {
             st = type == RecipeType.SMELTING ? Station.FURNACE : type == RecipeType.BLASTING ? Station.BLAST_FURNACE : Station.SMOKER;
             ticks = c.getCookingTime();
-        } else {
-            if (type != RecipeType.CRAFTING) {
-                ResourceLocation key = BuiltInRegistries.RECIPE_TYPE.getKey(type);
-                if (key != null) b.machine(item, key.toString());
-            }
-            return;
         }
         List<List<String>> slots = new ArrayList<>();
-        for (Ingredient in : r.getIngredients()) {
-            if (in.isEmpty()) continue;
-            if (!in.isSimple()) return; // wants particular item data
-            List<String> options = new ArrayList<>();
-            for (ItemStack s : in.getItems()) if (s.getComponentsPatch().isEmpty() && !s.is(Items.BARRIER)) options.add(id(s.getItem()));
-            slots.add(options);
+        try {
+            if (type == RecipeType.STONECUTTING && r instanceof net.minecraft.world.item.crafting.StonecutterRecipe)
+                st = Station.STONECUTTER;
+            if (type == RecipeType.SMITHING && r instanceof dev.autisnautics.npc.mixin.SmithingInputs)
+                st = Station.SMITHING;
+            for (Ingredient in : inputs(r)) {
+                if (in.isEmpty()) continue;
+                slots.add(plainOptions(in));
+            }
+            if (st == Station.SMITHING && slots.size() != 3 || st == Station.STONECUTTER && slots.size() != 1)
+                special = true;
+            if ((typeId.equals("create:pressing") || typeId.equals("create:milling")) && slots.size() == 1 && out.getComponentsPatch().isEmpty()) {
+                var results = (List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                if (!results.isEmpty() && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst()) == 1f) {
+                    if (typeId.equals("create:milling")) st = Station.MILL;
+                    else if (results.size() == 1) st = Station.PRESS;
+                }
+            }
+            if (typeId.equals("farmersdelight:cutting") && slots.size() == 1) {
+                var results = (List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                Object first = results.getFirst();
+                if ((float)first.getClass().getMethod("chance").invoke(first) >= 1f) {
+                    slots.add(plainOptions(boardTool(r)));
+                    st = Station.CUTTING_BOARD;
+                }
+            }
+            if (typeId.equals("farmersdelight:cooking") && !slots.isEmpty() && slots.size() <= 6) {
+                ItemStack serving = servingContainer(r);
+                if (!serving.isEmpty()) {
+                    for (int i = 0; i < out.getCount(); i++) slots.add(List.of(id(serving.getItem())));
+                }
+                st = Station.COOKING_POT;
+            }
+        } catch (Exception | LinkageError e) {
+            special = true;
         }
-        b.recipe(id, st, item, out.getCount(), ticks, slots);
+        // Every recipe is recorded with its full data, even machine types bots cannot work or recipes with ingredients
+        // that do not resolve to plain items. Only complete supported ones become planner recipes.
+        b.recipeInfo(id, typeId, special ? null : st, item, out.getCount(), ticks, slots);
+    }
+
+    /** Item ids this ingredient accepts that are plain items (no extra data), tag entries included. */
+    private static List<String> plainOptions(Ingredient in) {
+        java.util.LinkedHashSet<String> options = new java.util.LinkedHashSet<>();
+        try {
+            for (ItemStack s : in.getItems()) {
+                if (s.isEmpty() || s.is(Items.BARRIER) || !s.getComponentsPatch().isEmpty()) continue;
+                options.add(id(s.getItem()));
+            }
+        } catch (Exception | LinkageError ignored) { // a custom ingredient that cannot list its items
+        }
+        return new ArrayList<>(options);
+    }
+
+    public static List<Ingredient> inputs(Recipe<?> recipe) {
+        if (recipe instanceof dev.autisnautics.npc.mixin.SmithingInputs smith)
+            return List.of(smith.npc$template(), smith.npc$base(), smith.npc$addition());
+        return recipe.getIngredients();
+    }
+
+    public static Ingredient boardTool(Recipe<?> recipe) {
+        try {
+            return (Ingredient)recipe.getClass().getMethod("getTool").invoke(recipe);
+        } catch (ReflectiveOperationException e) {
+            return Ingredient.EMPTY;
+        }
+    }
+
+    public static ItemStack servingContainer(Recipe<?> recipe) {
+        try {
+            return (ItemStack)recipe.getClass().getMethod("getOutputContainer").invoke(recipe);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("Unsupported cooking pot recipe", e);
+        }
     }
 
     private static boolean fitsHand(CraftingRecipe c) {
@@ -256,7 +327,12 @@ public final class CraftPlanning {
             Station st = station(s);
             if (st != null && !q.avoid.contains(blockId(s.getBlock()))) near.add(st);
         }
-        Plan p = Planner.plan(new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros));
+        Plan p = Planner.plan(new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros),
+            switch (q.dimension) {
+                case "minecraft:overworld" -> k.overworldOres;
+                case "minecraft:the_nether" -> k.netherOres;
+                default -> Set.of();
+            });
         return new Plan(p.status(), p.goal(), p.steps(), p.missing(), (System.nanoTime() - t0) / 1000);
     }
 
@@ -269,11 +345,24 @@ public final class CraftPlanning {
     public static Station station(BlockState s) {
         Block b = s.getBlock();
         if (b instanceof CraftingTableBlock && b == net.minecraft.world.level.block.Blocks.CRAFTING_TABLE) return Station.TABLE;
+        if (b == net.minecraft.world.level.block.Blocks.STONECUTTER) return Station.STONECUTTER;
+        if (b == net.minecraft.world.level.block.Blocks.SMITHING_TABLE) return Station.SMITHING;
+        if (blockId(b).equals(Station.MILL.item)) return Station.MILL;
+        if (blockId(b).equals(Station.PRESS.item)) return Station.PRESS;
+        if (blockId(b).equals(Station.CUTTING_BOARD.item)) return Station.CUTTING_BOARD;
+        if (blockId(b).equals(Station.COOKING_POT.item)) return Station.COOKING_POT;
         if (!(b instanceof AbstractFurnaceBlock)) return null;
         if (b == net.minecraft.world.level.block.Blocks.FURNACE) return Station.FURNACE;
         if (b == net.minecraft.world.level.block.Blocks.BLAST_FURNACE) return Station.BLAST_FURNACE;
         return b == net.minecraft.world.level.block.Blocks.SMOKER ? Station.SMOKER : null;
     }
+
+    private static final Set<String> FIELD_BLOCKS = java.util.stream.Stream.concat(
+        FieldCrop.MODDED.stream().flatMap(c -> c.forms().stream()), Orchard.PRODUCTS.values().stream().map(Orchard::plant))
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final Set<String> FARM_PRODUCTS = java.util.stream.Stream.concat(
+        FieldCrop.MODDED.stream().map(FieldCrop::product), java.util.stream.Stream.of("minecraft:wheat", "minecraft:wheat_seeds", "minecraft:carrot",
+        "minecraft:potato", "minecraft:beetroot", "minecraft:sugar_cane", "minecraft:milk_bucket", "minecraft:egg")).collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private static List<Planner.Source> sources(Known k, Question q, List<int[]> toolSets) {
         record Key(int item, int tools) {}
@@ -286,9 +375,12 @@ public final class CraftPlanning {
         for (Reference2IntMap.Entry<BlockState> e : q.around.reference2IntEntrySet()) {
             BlockState s = e.getKey();
             String block = blockId(s.getBlock());
+            // Let farm work preserve roots and replant instead of treating crops as ore.
+            if (FIELD_BLOCKS.contains(block) || FARM_PRODUCTS.contains(block) || block.equals("minecraft:carrots") || block.equals("minecraft:potatoes")
+                    || block.equals("minecraft:beetroots")) continue;
             if (q.avoid.contains(block) || !gatherable(k.book, s)) continue;
             int tools = -1;
-            if (s.requiresCorrectToolForDrops()) {
+            if (s.requiresCorrectToolForDrops() && !q.handHarvest.contains(s)) {
                 int[] t = harvest(k, s);
                 if (t.length == 0) continue;
                 tools = setIds.computeIfAbsent(new IntArrayList(t), x -> {
@@ -311,6 +403,27 @@ public final class CraftPlanning {
             double cost = (4 + s.hardness + 32 / (1 + s.count / 8)) / per; // rare things take looking for
             if (s.supply >= 1) out.add(new Planner.Source(key.item, List.copyOf(s.blocks), (int) Math.min(1_000_000, s.supply), cost, key.tools));
         });
+        // A rule grants permission to try storage, not a guarantee that it has stock.
+        for (String product : q.supplies) {
+            int id = k.book.id(product);
+            if (id >= 0) out.add(new Planner.Source(id, List.of(), 2304, 0.01, -1, true));
+        }
+        // Empty block lists are renewable supplies, resolved on the server when the step runs.
+        for (var entry : Orchard.PRODUCTS.entrySet()) {
+            int id = k.book.id(entry.getKey());
+            if (id >= 0 && BuiltInRegistries.BLOCK.containsKey(ResourceLocation.parse(entry.getValue().plant())))
+                out.add(new Planner.Source(id, List.of(), 2304, 120, -1));
+        }
+        for (String product : FARM_PRODUCTS) {
+            int id = k.book.id(product);
+            // Milking is immediate with spare buckets. An additional egg can cost ten minutes.
+            double cost = switch (product) {
+                case "minecraft:egg" -> 1200;
+                case "minecraft:milk_bucket" -> q.stock.getOrDefault("minecraft:bucket", 0) >= 3 ? 0.02 : 40;
+                default -> 120;
+            };
+            if (id >= 0) out.add(new Planner.Source(id, List.of(), 2304, cost, -1));
+        }
         out.sort((a, c) -> a.item() != c.item() ? Integer.compare(a.item(), c.item()) : Double.compare(a.cost(), c.cost()));
         return Collections.unmodifiableList(out);
     }

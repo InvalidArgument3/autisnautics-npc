@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:chorus_fruit",
+    "minecraft:pufferfish",
+    "minecraft:spider_eye",
+    "minecraft:poisonous_potato",
+    "minecraft:rotten_flesh"
+  ]
+}

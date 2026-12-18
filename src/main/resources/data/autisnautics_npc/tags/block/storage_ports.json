@@ -1,0 +1,77 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "#minecraft:wooden_shelves",
+      "required": false
+    },
+    {
+      "id": "ae2:interface",
+      "required": false
+    },
+    {
+      "id": "create:portable_storage_interface",
+      "required": false
+    },
+    {
+      "id": "create:item_vault",
+      "required": false
+    },
+    {
+      "id": "create:depot",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:framed_storage_controller",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:controller_extension",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:framed_controller_extension",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:compacting_drawer",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:compacting_framed_drawer",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:simple_compacting_drawer",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:framed_simple_compacting_drawer",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:armory_cabinet",
+      "required": false
+    },
+    {
+      "id": "functionalstorage:ender_drawer",
+      "required": false
+    },
+    {
+      "id": "sophisticatedstorage:controller",
+      "required": false
+    },
+    {
+      "id": "sophisticatedstorage:storage_input",
+      "required": false
+    },
+    {
+      "id": "sophisticatedstorage:storage_output",
+      "required": false
+    },
+    {
+      "id": "sophisticatedstorage:storage_io",
+      "required": false
+    }
+  ]
+}

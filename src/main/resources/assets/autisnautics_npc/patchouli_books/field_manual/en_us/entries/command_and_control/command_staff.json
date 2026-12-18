@@ -1,0 +1,29 @@
+{
+  "name": "Command Staff & Wheel",
+  "icon": "autisnautics_npc:command_staff",
+  "category": "autisnautics_npc:command_and_control",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:crafting",
+      "recipe": "autisnautics_npc:command_staff",
+      "title": "Command Staff",
+      "text": "The $(l)Command Staff$() lets you select allies and issue orders up to 64 blocks away without typing commands."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Staff Controls",
+      "text": "$(li)$(l)Right-click your bot:$() select or deselect it.$(li)$(l)Sneak + right-click:$() cycle order mode.$(li)$(l)Right-click block/mob/air:$() issue the order up to 64 blocks away. With no selection, commands all your awake bots within 64 blocks.$(li)$(l)Offhand item:$() sets the target item for Craft, Deposit, and Withdraw."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Command Wheel",
+      "text": "While holding the Command Staff in either hand, press $(l)$(k:key.autisnautics_npc.wheel)$() (default $(l)R$(), rebindable in Controls) to open the radial $(l)Command Wheel$().$(br2)Modes: Follow, Stay, Move, Guard, Attack, Gather, Craft, Deposit, Withdraw, Clear selection, Formation, and Group."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Selection Groups",
+      "text": "Assign bots to numbered groups $(l)1-9$() with $(#006680)/npc group <bot|all> <0-9>$() (0 clears). Use $(#006680)g1$() through $(#006680)g9$() anywhere $(#006680)all$() works.$(br2)In Staff $(l)Group$() mode, right-click a bot to assign the active group, or right-click elsewhere to cycle 1-9 and select that group's members. Use $(l)Clear selection$() to restore nearby broadcast."
+    }
+  ]
+}

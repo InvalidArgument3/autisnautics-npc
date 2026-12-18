@@ -389,4 +389,35 @@ public class ThinkingTest {
         }
         assertEquals(AStar.pack(9, 0, 0), assertInstanceOf(Answer.Found.class, got.get()).found()[0]);
     }
+
+    @Test
+    void routesStrategicallyOverRememberedTerrainWhileScanIgnoresUnloaded() {
+        World w = new World();
+        w.set(20, 0, 5, w.log);
+        // Snapshot the corridor then mark chunk x=1 (blocks 16..31) as remembered (unloaded-known).
+        Job.Route route = w.route(Goal.block(35, 0, 0));
+        assertTrue(path(full(w, route)).complete);
+        long midFloor = Section.key(1, -1, 0), midAir = Section.key(1, 0, 0);
+        w.terrain.put(midFloor, w.terrain.get(midFloor).remembered());
+        w.terrain.put(midAir, w.terrain.get(midAir).remembered());
+
+        // Strategic route still plans cleanly through the remembered (non-live) chunk.
+        Answer.Routed strategic = assertInstanceOf(Answer.Routed.class, full(w, route));
+        assertTrue(strategic.path().complete);
+        assertEquals(35, strategic.path().x[strategic.path().length() - 1]);
+
+        // BlockScan skips remembered (non-live) sections so it won't suggest unloaded blocks.
+        Job.Scan scan = new Job.Scan(0, new long[0], true, new int[]{w.log}, 20, 0, 5, 8, 20.5, 1.6, 5.5, 0, false, false, false, false, false, new long[0]);
+        Answer.Found found = assertInstanceOf(Answer.Found.class, full(w, scan));
+        assertEquals(0, found.found().length, "remembered chunk should not be scanned as live");
+
+        // When the chunk reloads live with a new wall, Check detects and cuts the stale strategic path.
+        for (int z = -16; z < 16; z++) for (int y = 0; y < 3; y++) w.set(20, y, z, w.bedrock);
+        w.change(20, 0, 0, w.bedrock);
+        w.change(20, 0, -1, w.bedrock);
+        assertTrue(w.terrain.get(midAir).live);
+        Path checked = path(w.thinker().answer(new Job.Check(route, strategic.path())));
+        assertFalse(checked.complete);
+        assertEquals(19, checked.x[checked.length() - 1]);
+    }
 }

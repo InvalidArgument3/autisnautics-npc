@@ -14,15 +14,21 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.component.CustomData;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.Item;
+import dev.autisnautics.npc.menu.BotInventoryMenu;
+import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Rarity;
+import net.neoforged.neoforge.common.extensions.IMenuTypeExtension;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
@@ -46,17 +52,45 @@ public final class NpcMod {
     public static final DeferredItem<Item> HIRE_CONTRACT = ITEMS.register("hire_contract",
         () -> new HireContractItem(new Item.Properties().rarity(Rarity.UNCOMMON)));
 
+    public static final DeferredRegister<CreativeModeTab> CREATIVE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
+    public static final java.util.function.Supplier<CreativeModeTab> NPC_TAB = CREATIVE_TABS.register("npc", () ->
+        CreativeModeTab.builder().title(Component.translatable("itemGroup.autisnautics_npc.npc"))
+            .icon(() -> COMMAND_STAFF.get().getDefaultInstance())
+            .displayItems((parameters, output) -> {
+                output.accept(HIRE_CONTRACT.get());
+                output.accept(COMMAND_STAFF.get());
+            }).build());
+
+    public static final DeferredRegister.DataComponents DATA_COMPONENTS = DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, MODID);
+    public static final DeferredHolder<DataComponentType<?>, DataComponentType<CustomData>> BOT_DATA =
+        DATA_COMPONENTS.registerComponentType("bot_data", builder -> builder.persistent(CustomData.CODEC).networkSynchronized(CustomData.STREAM_CODEC));
+
+    public static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(Registries.MENU, MODID);
+    public static final java.util.function.Supplier<MenuType<BotInventoryMenu>> BOT_INVENTORY =
+        MENUS.register("bot_inventory", () -> IMenuTypeExtension.create(BotInventoryMenu::fromNetwork));
+
     public NpcMod(IEventBus modBus, ModContainer container) {
         ITEMS.register(modBus);
+        DATA_COMPONENTS.register(modBus);
+        CREATIVE_TABS.register(modBus);
+        MENUS.register(modBus);
         container.registerConfig(ModConfig.Type.SERVER, NpcConfig.SPEC);
-        modBus.addListener(NpcMod::creativeTab);
         modBus.addListener(NpcMod::gameTests);
+        modBus.addListener(NpcMod::payloads);
 
+        if (Boolean.getBoolean("autisnautics_npc.fullPackTest")
+                || Boolean.getBoolean("autisnautics_npc.equipmentAudit") && net.neoforged.fml.ModList.get().isLoaded("openpartiesandclaims")) {
+            NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
+                (net.neoforged.neoforge.event.server.ServerAboutToStartEvent e) ->
+                    dev.autisnautics.npc.gametest.HeadlessProfiles.install(e.getServer()));
+        }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> BotManager.start(e.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> BotManager.stop());
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.ServerChatEvent e) ->
+            BotManager.chat(e.getPlayer(), e.getRawText())); // never cancelled: the words still reach chat
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
-            if (m != null) m.tick();
+            if (m != null) { m.tick(); m.debug.tick(m); }
         });
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Unload e) -> chunk(e, false));
@@ -64,7 +98,17 @@ public final class NpcMod {
             BotManager m = BotManager.getOrNull();
             if (m != null && e.getUpdateCause() == TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD) m.server.execute(m::reloaded);
         });
-        NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> NpcCommands.register(e.getDispatcher()));
+        NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> NpcCommands.register(e.getDispatcher(), e.getBuildContext()));
+        // Vanilla may finish a delayed STOP on a later tick, after the tool was lost.
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
+            (net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) -> {
+                if (e.getPlayer() instanceof BotPlayer bot &&
+                    (e.getState().getDestroySpeed(bot.level(), e.getPos()) < 0 ||
+                        !e.getState().canHarvestBlock(bot.level(), e.getPos(), bot))) {
+                    e.setCanceled(true);
+                    bot.brain.miner.note(bot, "harvest denied");
+                }
+            });
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
         Compat.init();
@@ -75,19 +119,64 @@ public final class NpcMod {
         BotManager m = BotManager.getOrNull();
         if (m == null || !(e.getLevel() instanceof ServerLevel level)) return;
         int x = e.getChunk().getPos().x, z = e.getChunk().getPos().z;
-        if (m.server.isSameThread()) m.thinking.snapshots.chunk(level, x, z, loaded);
-        else m.server.execute(() -> m.thinking.snapshots.chunk(level, x, z, loaded));
+        Runnable run = () -> {
+            m.thinking.snapshots.chunk(level, x, z, loaded);
+            if (loaded) m.areas.onChunkLoaded(level, x, z);
+        };
+        if (m.server.isSameThread()) run.run();
+        else m.server.execute(run);
     }
 
-    private static void creativeTab(BuildCreativeModeTabContentsEvent e) {
-        if (e.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
-            e.accept(COMMAND_STAFF.get());
-            e.accept(HIRE_CONTRACT.get());
-        }
+    private static void payloads(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) {
+        e.registrar("1").playToClient(dev.autisnautics.npc.network.DebugPayload.TYPE,
+            dev.autisnautics.npc.network.DebugPayload.CODEC,
+            (payload, ctx) -> dev.autisnautics.npc.client.DebugOverlay.accept(payload));
+        e.registrar("1").playToServer(dev.autisnautics.npc.network.WheelPayload.TYPE,
+            dev.autisnautics.npc.network.WheelPayload.STREAM_CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() -> {
+                if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
+                    dev.autisnautics.npc.network.WheelPayload.handle(payload, player);
+            }));
+        e.registrar("1").playToServer(dev.autisnautics.npc.network.BotActionPayload.TYPE,
+            dev.autisnautics.npc.network.BotActionPayload.STREAM_CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() -> {
+                if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
+                    dev.autisnautics.npc.network.BotActionPayload.handle(payload, player);
+            }));
     }
 
     private static void gameTests(RegisterGameTestsEvent e) {
+        if (Boolean.getBoolean("autisnautics_npc.equipmentAudit"))
+            e.register(dev.autisnautics.npc.gametest.EquipmentAudit.class);
         e.register(NpcGameTests.class);
+        e.register(dev.autisnautics.npc.gametest.RespawnTests.class);
+        e.register(dev.autisnautics.npc.gametest.ChunkAndPlanningGameTests.class);
+        if (Boolean.getBoolean("autisnautics_npc.crossHostTest")) {
+            e.register(dev.autisnautics.npc.gametest.CrossHostVerifyTests.class);
+        }
+        e.register(dev.autisnautics.npc.gametest.CreativeTabTests.class);
+        e.register(dev.autisnautics.npc.gametest.LegacyStateTests.class);
+        e.register(dev.autisnautics.npc.gametest.ContractTests.class);
+        e.register(dev.autisnautics.npc.gametest.BuildPlanTests.class);
+        e.register(dev.autisnautics.npc.gametest.BuildTests.class);
+        e.register(dev.autisnautics.npc.gametest.OrderReaderTests.class);
+        e.register(dev.autisnautics.npc.gametest.LlmAskTests.class);
+        e.register(dev.autisnautics.npc.gametest.CreeperTests.class);
+        e.register(dev.autisnautics.npc.gametest.GiveTests.class);
+        e.register(dev.autisnautics.npc.gametest.WheelTests.class);
+        e.register(dev.autisnautics.npc.gametest.RecallAndLeashTests.class);
+        if (net.neoforged.fml.ModList.get().isLoaded("simplyswords")) {
+            e.register(dev.autisnautics.npc.gametest.SwordAbilityTests.class);
+        }
+        if (net.neoforged.fml.ModList.get().isLoaded("bettercombat")) {
+            e.register(dev.autisnautics.npc.gametest.SwingTests.class);
+        }
+        if (net.neoforged.fml.ModList.get().isLoaded("irons_spellbooks")) {
+            e.register(dev.autisnautics.npc.gametest.SpellTests.class);
+        }
+        if (net.neoforged.fml.ModList.get().isLoaded("irons_artifice")) {
+            e.register(dev.autisnautics.npc.gametest.GunTests.class);
+        }
     }
 
     /** Bots are not listed in the tab list, but mods that list players anyway get an [NPC] tag to show. */
@@ -101,10 +190,10 @@ public final class NpcMod {
     private static void ownerLoggedOut(PlayerEvent.PlayerLoggedOutEvent e) {
         BotManager m = BotManager.getOrNull();
         if (m == null || !(e.getEntity() instanceof ServerPlayer p) || p instanceof BotPlayer) return;
-        if (!NpcConfig.SLEEP_WHEN_OWNER_OFFLINE.get()) return;
+        m.debug.remove(p.getUUID());
         // after this tick, so we are not removing players while the player list is mid-removal
         m.server.execute(() -> {
-            for (BotRecord r : m.botsOf(p.getUUID())) if (!r.alwaysActive) m.sleep(r);
+            for (BotRecord r : m.botsOf(p.getUUID())) m.sleep(r);
         });
     }
 }

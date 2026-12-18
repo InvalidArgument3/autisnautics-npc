@@ -1,6 +1,7 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.NpcTags;
+import dev.autisnautics.npc.compat.DiggingClaws;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.path.PathWorld;
@@ -73,7 +74,7 @@ public final class Snapshots implements Dispatcher.Supplies {
         }
     }
 
-    private record ToolSet(Tools tools, List<ItemStack> stacks) {}
+    private record ToolSet(Tools tools, List<ItemStack> stacks, DiggingClaws claws) {}
 
     private final Metrics metrics;
     private final Kinds kinds = new Kinds();
@@ -119,6 +120,22 @@ public final class Snapshots implements Dispatcher.Supplies {
         return n;
     }
 
+    public int liveSections() {
+        int n = 0;
+        for (View v : views.values()) {
+            for (Section s : v.terrain.all().values()) if (s != Section.UNLOADED && s.live) n++;
+        }
+        return n;
+    }
+
+    public int rememberedSections() {
+        int n = 0;
+        for (View v : views.values()) {
+            for (Section s : v.terrain.all().values()) if (s != Section.UNLOADED && !s.live) n++;
+        }
+        return n;
+    }
+
     private View view(ServerLevel level) {
         View v = views.get(level);
         if (v == null) {
@@ -142,13 +159,21 @@ public final class Snapshots implements Dispatcher.Supplies {
         if (v != null) v.changed.add(Section.key(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4));
     }
 
-    /** A chunk has come or gone. */
+    /** A chunk has come or gone. Unloaded sections remain remembered for strategic routing until evicted or reloaded. */
     public void chunk(ServerLevel level, int cx, int cz, boolean loaded) {
         View v = views.get(level);
         if (v == null || v.terrain.size() == 0) return;
         for (int sy = level.getMinSection(); sy < level.getMaxSection(); sy++) {
             long key = Section.key(cx, sy, cz);
-            if (!loaded || v.terrain.get(key) == Section.UNLOADED) v.terrain.remove(key);
+            Section s = v.terrain.get(key);
+            if (s == null) continue;
+            if (!loaded) {
+                if (s == Section.UNLOADED) v.terrain.remove(key);
+                else if (s.live) v.terrain.put(key, s.remembered());
+            } else {
+                if (s == Section.UNLOADED) v.terrain.remove(key);
+                else if (!s.live) v.changed.add(key);
+            }
         }
     }
 
@@ -172,6 +197,11 @@ public final class Snapshots implements Dispatcher.Supplies {
 
     private void forget() {
         int max = NpcConfig.SNAPSHOT_SECTIONS.get();
+        // Evict stale remembered sections first so live terrain is never starved.
+        for (int age = FORGET_AFTER * 4; sections() > max && age >= 20; age /= 3) {
+            int before = tick - age;
+            for (View v : views.values()) v.terrain.all().values().removeIf(s -> s != Section.UNLOADED && !s.live && s.used < before);
+        }
         for (int age = FORGET_AFTER; ; age /= 3) {
             int before = tick - age;
             for (View v : views.values()) v.terrain.all().values().removeIf(s -> s != Section.UNLOADED && s.used < before);
@@ -189,9 +219,20 @@ public final class Snapshots implements Dispatcher.Supplies {
         long t = System.nanoTime();
         for (; i < keys.length; i++) {
             Section s = v.terrain.get(keys[i]);
-            if (s != null && (s == Section.UNLOADED || tick - s.taken < MAX_AGE)) {
-                if (s != Section.UNLOADED) s.used = tick;
-                continue;
+            if (s != null) {
+                // A FULL chunk can become visible after its load event. Recheck negative entries
+                // without loading anything, or a boundary can remain impassable until eviction.
+                if (s == Section.UNLOADED) {
+                    if (v.level.getChunkSource().getChunkNow(Section.x(keys[i]), Section.z(keys[i])) == null) continue;
+                } else if (!s.live) {
+                    if (v.level.getChunkSource().getChunkNow(Section.x(keys[i]), Section.z(keys[i])) == null) {
+                        s.used = tick;
+                        continue;
+                    }
+                } else if (tick - s.taken < MAX_AGE) {
+                    s.used = tick;
+                    continue;
+                }
             }
             if (i > from && System.nanoTime() > deadline) break; // one at least, or a slow server would never get there
             take(v, keys[i]);
@@ -205,12 +246,19 @@ public final class Snapshots implements Dispatcher.Supplies {
         LevelChunk chunk = v.level.getChunkSource().getChunkNow(Section.x(key), Section.z(key));
         Section s;
         if (chunk == null) {
+            Section existing = v.terrain.get(key);
+            if (existing != null && existing != Section.UNLOADED) {
+                if (existing.live) v.terrain.put(key, existing.remembered());
+                return;
+            }
             v.terrain.put(key, Section.UNLOADED);
             return;
         }
         int i = chunk.getSectionIndexFromSectionY(sy);
         if (i < 0 || i >= chunk.getSectionsCount() || chunk.getSection(i).hasOnlyAir()) {
-            s = new Section(air.stamp, air.cells());
+            Section prev = v.terrain.get(key);
+            long stamp = prev != null && prev.live && prev.cells().palette().length == 1 && prev.cells().palette()[0] == Kinds.AIR ? prev.stamp : stamps++;
+            s = new Section(stamp, air.cells(), true);
         } else {
             s = copy(v.level, chunk.getSection(i), key);
             metrics.snapshot();
@@ -264,7 +312,7 @@ public final class Snapshots implements Dispatcher.Supplies {
     public int kind(BlockState st) {
         int id = Block.getId(st);
         int k = kindOf[id];
-        if (k != 0 || st.isAir()) return k;
+        if (k != 0 || st.isAir() && !isDanger(st)) return k;
         boolean byPlace = st.getBlock().hasDynamicShape();
         k = add(st, EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
         if (byPlace && kinds.type(k) != PathWorld.DANGER && kinds.type(k) != PathWorld.CLIMB) shapedInPlace.set(k);
@@ -312,7 +360,7 @@ public final class Snapshots implements Dispatcher.Supplies {
         if (b instanceof LeavesBlock && st.hasProperty(LeavesBlock.PERSISTENT) && !st.getValue(LeavesBlock.PERSISTENT) || st.is(BlockTags.WART_BLOCKS)) f |= Kinds.GROWN;
         int k = kinds.add(type, f);
         states.add(st);
-        for (ToolSet t : toolSets.values()) t.tools.add(breaking(t.stacks, st));
+        for (ToolSet t : toolSets.values()) t.tools.add(breaking(t, st));
         return k;
     }
 
@@ -334,8 +382,8 @@ public final class Snapshots implements Dispatcher.Supplies {
 
     /** What a cell with this block is to a body. The same for the search on the server thread, {@link McPathWorld}. */
     static byte classify(BlockState st, BlockGetter level, BlockPos pos) {
-        if (st.isAir()) return PathWorld.AIR;
         if (isDanger(st)) return PathWorld.DANGER;
+        if (st.isAir()) return PathWorld.AIR;
         if (st.is(BlockTags.CLIMBABLE)) return PathWorld.CLIMB;
         Block b = st.getBlock();
         if (b instanceof DoorBlock || b instanceof FenceGateBlock) {
@@ -353,9 +401,13 @@ public final class Snapshots implements Dispatcher.Supplies {
         return top <= 0.6 ? PathWorld.SLAB : PathWorld.SOLID;
     }
 
-    static boolean isDanger(BlockState st) {
+    public static boolean isDanger(BlockState st) {
         Block b = st.getBlock();
-        return st.getFluidState().is(FluidTags.LAVA) || b instanceof BaseFireBlock || b == Blocks.CACTUS
+        // Apply the same unknown-fluid rule to movement, combat, flight and recall.
+        var fluid = st.getFluidState();
+        return st.is(dev.autisnautics.npc.NpcTags.MACHINES)
+            || !fluid.isEmpty() && (!fluid.is(FluidTags.WATER) || fluid.is(FluidTags.LAVA))
+            || b instanceof BaseFireBlock || b == Blocks.CACTUS
             || b instanceof SweetBerryBushBlock || b == Blocks.POWDER_SNOW || b == Blocks.MAGMA_BLOCK || b == Blocks.WITHER_ROSE
             || b == Blocks.COBWEB || b instanceof CampfireBlock && st.getValue(CampfireBlock.LIT);
     }
@@ -375,11 +427,13 @@ public final class Snapshots implements Dispatcher.Supplies {
             stacks.add(s);
         }
         key.sort(java.util.Comparator.comparingInt(Object::hashCode));
+        var claws = DiggingClaws.snapshot(bot);
+        key.add(claws);
         ToolSet t = toolSets.get(key);
         if (t == null) {
             if (toolSets.size() >= MAX_TOOLS) return toolSets.values().iterator().next().tools;
-            t = new ToolSet(new Tools(toolSets.size()), stacks.stream().map(ItemStack::copy).toList());
-            for (BlockState st : states) t.tools.add(breaking(t.stacks, st));
+            t = new ToolSet(new Tools(toolSets.size()), stacks.stream().map(ItemStack::copy).toList(), claws);
+            for (BlockState st : states) t.tools.add(breaking(t, st));
             toolSets.put(key, t);
             toolsById.put(t.tools.id, t.tools);
         }
@@ -387,14 +441,13 @@ public final class Snapshots implements Dispatcher.Supplies {
     }
 
     /** As {@link Tools#add} wants it. */
-    private static float breaking(List<ItemStack> tools, BlockState st) {
-        boolean needsTool = st.requiresCorrectToolForDrops(), harvest = !needsTool;
+    private static float breaking(ToolSet tools, BlockState st) {
+        boolean needsTool = st.requiresCorrectToolForDrops(), harvest = !needsTool || tools.claws.harvests(st);
         float speed = 1, best = needsTool ? 0 : 1;
-        for (ItemStack s : tools) {
-            boolean right = s.isCorrectToolForDrops(st);
-            harvest |= right;
-            if (InventoryHelper.nearlyBroken(s)) continue;
-            float v = s.getDestroySpeed(st), score = !needsTool || right ? v : v * 0.01f;
+        for (ItemStack s : tools.stacks) {
+            if (InventoryHelper.nearlyBroken(s) || needsTool && !s.isCorrectToolForDrops(st)) continue;
+            harvest = true;
+            float v = s.getDestroySpeed(st), score = v;
             if (score > best) {
                 best = score;
                 speed = Math.max(1, v);

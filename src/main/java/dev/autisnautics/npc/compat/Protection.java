@@ -25,7 +25,7 @@ public final class Protection {
 
     private Protection() {}
 
-    static void install(Rules r) {
+    public static void install(@Nullable Rules r) {
         rules = r;
     }
 

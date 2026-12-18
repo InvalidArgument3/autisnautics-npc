@@ -1,0 +1,28 @@
+{
+  "name": "Inventory, Gear & Survival",
+  "icon": "minecraft:chest",
+  "category": "autisnautics_npc:getting_started",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Real Player Bodies",
+      "text": "Every NPC ally is a real server-side player in Survival mode, so modded weapons, tools, armor, food, and attachments work through normal player code paths.$(br2)Right-click your bot with an $(l)empty hand$() or run $(#006680)/npc inventory <bot>$() to open its full 36-slot inventory, armor, offhand, and worn accessory slots."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Self-Preservation",
+      "text": "Before running their standing order, bots prioritize survival:$(br)$(li)$(l)Breathe:$() surface or seek an air pocket when low on air.$(li)$(l)Eat:$() eat food from their own inventory when hungry or hurt (interrupting combat at 8 health or less).$(li)$(l)Fight:$() defend themselves, you, and your party."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Accessories & Backpacks",
+      "text": "Optional gear mods work directly on bots:$(br)$(li)$(l)Curios / Accessories:$() $(#006680)/npc equip <bot> [item]$() and $(#006680)/npc unequip <bot> [item]$() manage worn slots (also shown in the inventory screen).$(li)$(l)Sophisticated Backpacks:$() $(#006680)/npc stow$() and $(#006680)/npc unstow$() move items into a worn pack. Hauling and crafting use pack storage automatically."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Handing Over Items",
+      "text": "Use $(#006680)/npc give <bot> <to> <item> [count]$() to have a bot walk over and hand carried items to a player or another bot owned by you.$(br2)Omitting $(o)count$() (or passing 0) hands over all carried stacks of that item. If the receiver leaves before delivery, the bot keeps the items and reports back."
+    }
+  ]
+}

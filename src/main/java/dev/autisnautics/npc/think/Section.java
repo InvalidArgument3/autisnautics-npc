@@ -12,7 +12,7 @@ import java.util.function.Supplier;
  */
 public final class Section {
     /** Stands for a section of a chunk that is not loaded. */
-    public static final Section UNLOADED = new Section(0, Kinds.UNLOADED);
+    public static final Section UNLOADED = new Section(0, new Cells(new char[]{(char) Kinds.UNLOADED}, null, null), false);
 
     /** @param small indexes into the palette; {@code wide} instead if there are more than 256 kinds, neither if there is one */
     public record Cells(char[] palette, byte[] small, char[] wide) {
@@ -53,6 +53,8 @@ public final class Section {
 
     /** Different for every snapshot taken, also of the same place. */
     public final long stamp;
+    /** True when backed by a currently loaded chunk; false for remembered (previously known) or unloaded sections. */
+    public final boolean live;
     private volatile Cells cells;
     private Supplier<Cells> packed;
     /** When it was last asked for, in ticks of the owner; only a hint for what to forget first. */
@@ -61,17 +63,37 @@ public final class Section {
     public int taken;
 
     public Section(long stamp, int kind) {
-        this(stamp, new Cells(new char[]{(char) kind}, null, null));
+        this(stamp, new Cells(new char[]{(char) kind}, null, null), true);
     }
 
     public Section(long stamp, Cells cells) {
+        this(stamp, cells, true);
+    }
+
+    public Section(long stamp, Cells cells, boolean live) {
         this.stamp = stamp;
         this.cells = cells;
+        this.live = live;
     }
 
     public Section(long stamp, Supplier<Cells> packed) {
+        this(stamp, packed, true);
+    }
+
+    private Section(long stamp, Supplier<Cells> packed, boolean live) {
         this.stamp = stamp;
         this.packed = packed;
+        this.live = live;
+    }
+
+    /** Retain this section's immutable block data after its chunk unloads for strategic routing. */
+    public Section remembered() {
+        if (!live) return this;
+        Cells c = cells;
+        Section copy = c != null ? new Section(stamp, c, false) : new Section(stamp, packed, false);
+        copy.taken = taken;
+        copy.used = used;
+        return copy;
     }
 
     /** Workers only: may wait for another worker that is unpacking the same section. */

@@ -6,6 +6,7 @@
   "mixins": [
     "CreateCollisionMixin",
     "OpacGroupMixin",
+    "SigilMixin",
     "SableCollisionMixin"
   ],
   "injectors": { "defaultRequire": 0 }

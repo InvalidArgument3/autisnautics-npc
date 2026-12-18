@@ -3,9 +3,10 @@ package dev.autisnautics.npc.ai;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.compat.Contraptions;
-import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.compat.Radiation;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.think.Metrics;
@@ -17,7 +18,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.BlockHitResult;
@@ -41,15 +41,25 @@ public final class BotBrain {
     public final Combat combat;
     public final Gatherer gatherer;
     public final Crafter crafter;
+    public final dev.autisnautics.npc.compat.Training training = new dev.autisnautics.npc.compat.Training();
+    private final Fishing fishing;
     private final Hauler hauler;
+    private final Builder builder;
+    private final Giver giver;
+    private final Seating seating;
     private final Breath breath;
+    private final Support support;
 
     @Nullable private LivingEntity threat;
     private int scanTimer, ticks;
     private boolean following;
+    @Nullable private Vec3 headingOrigin;
+    private Vec3 heading = new Vec3(0, 0, 1);
+    private int ordinaryUntil;
     private boolean settled; // stands where it was told to stay
     @Nullable private Vec3 followSpot; // native
     private int followRetry, retryTimer;
+    private int nextTeleportTryTick;
     private boolean toldTooFar;
     private int eatCooldown;
     private String lastSaid = "";
@@ -61,7 +71,12 @@ public final class BotBrain {
         this.combat = new Combat(bot, nav);
         this.gatherer = new Gatherer(bot, nav, miner, this);
         this.crafter = new Crafter(bot, nav, miner, this);
+        this.fishing = new Fishing(bot);
         this.hauler = new Hauler(bot, nav, this);
+        this.builder = new Builder(bot, nav, miner, gatherer, this);
+        this.giver = new Giver(bot, nav, this);
+        this.seating = new Seating(bot, nav);
+        this.support = new Support(bot, nav, combat);
         this.breath = new Breath(bot, nav);
     }
 
@@ -73,12 +88,23 @@ public final class BotBrain {
 
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
     public void accept(Order order) {
+        action = "order accepted";
+        activeTarget = null;
+        stuckPending = false;
         rec().order = order;
+        rec().formation = null;
+        headingOrigin = null;
+        ordinaryUntil = 0;
+        if (bot.isPassenger() && bot.record.order.type != Order.Type.SIT) bot.stopRiding();
         nav.stop();
         combat.reset();
         gatherer.reset();
         crafter.reset();
+        fishing.reset();
         hauler.reset();
+        builder.reset();
+        giver.reset();
+        seating.reset();
         threat = null;
         following = false;
         settled = false;
@@ -90,9 +116,42 @@ public final class BotBrain {
 
     /** Current order is done or impossible: report and go back to following the owner. */
     void finish(Component report) {
+        finish(report, false);
+    }
+
+    /** Ticks that must pass between two stuck asks (one per minute). */
+    public int stuckAskIntervalTicks = 1200;
+    private int stuckRow;
+    private long lastStuckAskAt = Long.MIN_VALUE / 4;
+    private boolean stuckPending;
+
+    /**
+     * A finish that reports failure. In llm mode (never for ATTACK) the bot asks the language service for a
+     * new order instead of giving up, at most twice in a row without a success and at most once a minute;
+     * the answer, when it comes, replaces the order (see BotManager). Otherwise this is {@link #finish(Component)}.
+     */
+    void finish(Component report, boolean failed) {
         say(report);
         Order o = rec().order;
+        if (failed) {
+            if (tryAskStuck(o, report)) return;
+        } else {
+            stuckRow = 0;
+        }
         accept(o.resume != null ? o.resume : Order.follow());
+    }
+
+    private boolean tryAskStuck(Order o, Component report) {
+        if (stuckPending || !rec().llmMode || o.type == Order.Type.ATTACK) return false;
+        if (stuckRow >= 2) return false;
+        if (bot.tickCount - lastStuckAskAt < stuckAskIntervalTicks) return false;
+        ServerPlayer owner = BotManager.get().onlineOwner(rec());
+        if (owner == null) return false;
+        if (BotManager.get().ask(bot, owner, "I got stuck: " + report.getString()) != BotManager.AskResult.ASKED) return false;
+        stuckRow++;
+        lastStuckAskAt = bot.tickCount;
+        stuckPending = true;
+        return true;
     }
 
     public void say(Component msg) {
@@ -116,25 +175,31 @@ public final class BotBrain {
     }
 
     public void onWake() {
+        if (bot.isPassenger() && bot.record.order.type != Order.Type.SIT) bot.stopRiding();
         nav.stop();
         combat.reset();
         gatherer.reset();
         crafter.reset();
+        fishing.reset();
         hauler.reset();
+        builder.reset();
+        giver.reset();
+        seating.reset();
         threat = null;
         following = false;
     }
 
-    public void onDeath(DamageSource source) {
+    public void onDeath() {
+        fishing.reset();
+        combat.reset();
         nav.stop();
-        say(Component.translatable("autisnautics_npc.msg.died", source.getLocalizedDeathMessage(bot)));
     }
 
     // ------------------------------------------------------------------ tick
 
     /** Is fighting or has just seen somebody to fight. */
     public boolean fighting() {
-        return threat != null || rec().order.type == Order.Type.ATTACK;
+        return combat.defending() || threat != null || rec().order.type == Order.Type.ATTACK;
     }
 
     /** Stands where it was told to, or waits for its owner to come back, and needs nothing. */
@@ -148,11 +213,37 @@ public final class BotBrain {
     }
 
     /** How often it has thought so far. */
+    private int nextCombatGear, nextMiningGear;
+
     public int ticks() {
         return ticks;
     }
 
     /** @param elapsed ticks since the last time, more than one for a bot that idles far from everyone */
+    private String action = "awaiting tick";
+    private LivingEntity activeTarget;
+
+    public String debugAction() {
+        String wait = stuckPending ? " | stuck: awaiting LLM" :
+            retryTimer > 0 ? " | hold failed, retry " + retryTimer :
+            followRetry > 0 ? " | follow retry " + followRetry : "";
+        String detail = switch (action) {
+            case "crafter.tick" -> crafter.debugAction(rec().order);
+            case "gatherer.tick" -> gatherer.debugAction(rec().order);
+            default -> action;
+        };
+        // Leave space for name, path and mining diagnostics in the 512-character payload.
+        return detail.substring(0, Math.min(180, detail.length())) + wait;
+    }
+
+    void givingTo(ServerPlayer receiver) {
+        activeTarget = receiver;
+    }
+
+    @Nullable public LivingEntity debugTarget() {
+        return activeTarget != null && activeTarget.isAlive() && activeTarget.level() == bot.level() ? activeTarget : null;
+    }
+
     public void tick(int elapsed) {
         ticks++;
         bot.xxa = 0;
@@ -162,12 +253,31 @@ public final class BotBrain {
         bot.setSprinting(false);
 
         nav.closeDoors();
-        if (breath.tick()) return;
-        if (eating()) return;
+        boolean battling = training.tick(bot);
+        activeTarget = null;
+        if (breath.tick()) { action = "breath.tick"; return; }
+        if (ticks % 20 == 1) Radiation.protect(bot);
+        if (combat.evadeMachinery()) { action = "avoid moving machine"; return; }
+        if (combat.defend()) {
+            following = false;
+            action = "combat.defend";
+            return;
+        }
+
+        action = "validate target";
 
         Order o = rec().order;
         ServerPlayer owner = BotManager.get().onlineOwner(rec());
         if (owner != null && owner.level() != bot.level()) owner = null;
+
+        LivingEntity danger = combat.urgent(owner);
+        if (danger != null && Radiation.treating(bot)) bot.stopUsingItem();
+        if (support.tick(danger)) { action = "support.tick"; activeTarget = support.target(); return; }
+        if (danger == null) {
+            if (eating()) { action = "eating"; return; }
+        } else if (bot.isUsingItem() && bot.getUseItem().getFoodProperties(bot) != null) {
+            bot.stopUsingItem();
+        }
 
         LivingEntity target = null;
         if (o.type == Order.Type.ATTACK) {
@@ -186,7 +296,10 @@ public final class BotBrain {
             }
             target = le;
         } else {
-            if ((scanTimer -= elapsed) <= 0) {
+            if (danger != null) {
+                threat = danger;
+                scanTimer = 0;
+            } else if ((scanTimer -= elapsed) <= 0) {
                 scanTimer = 10;
                 long t = System.nanoTime();
                 threat = findThreat(o, owner);
@@ -197,19 +310,62 @@ public final class BotBrain {
         }
 
         if (target != null) {
+            if (Radiation.treating(bot)) bot.stopUsingItem();
             following = false;
+            if (o.type == Order.Type.FISH) fishing.interrupt();
+            action = "combat.tick";
+            activeTarget = target;
+            if (ticks >= nextCombatGear) {
+                dev.autisnautics.npc.compat.Wearables.prepareHands(bot,true);
+                nextCombatGear = ticks + 40;
+            }
             combat.tick(target);
             return;
         }
+        combat.rest();
+        if (battling) {
+            nav.stop();
+            action = "training";
+            return;
+        }
+        if (Radiation.treating(bot) || danger == null && ticks % 20 == 1 && Radiation.treat(bot)) {
+            nav.stop();
+            action = "radiation treatment";
+            return;
+        }
+        if (o.type == Order.Type.STAY || o.type == Order.Type.FOLLOW || o.type == Order.Type.GUARD) {
+            if (ticks % 40 == 0) dev.autisnautics.npc.compat.Wearables.autoEquip(bot);
+            Order delivery = rec().routes.poll(bot, o);
+            if (delivery != null) {
+                accept(delivery);
+                return;
+            }
+        }
 
         switch (o.type) {
-            case FOLLOW -> follow(owner);
-            case STAY -> holdPosition(o.pos, 1.5);
-            case GOTO -> goTo(o.pos);
-            case GUARD -> holdPosition(o.pos, 3.0);
-            case GATHER -> gatherer.tick(o);
-            case CRAFT -> crafter.tick(o);
-            case DEPOSIT, WITHDRAW -> hauler.tick(o);
+            case FOLLOW -> { action = "follow"; activeTarget = owner; follow(owner); }
+            case STAY -> { action = "holdPosition"; holdPosition(o.pos, 1.5); }
+            case GOTO -> { action = "goTo"; goTo(o.pos); }
+            case GUARD -> { action = "holdPosition"; holdPosition(o.pos, 3.0); }
+            case GATHER -> {
+                if (ticks >= nextMiningGear) {
+                    dev.autisnautics.npc.compat.Wearables.prepareHands(bot,false);
+                    nextMiningGear = ticks + 40;
+                }
+                action = "gatherer.tick";
+                gatherer.tick(o);
+            }
+            case FISH -> { action = "fishing"; fishing.tick(o); }
+            case BREED -> { action = "breed"; crafter.breed(o); }
+            case CRAFT -> { action = "crafter.tick"; crafter.tick(o); }
+            case DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID -> { action = "hauler.tick"; hauler.tick(o); }
+            case BUILD -> { action = "builder.tick"; builder.tick(o); }
+            case GIVE -> { action = "giver.tick"; giver.tick(o); }
+            case SIT -> { action = "seating.tick"; seating.tick(o); }
+            case SAY -> {
+                say(Component.literal(o.blocks));
+                accept(o.resume != null ? o.resume : Order.follow());
+            }
             default -> { }
         }
     }
@@ -219,17 +375,34 @@ public final class BotBrain {
         return switch (o.type) {
             case GUARD -> combat.findThreat(Ships.toWorld(bot.level(), Vec3.atCenterOf(o.pos)), o.radius + 4, owner);
             case FOLLOW -> combat.findThreat(owner != null ? owner.position() : bot.position(), 12, owner);
-            case GATHER, CRAFT -> combat.findThreat(bot.position(), 8, owner);
+            case GATHER, CRAFT, FISH, BREED, BUILD, GIVE, ENCODE, INSTALL_PATTERN, ME_FLUID -> combat.findThreat(bot.position(), 8, owner);
             default -> combat.findThreat(bot.position(), 6, owner); // stay / goto: only what comes close
         };
     }
 
     private void follow(@Nullable ServerPlayer owner) {
-        if (owner == null) {
+        if (owner == null || owner.level() != bot.level()) {
             nav.stop();
             return;
         }
         double d = bot.distanceTo(owner);
+        double teleportDist = NpcConfig.FOLLOW_LEASH.get() + NpcConfig.FOLLOW_TELEPORT_SLACK.get();
+        if (d > teleportDist && !owner.isSpectator() && owner.isAlive() && !bot.isPassenger() && !bot.isSleeping()) {
+            if (bot.tickCount >= nextTeleportTryTick) {
+                nextTeleportTryTick = bot.tickCount + 20;
+                Vec3 spot = BotManager.findSafeTeleportSpot(bot.serverLevel(), owner, bot.getBoundingBox(), bot.getRandom());
+                if (spot != null) {
+                    bot.teleportTo(spot.x, spot.y, spot.z);
+                    nav.stop();
+                    following = true; // the landing spot can be 3-4 blocks out: walk the last bit
+                    followSpot = null;
+                    followRetry = 0;
+                    toldTooFar = false;
+                    BotManager.get().areas.release(rec());
+                    return;
+                }
+            }
+        }
         if (d > FOLLOW_GIVE_UP) {
             if (!toldTooFar) say(Component.translatable("autisnautics_npc.msg.too_far"));
             toldTooFar = true;
@@ -237,6 +410,7 @@ public final class BotBrain {
             return;
         }
         toldTooFar = false;
+        if (rec().formation != null && followFormation(owner)) return;
         double dy = Math.abs(bot.getY() - owner.getY());
         // a ledge above or a pit below the owner is not "next to" them, however close in 3D
         if (!following && (d > FOLLOW_START || dy >= FOLLOW_STOP && owner.onGround())) following = true;
@@ -258,6 +432,53 @@ public final class BotBrain {
         followRetry = 0;
         nav.moveTo(Target.feet(followSpot, 2.0), owner.getId());
         nav.tick();
+    }
+
+    /** False delegates to ordinary follow, including during the five-second recovery window. */
+    private boolean followFormation(ServerPlayer owner) {
+        var ship = Ships.under(owner);
+        Vec3 pos = Ships.toLocal(ship, owner.position());
+        if (headingOrigin == null || Ships.at(bot.level(), headingOrigin) != ship) {
+            headingOrigin = pos;
+            Vec3 look = Ships.toLocal(ship, owner.position().add(owner.getLookAngle())).subtract(pos);
+            heading = new Vec3(look.x, 0, look.z).normalize();
+            if (heading.lengthSqr() < 0.5) heading = new Vec3(0, 0, 1);
+        } else {
+            Vec3 delta = pos.subtract(headingOrigin);
+            if (delta.horizontalDistanceSqr() > 4) {
+                heading = new Vec3(delta.x, 0, delta.z).normalize();
+                headingOrigin = pos;
+            }
+        }
+        if (bot.tickCount < ordinaryUntil) return false;
+        if (ordinaryUntil != 0) {
+            ordinaryUntil = 0;
+            following = true; // retry the slot even from inside the start distance: ordinary follow may have left the bot just shy of it
+            nav.stop();
+        }
+        int right = rec().formationRight, back = rec().formationBack;
+        BlockPos slot = BlockPos.containing(pos.add(-heading.z * right - heading.x * back, 0,
+            heading.x * right - heading.z * back));
+        BlockPos feet = Formations.ground(bot.level(), slot);
+        if (feet == null || Ships.at(bot.level(), feet) != ship || nav.state() == Navigator.State.FAILED) {
+            ordinaryUntil = bot.tickCount + 100;
+            nav.stop();
+            following = false;
+            return false;
+        }
+        Vec3 spot = Vec3.atBottomCenterOf(feet);
+        double distance = bot.position().distanceToSqr(Ships.toWorld(ship, spot));
+        if (distance > 9) following = true;
+        if (distance <= 1 && bot.onGround()) following = false;
+        if (!following) {
+            nav.stop();
+            Look.at(bot, owner.getX(), owner.getEyeY(), owner.getZ());
+        } else {
+            if (nav.state() == Navigator.State.ARRIVED) nav.invalidate();
+            nav.moveTo(Target.feet(spot, 0.75), owner.getId());
+            nav.tick();
+        }
+        return true;
     }
 
     /** Where the owner stands, on a ship or not; for one who jumps or flies, the ground below. Null if there is none. */
@@ -307,10 +528,11 @@ public final class BotBrain {
     private boolean floorBecameShip(BlockPos pos) {
         SubLevelAccess on = Ships.under(bot), of = Ships.at(bot.level(), pos);
         if (on == of) return on == null && Math.abs(pos.getX() - bot.getX()) > 1.0e6; // a plot that is gone
-        return of == null && bot.level().getBlockState(pos.below()).isAir() && bot.level().getBlockState(pos).isAir();
+        return of == null && bot.level().isLoaded(pos) && bot.level().getBlockState(pos.below()).isAir() && bot.level().getBlockState(pos).isAir();
     }
 
     private void goTo(BlockPos pos) {
+        if (nav.shortcut(pos)) return;
         Navigator.State s = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(pos), 0.6), pos.asLong());
         if (s == Navigator.State.ARRIVED) {
             say(Component.translatable("autisnautics_npc.msg.arrived"));
@@ -329,8 +551,13 @@ public final class BotBrain {
 
     /** Eats like a player: select the food, hold use until done. True while eating. */
     private boolean eating() {
+        if (combat.busy()) {
+            if (bot.getHealth() > 8) return false;
+            // Release a drawn bow before checking item use. A swing can wait until we find food.
+            if (bot.isUsingItem()) combat.reset();
+        }
         if (bot.isUsingItem()) {
-            return bot.getUseItem().get(net.minecraft.core.component.DataComponents.FOOD) != null;
+            return bot.getUseItem().getFoodProperties(bot) != null;
         }
         if (eatCooldown > 0) {
             eatCooldown--;
@@ -342,14 +569,15 @@ public final class BotBrain {
         // 18 is what it takes to heal; in a fight only eat when it matters
         boolean hungry = food <= 14 || food < 18 && hurt > 0 && threat == null || food < 20 && hurt > 4 && threat == null || food < 20 && dying;
         if (!hungry && !dying) return false;
-        int slot = dying ? InventoryHelper.healingFoodSlot(bot) : -1;
-        if (slot < 0 && hungry) slot = InventoryHelper.foodSlot(bot);
-        if (slot < 0 && hungry && Packs.fetch(bot, InventoryHelper::goodFood, 8) > 0) slot = InventoryHelper.foodSlot(bot);
+        int slot = dying && !bot.hasEffect(net.minecraft.world.effect.MobEffects.REGENERATION)
+            ? InventoryHelper.foodSlot(bot, true) : -1;
+        if (slot < 0 && hungry) slot = InventoryHelper.foodSlot(bot, false);
         if (slot < 0) {
             eatCooldown = 200;
             if (food <= 6) say(Component.translatable("autisnautics_npc.msg.hungry"));
             return false;
         }
+        if (combat.busy()) combat.reset();
         InventoryHelper.select(bot, slot);
         ItemStack stack = bot.getMainHandItem();
         bot.gameMode.useItem(bot, bot.serverLevel(), stack, InteractionHand.MAIN_HAND);

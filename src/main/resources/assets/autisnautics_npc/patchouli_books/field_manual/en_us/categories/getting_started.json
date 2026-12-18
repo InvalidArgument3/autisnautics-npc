@@ -1,0 +1,6 @@
+{
+  "name": "Getting Started",
+  "description": "Hiring, spawning, dismissing, equipping, and respawning your player-based NPC allies.",
+  "icon": "autisnautics_npc:hire_contract",
+  "sortnum": 0
+}

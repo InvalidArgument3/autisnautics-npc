@@ -95,6 +95,18 @@ class RemoteTest {
         Wire.In in = in(o);
         in.i64();
         assertSame(Section.UNLOADED, Wire.section(in, 2));
+
+        // Live vs remembered flag round-trips cleanly.
+        char[] c = new char[4096];
+        Section rem = new Section(77, Section.Cells.of(c), false);
+        o = new Wire.Out();
+        Wire.section(o, 9, rem);
+        in = in(o);
+        assertEquals(9, in.i64());
+        Section decoded = Wire.section(in, 4);
+        in.end();
+        assertEquals(77, decoded.stamp);
+        assertFalse(decoded.live);
     }
 
     private static void malformed(Wire.Out o, Job asked) {
@@ -391,5 +403,11 @@ class RemoteTest {
         until(() -> got.size() == 1);
         assertEquals(1, metrics.total.rejected);
         assertTrue(got.get(0).complete && got.get(0).length() > 5);
+    }
+
+    @Test
+    void rejectsNonLoopbackBindAddress() {
+        assertThrows(IOException.class, () -> new BrainServer("0.0.0.0", 0, SECRET, "dev", 2,
+            world.kinds, i -> world.terrain, i -> world.tools, dispatcher.inbox(), log::add));
     }
 }

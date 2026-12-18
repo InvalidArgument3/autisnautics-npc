@@ -1,0 +1,14 @@
+{
+  "values": [
+    {"id": "irons_spellbooks:cone_of_cold", "required": false},
+    {"id": "irons_spellbooks:electrocute", "required": false},
+    {"id": "irons_spellbooks:poison_breath", "required": false},
+    {"id": "irons_spellbooks:dragon_breath", "required": false},
+    {"id": "irons_spellbooks:flaming_strike", "required": false},
+    {"id": "irons_spellbooks:divine_smite", "required": false},
+    {"id": "irons_spellbooks:ray_of_siphoning", "required": false},
+    {"id": "irons_spellbooks:shockwave", "required": false},
+    {"id": "irons_spellbooks:fang_strike", "required": false},
+    {"id": "irons_spellbooks:fang_swirl", "required": false}
+  ]
+}

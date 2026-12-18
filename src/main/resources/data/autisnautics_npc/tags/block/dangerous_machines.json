@@ -1,0 +1,145 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "create:crushing_wheel",
+      "required": false
+    },
+    {
+      "id": "create:crushing_wheel_controller",
+      "required": false
+    },
+    {
+      "id": "create:mechanical_saw",
+      "required": false
+    },
+    {
+      "id": "create:mechanical_drill",
+      "required": false
+    },
+    {
+      "id": "create:millstone",
+      "required": false
+    },
+    {
+      "id": "create:blaze_burner",
+      "required": false
+    },
+    {
+      "id": "create:lit_blaze_burner",
+      "required": false
+    },
+    {
+      "id": "createaddition:liquid_blaze_burner",
+      "required": false
+    },
+    {
+      "id": "createaddition:tesla_coil",
+      "required": false
+    },
+    {
+      "id": "createaddition:barbed_wire",
+      "required": false
+    },
+    {
+      "id": "create_enchantment_industry:mechanical_grindstone",
+      "required": false
+    },
+    {
+      "id": "createdieselgenerators:burner",
+      "required": false
+    },
+    {
+      "id": "create_submarine:underwater_mine",
+      "required": false
+    },
+    {
+      "id": "create_abyss:magma",
+      "required": false
+    },
+    {
+      "id": "immersiveengineering:razor_wire",
+      "required": false
+    },
+    {
+      "id": "immersiveengineering:crusher",
+      "required": false
+    },
+    {
+      "id": "immersiveengineering:sawmill",
+      "required": false
+    },
+    {
+      "id": "immersiveengineering:tesla_coil",
+      "required": false
+    },
+    {
+      "id": "neovitae:spike_trap",
+      "required": false
+    },
+    {
+      "id": "neovitae:spikes",
+      "required": false
+    },
+    {
+      "id": "supplementaries:bamboo_spikes",
+      "required": false
+    },
+    {
+      "id": "alexscaves:tesla_bulb",
+      "required": false
+    },
+    {
+      "id": "cataclysm:end_stone_teleport_trap_bricks",
+      "required": false
+    },
+    {
+      "id": "cataclysm:obsidian_explosion_trap_bricks",
+      "required": false
+    },
+    {
+      "id": "cataclysm:purpur_void_rune_trap_block",
+      "required": false
+    },
+    {
+      "id": "cataclysm:sandstone_falling_trap",
+      "required": false
+    },
+    {
+      "id": "cataclysm:sandstone_ignite_trap",
+      "required": false
+    },
+    {
+      "id": "cataclysm:sandstone_poison_dart_trap",
+      "required": false
+    },
+    {
+      "id": "the_beyond:bleeding_thorn",
+      "required": false
+    },
+    {
+      "id": "the_beyond:blinding_thorn",
+      "required": false
+    },
+    {
+      "id": "alexscaves:acid",
+      "required": false
+    },
+    {
+      "id": "spore:acid",
+      "required": false
+    },
+    {
+      "id": "powergrid:acid",
+      "required": false
+    },
+    {
+      "id": "nuclearcraftneohaul:hydrofluoric_acid",
+      "required": false
+    },
+    {
+      "id": "nuclearcraftneohaul:sulfuric_acid",
+      "required": false
+    }
+  ]
+}

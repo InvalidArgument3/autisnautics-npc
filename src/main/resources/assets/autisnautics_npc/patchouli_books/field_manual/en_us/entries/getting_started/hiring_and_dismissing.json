@@ -1,0 +1,29 @@
+{
+  "name": "Hiring, Spawning & Dismissing",
+  "icon": "autisnautics_npc:hire_contract",
+  "category": "autisnautics_npc:getting_started",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:crafting",
+      "recipe": "autisnautics_npc:hire_contract",
+      "recipe2": "autisnautics_npc:field_manual",
+      "title": "Contract & Field Manual"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Hiring Allies",
+      "text": "Right-click a $(l)Hiring Contract$() to summon an NPC ally owned by you. Rename the contract in an anvil first to pick a name (3-16 letters, digits, or _); otherwise a name is chosen automatically.$(br2)Each player may own up to $(l)4$() allies by default ($(o)bots.maxBotsPerPlayer$()), with no upkeep. Bots do not count toward server max-players, tab list, or night skipping."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Operator Hiring & Spawning",
+      "text": "Level-2 operators have two extra commands:$(br2)$(li)$(#006680)/npc hire <name> [skin] [alwaysActive]$() hires a bot owned by you, optionally copying a Mojang player skin.$(li)$(#006680)/npc spawn <owner> <name> <pos>$() spawns an always-active bot for a named (even offline) owner at $(o)pos$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Dismissing Allies",
+      "text": "Run $(#006680)/npc dismiss <bot|all|g1..g9>$() to permanently remove an ally.$(br2)Dismissing drops the bot's inventory where it stands, leaves any FTB Teams party (handing over ownership first), and deletes its saved playerdata.$(br2)$(o)Note:$() Vanilla /kick cannot dismiss bots; always use /npc dismiss."
+    }
+  ]
+}

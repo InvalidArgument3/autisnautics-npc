@@ -30,6 +30,10 @@ final class RemoteBrains {
     static BrainServer open(Snapshots snapshots, Dispatcher dispatcher) {
         if (!NpcConfig.REMOTE_ENABLED.get()) return null;
         String address = NpcConfig.REMOTE_ADDRESS.get();
+        if (!address.equals("127.0.0.1") && !address.equals("::1")) {
+            LOG.error("Brain listener requires loopback. Use SSH forwarding.");
+            return null;
+        }
         int port = NpcConfig.REMOTE_PORT.get();
         try {
             String version = ModList.get().getModContainerById(NpcMod.MODID).orElseThrow().getModInfo().getVersion().toString();
@@ -57,6 +61,8 @@ final class RemoteBrains {
             Files.writeString(file, HexFormat.of().formatHex(b) + "\n");
             LOG.info("[autisnautics_npc] made a new secret for brain processes: {}", file);
         }
-        return Files.readString(file).strip().getBytes(StandardCharsets.UTF_8);
+        String secret = Files.readString(file).strip();
+        if (secret.length() < 32) throw new IOException("Brain secret too short");
+        return secret.getBytes(StandardCharsets.UTF_8);
     }
 }

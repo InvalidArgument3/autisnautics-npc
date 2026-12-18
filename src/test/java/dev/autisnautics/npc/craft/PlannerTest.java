@@ -17,6 +17,22 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlannerTest {
+    @Test
+    void pressOnlyWhenItSavesMaterialAndIsAvailable() {
+        var b = vanilla();
+        b.recipe("batch", Station.TABLE, "sheet", 3, 0, slots("iron_ingot", 3));
+        b.recipe("single", Station.PRESS, "sheet", 1, 0, slots("iron_ingot", 1));
+        b.item("create:depot");
+        var w = new World(b.build()).has("iron_ingot", 6).has("create:depot", 1);
+        w.near.add(Station.TABLE);
+        assertEquals(Station.TABLE, ((Plan.Craft)w.plan("sheet", 2).steps().getFirst()).station());
+        w.near.add(Station.PRESS);
+        assertEquals(Station.PRESS, ((Plan.Craft)w.plan("sheet", 2).steps().getFirst()).station());
+        assertEquals(Station.TABLE, ((Plan.Craft)w.plan("sheet", 3).steps().getFirst()).station());
+        w.banned.add("single");
+        assertEquals(Station.TABLE, ((Plan.Craft)w.plan("sheet", 2).steps().getFirst()).station());
+    }
+
     private static final List<String> LOGS = List.of("oak_log", "birch_log"), PLANKS = List.of("oak_planks", "birch_planks");
     private static final String TABLE = "minecraft:crafting_table", FURNACE = "minecraft:furnace";
     private static final List<String> WOOD_UP = List.of("wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe");
@@ -93,12 +109,42 @@ class PlannerTest {
         }
 
         Plan plan(String goal, int n) {
+            return plan(goal,n,Set.of());
+        }
+
+        Plan plan(String goal, int n, Set<String> ores) {
             Int2IntOpenHashMap s = new Int2IntOpenHashMap();
             stock.forEach((k, v) -> s.put(book.id(k), v.intValue()));
             IntOpenHashSet h = new IntOpenHashSet();
             held.forEach(t -> h.add(book.id(t)));
-            return Planner.plan(new Planner.Request(book, new int[]{book.id(goal)}, n, s, h, sources, tools, near, banned, 5_000_000));
+            return Planner.plan(new Planner.Request(book, new int[]{book.id(goal)}, n, s, h, sources, tools, near, banned, 5_000_000),ores);
         }
+    }
+
+    @Test
+    void oneCraftedKnifeServesSeveralCuttingBatches() {
+        var b = vanilla();
+        b.recipe("knife", Station.HAND, "knife", 1, 0, slots("stick", 1, "flint", 1));
+        b.recipe("cut", Station.CUTTING_BOARD, "leaf", 2, 0, slots("cabbage", 1, "knife", 1));
+        var world = new World(b.build()).has("stick", 1).has("flint", 1).has("cabbage", 3);
+        world.near.add(Station.CUTTING_BOARD);
+        var plan = world.plan("leaf", 5);
+        assertEquals(Plan.Status.OK, plan.status());
+        assertEquals(2, plan.steps().size());
+        assertEquals(1, ((Plan.Craft)plan.steps().getFirst()).times());
+        assertEquals(3, ((Plan.Craft)plan.steps().getLast()).times());
+    }
+
+    @Test
+    void wornKnifeIsReusableButCannotSupplyCraftingIngredients() {
+        var b = vanilla();
+        b.recipe("cut", Station.CUTTING_BOARD, "leaf", 2, 0, slots("cabbage", 1, "knife", 1));
+        b.recipe("consume", Station.HAND, "scrap", 1, 0, slots("knife", 1));
+        var world = new World(b.build()).has("cabbage", 2);
+        world.near.add(Station.CUTTING_BOARD);
+        world.held.add("knife");
+        assertEquals(Plan.Status.OK, world.plan("leaf", 4).status());
+        assertNotEquals(Plan.Status.OK, world.plan("scrap", 1).status());
     }
 
     /** Runs a plan in an imaginary inventory and checks that nothing is ever used that is not there. */
@@ -107,6 +153,8 @@ class PlannerTest {
         Set<String> tools = new java.util.HashSet<>(w.held);
         for (Plan.Step s : p.steps()) {
             switch (s) {
+                case Plan.Supply source -> inv.merge(source.item(), source.count(), Integer::sum);
+                case Plan.Farm f -> inv.merge(f.item(), f.count(), Integer::sum);
                 case Plan.Gather g -> {
                     Planner.Source src = w.sources.stream().filter(x -> w.book.item(x.item()).equals(g.item()) && x.blocks().equals(g.blocks())).findFirst().orElseThrow();
                     if (src.tools() >= 0) {
@@ -145,6 +193,17 @@ class PlannerTest {
     }
 
     @Test
+    void harvestsOnlyMissingWheatForBread() {
+        RecipeBook.Builder b = vanilla();
+        b.recipe("bread", Station.TABLE, "bread", 1, 0, slots("wheat", 3));
+        World w = new World(b.build()).has(TABLE, 1).has("wheat", 1).ore("wheat", 20, 120, null);
+        Plan p = w.plan("bread", 1);
+        assertTrue(p.ok());
+        assertTrue(p.steps().contains(new Plan.Farm("wheat", 2)));
+        assertEquals(1, carryOut(w,p).get("bread"));
+    }
+
+    @Test
     void ironPickaxeFromNothing() {
         World w = new World(vanilla().build()).forest().ore("raw_iron", 30, 12, STONE_UP, "iron_ore", "deepslate_iron_ore");
         Plan p = w.plan("iron_pickaxe", 1);
@@ -172,6 +231,17 @@ class PlannerTest {
     }
 
     @Test
+    void storageSuppliesOnlyTheMissingIngredients() {
+        World w = new World(vanilla().build()).has("iron_ingot", 2).has("stick", 2);
+        w.near.add(Station.TABLE);
+        w.sources.add(new Planner.Source(w.book.id("iron_ingot"), List.of(), 64, 0.01, -1, true));
+        Plan p = w.plan("iron_pickaxe", 1);
+        assertTrue(p.ok(), p.toString());
+        assertEquals(new Plan.Supply("iron_ingot", 1), p.steps().getFirst());
+        carryOut(w, p);
+    }
+
+    @Test
     void mixesStockAndGathering() {
         World w = new World(vanilla().build()).forest().ore("raw_iron", 30, 12, STONE_UP, "iron_ore").has("iron_ingot", 2).has("birch_planks", 3);
         w.held.add("stone_pickaxe");
@@ -179,6 +249,17 @@ class PlannerTest {
         assertTrue(p.ok(), p.toString());
         carryOut(w, p);
         assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Gather g && g.item().equals("raw_iron") && g.count() == 1), p.steps().toString());
+    }
+
+    @Test
+    void exploresForSmeltableLocalOreBeforeForeignRawMetal() {
+        var b = vanilla().drop("pack:iron_ore","pack:iron_ore",1);
+        b.recipe("pack:smelt",Station.FURNACE,"iron_ingot",1,200,slots("pack:iron_ore",1));
+        var w = new World(b.build()).has(FURNACE,1).has("coal",1);
+        var ores = Set.of("pack:iron_ore");
+        assertEquals("pack:iron_ore",w.plan("iron_ingot",1,ores).missing().getFirst().item());
+        assertEquals("raw_iron",w.plan("iron_ingot",1).missing().getFirst().item());
+        assertTrue(w.has("raw_iron",1).plan("iron_ingot",1,ores).ok());
     }
 
     @Test
@@ -200,6 +281,19 @@ class PlannerTest {
         Plan p = w.plan("stick", 4);
         assertTrue(p.ok());
         assertEquals(14, carryOut(w, p).get("stick"));
+    }
+
+    @Test
+    void directGoalCombinesSourcesAndReportsOnlyTheShortfall() {
+        World w = new World(vanilla().build()).ore("diamond", 2, 30, IRON_UP, "diamond_ore").has("iron_pickaxe", 1);
+        w.held.add("iron_pickaxe");
+        Plan shortfall = w.plan("diamond", 3);
+        assertEquals(Plan.Status.MISSING, shortfall.status());
+        assertEquals(1, shortfall.missing().get(0).count());
+        w.ore("diamond", 2, 40, IRON_UP, "deepslate_diamond_ore");
+        Plan combined = w.plan("diamond", 3);
+        assertEquals(Plan.Status.OK, combined.status());
+        assertEquals(3, combined.steps().stream().mapToInt(s -> ((Plan.Gather) s).count()).sum());
     }
 
     @Test
@@ -281,10 +375,100 @@ class PlannerTest {
     }
 
     @Test
+    void considersEveryRecipeNotJustTheFirst() {
+        RecipeBook.Builder b = vanilla();
+        b.recipeInfo("mod:press_widget", "create:pressing", null, "widget", 1, 0, slots("iron_ingot", 1));
+        b.recipe("widget_from_planks", Station.HAND, "widget", 1, 0, slots(PLANKS, 1));
+        World w = new World(b.build()).forest().has("iron_ingot", 5);
+        Plan p = w.plan("widget", 1);
+        assertTrue(p.ok(), p.toString());
+        assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Craft c && c.recipe().equals("widget_from_planks")), p.steps().toString());
+        carryOut(w, p);
+    }
+
+    @Test
+    void triesAnotherRecipeWhenTheCheaperOneNeedsSomethingUnobtainable() {
+        RecipeBook.Builder b = vanilla();
+        b.recipeInfo("mod:press_gadget_gear", "create:pressing", null, "phantom_gear", 1, 0, slots("iron_ingot", 1));
+        b.recipe("gadget_from_gear", Station.TABLE, "gadget", 1, 0, slots("phantom_gear", 1, "stick", 1));
+        b.recipe("gadget_from_planks", Station.HAND, "gadget", 1, 0, slots(PLANKS, 3));
+        World w = new World(b.build()).forest().has("iron_ingot", 5).has("stick", 5);
+        Plan p = w.plan("gadget", 1);
+        assertTrue(p.ok(), p.toString());
+        assertTrue(p.steps().stream().noneMatch(s -> s instanceof Plan.Craft c && c.recipe().equals("gadget_from_gear")), p.steps().toString());
+        assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Craft c && c.recipe().equals("gadget_from_planks")), p.steps().toString());
+        carryOut(w, p);
+    }
+
+    @Test
+    void triesAnotherRecipeWhenTheFirstRunsOutOfStock() {
+        RecipeBook.Builder b = vanilla();
+        b.recipe("gadget_from_gem", Station.HAND, "gadget", 1, 0, slots("rare_gem", 1));
+        b.recipe("gadget_from_planks", Station.HAND, "gadget", 1, 0, slots(PLANKS, 3));
+        World w = new World(b.build()).forest().has("rare_gem", 1);
+        Plan p = w.plan("gadget", 2);
+        assertTrue(p.ok(), p.toString());
+        assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Craft c && c.recipe().equals("gadget_from_planks")), p.steps().toString());
+        carryOut(w, p);
+    }
+
+    @Test
+    void missingMachineListsEveryMachineRecipe() {
+        RecipeBook book = vanilla().machine("machine_only", "create:crushing").machine("machine_only", "create_dragons_plus:ending").build();
+        Plan p = new World(book).forest().plan("machine_only", 1);
+        assertEquals(Plan.Status.MISSING, p.status());
+        assertEquals(List.of(new Plan.Missing("machine_only", 1, Plan.Why.MACHINE, List.of("create:crushing", "create_dragons_plus:ending"))), p.missing());
+    }
+
+    @Test
+    void missingCraftableItemReportsItsMissingMaterialNotMachineTypes() {
+        RecipeBook.Builder b = vanilla();
+        b.machine("orb", "create:crushing");
+        b.recipe("orb_recipe", Station.TABLE, "orb", 1, 0, slots("unobtainable_gem", 1));
+        World w = new World(b.build()).forest();
+        Plan p = w.plan("orb", 1);
+        assertEquals(Plan.Status.MISSING, p.status());
+        assertEquals(List.of(new Plan.Missing("unobtainable_gem", 1, Plan.Why.UNKNOWN, List.of())), p.missing());
+    }
+
+    @Test
+    void keepsFullDataForModdedRecipeTypes() {
+        RecipeBook book = new RecipeBook.Builder()
+            .recipeInfo("theurgy:incubation/blaze_rod", "theurgy:incubation", null, "blaze_rod", 1, 0, slots("blaze_powder", 4))
+            .build();
+        int blaze = book.id("blaze_rod");
+        assertFalse(book.made(blaze));
+        assertEquals(Set.of("theurgy:incubation"), book.machines(blaze));
+        List<RecipeBook.RecipeInfo> all = book.allRecipes(blaze);
+        assertEquals(1, all.size());
+        RecipeBook.RecipeInfo info = all.get(0);
+        assertEquals("theurgy:incubation/blaze_rod", info.id());
+        assertEquals("theurgy:incubation", info.type());
+        assertNull(info.station());
+        assertEquals(blaze, info.output());
+        assertEquals(1, info.count());
+        assertEquals(1, info.sets().length);
+        assertEquals(4, info.counts()[0]);
+        assertEquals(List.of("blaze_powder"), book.options(info.sets()[0]));
+        Plan p = new World(book).plan("blaze_rod", 1);
+        assertEquals(Plan.Status.MISSING, p.status());
+        assertEquals(List.of(new Plan.Missing("blaze_rod", 1, Plan.Why.MACHINE, List.of("theurgy:incubation"))), p.missing());
+    }
+
+    @Test
+    void emptyToolPredicateWinsOverFallback() {
+        LootReader ore = LootReader.read(JsonParser.parseString("""
+            {"pools":[{"entries":[{"type":"alternatives","children":[
+              {"type":"item","conditions":[{"condition":"match_tool","predicate":{}}],"name":"iron_ore"},
+              {"type":"item","name":"crushed_raw_iron"}]}]}]}"""));
+        assertEquals(Map.of("", Map.of("iron_ore", 1.0)), ore.byState);
+    }
+
+    @Test
     void readsLootTables() {
         LootReader ore = LootReader.read(JsonParser.parseString("""
             {"pools":[{"rolls":1.0,"entries":[{"type":"minecraft:alternatives","children":[
-              {"type":"minecraft:item","conditions":[{"condition":"minecraft:match_tool","predicate":{}}],"name":"iron_ore"},
+              {"type":"minecraft:item","conditions":[{"condition":"minecraft:match_tool","predicate":{"predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:silk_touch","levels":{"min":1}}]}}}],"name":"iron_ore"},
               {"type":"minecraft:item","functions":[{"function":"minecraft:apply_bonus"}],"name":"raw_iron"}]}]}]}"""));
         assertEquals(Map.of("", Map.of("raw_iron", 1.0)), ore.byState);
         LootReader gravel = LootReader.read(JsonParser.parseString("""

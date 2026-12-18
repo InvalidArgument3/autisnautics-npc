@@ -1,0 +1,204 @@
+package dev.autisnautics.npc.llm;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The Messages API client: JDK HttpClient and gson, nothing else. Runs on its own threads, never the
+ * server thread. The API key is sent in a header and appears in no log line and no exception text.
+ * One retry on 429 and 5xx after the time the server asked for; 401 switches the client off for good
+ * (one log line); answers over 1 MB are cut off unread; only one request per bot may be open at a time.
+ */
+public final class AnthropicClient implements LlmClient {
+    private static final Logger LOG = LoggerFactory.getLogger(AnthropicClient.class);
+    private static final int MAX_ANSWER_BYTES = 1_000_000;
+    private static final int MAX_RETRY_AFTER_SECONDS = 20;
+
+    private final HttpClient http;
+    private final ExecutorService io;
+    private final String url, model, key;
+    private final LlmBudget budget;
+    private final Duration timeout;
+    private final Set<Object> inFlight = ConcurrentHashMap.newKeySet();
+    private volatile boolean off;
+    private boolean loggedOff;
+
+    public AnthropicClient(String url, String model, String key, LlmBudget budget) {
+        this(url, model, key, budget, Duration.ofSeconds(15));
+    }
+
+    AnthropicClient(String url, String model, String key, LlmBudget budget, Duration timeout) {
+        this.url = url;
+        this.model = model;
+        this.key = key;
+        this.budget = budget;
+        this.timeout = timeout;
+        this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
+        this.io = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "npc-llm");
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    @Override
+    public CompletableFuture<JsonObject> ask(Request request) {
+        if (off) return failed("llm is off");
+        if (!inFlight.add(request.botId())) return failed("already waiting for an answer for that bot");
+        if (!budget.tryAcquire(request.askerId())) {
+            inFlight.remove(request.botId());
+            return failed("llm budget used up");
+        }
+        String body = request.toApiJson(model).toString();
+        CompletableFuture<JsonObject> out = CompletableFuture.supplyAsync(() -> send(body, 0, body.length()), io);
+        out.whenComplete((answer, err) -> inFlight.remove(request.botId()));
+        return out;
+    }
+
+    private record Answer(JsonObject input, int tokens) {
+    }
+
+    private JsonObject send(String body, int attempt, int requestChars) {
+        Answer answer;
+        try {
+            answer = sendOnce(body, attempt);
+        } catch (RateLimited e) {
+            answer = sendOnce(body, attempt + 1);
+        }
+        budget.addTokens(answer.tokens() > 0 ? answer.tokens() : Math.max(1, (requestChars + 1000) / 4));
+        return answer.input();
+    }
+
+    private static final class RateLimited extends RuntimeException {
+        private RateLimited() {
+            super(null, null, false, false);
+        }
+    }
+
+    private Answer sendOnce(String body, int attempt) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+            .timeout(timeout)
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+            .header("content-type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build();
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        } catch (IOException e) {
+            // fixed texts only: nothing from the request or its headers goes into a message
+            throw new IllegalStateException(timeoutText(e));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("llm request interrupted");
+        }
+        int status = response.statusCode();
+        String text;
+        try (InputStream in = response.body()) {
+            byte[] bytes = in.readNBytes(MAX_ANSWER_BYTES + 1);
+            if (bytes.length > MAX_ANSWER_BYTES) throw new IllegalStateException("llm answer too large");
+            text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("llm answer could not be read");
+        }
+        if (status == 401) {
+            off = true;
+            synchronized (this) {
+                if (!loggedOff) {
+                    loggedOff = true;
+                    LOG.error("[autisnautics_npc] llm api key rejected (401); llm switched off");
+                }
+            }
+            throw new IllegalStateException("llm api key rejected");
+        }
+        if (status == 429 || status >= 500) {
+            if (attempt == 0) {
+                sleepRetryAfter(response);
+                throw new RateLimited();
+            }
+            throw new IllegalStateException("llm request failed with status " + status);
+        }
+        if (status != 200) throw new IllegalStateException("llm request failed with status " + status);
+
+        JsonObject root;
+        try {
+            JsonElement parsed = JsonParser.parseString(text);
+            if (!parsed.isJsonObject()) throw new IllegalStateException("llm answer was not understood");
+            root = parsed.getAsJsonObject();
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("llm answer was not understood");
+        }
+        JsonObject input = null;
+        JsonArray content = root.has("content") && root.get("content").isJsonArray() ? root.getAsJsonArray("content") : null;
+        if (content != null) {
+            for (JsonElement block : content) {
+                if (block.isJsonObject()) {
+                    JsonObject b = block.getAsJsonObject();
+                    if (b.has("type") && "tool_use".equals(b.get("type").getAsString())
+                        && b.has("name") && "give_order".equals(b.get("name").getAsString())
+                        && b.has("input") && b.get("input").isJsonObject()) {
+                        input = b.getAsJsonObject("input");
+                        break;
+                    }
+                }
+            }
+        }
+        if (input == null) throw new IllegalStateException("llm answer had no order in it");
+        int tokens = 0;
+        if (root.has("usage") && root.get("usage").isJsonObject()) {
+            JsonObject usage = root.getAsJsonObject("usage");
+            if (usage.has("input_tokens")) tokens += usage.get("input_tokens").getAsInt();
+            if (usage.has("output_tokens")) tokens += usage.get("output_tokens").getAsInt();
+        }
+        return new Answer(input, tokens);
+    }
+
+    private void sleepRetryAfter(HttpResponse<?> response) {
+        long seconds = 1;
+        try {
+            String header = response.headers().firstValue("Retry-After").orElse(null);
+            if (header != null) seconds = Long.parseLong(header.trim());
+        } catch (RuntimeException ignored) {
+            seconds = 1;
+        }
+        seconds = Math.max(0, Math.min(seconds, MAX_RETRY_AFTER_SECONDS));
+        try {
+            Thread.sleep(Duration.ofSeconds(seconds).toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("llm request interrupted");
+        }
+    }
+
+    private String timeoutText(IOException e) {
+        return e instanceof java.net.http.HttpTimeoutException ? "llm request timed out" : "llm request could not be sent";
+    }
+
+    private static <T> CompletableFuture<T> failed(String why) {
+        return CompletableFuture.failedFuture(new IllegalStateException(why));
+    }
+
+    boolean isOff() {
+        return off;
+    }
+}

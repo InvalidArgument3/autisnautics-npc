@@ -1,0 +1,34 @@
+header:
+version=2.11
+name=wall
+size=9,4,1
+offset=4,0,0
+:endheader
+rule:
+plugin=vanillaBlocks
+number=1
+data:
+JSON:{blockState:{blockName:"minecraft:cobblestone"}}
+:enddata
+:endrule
+
+rule:
+plugin=vanillaBlocks
+number=2
+data:
+JSON:{blockState:{blockName:"minecraft:torch"}}
+:enddata
+:endrule
+
+layer: 0
+1,1,1,1,1,1,1,1,1
+:endlayer
+layer: 1
+1,1,1,1,1,1,1,1,1
+:endlayer
+layer: 2
+1,1,1,1,1,1,1,1,1
+:endlayer
+layer: 3
+1,0,1,0,2,0,1,0,1
+:endlayer

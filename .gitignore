@@ -1,7 +1,12 @@
 .gradle/
-build/
+/build/
 run/
 runs/
 out/
 *.iml
 .idea/
+
+/build-fullpack/
+/run-fullpack/
+/.gradle-fullpack/
+/run-dfc-comparison/

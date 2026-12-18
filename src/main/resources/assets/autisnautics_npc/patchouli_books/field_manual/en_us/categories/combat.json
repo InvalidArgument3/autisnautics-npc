@@ -1,0 +1,6 @@
+{
+  "name": "Combat & Defense",
+  "description": "Threat detection, melee and shields, bows, guns, spells, combos, and party defense.",
+  "icon": "minecraft:iron_sword",
+  "sortnum": 3
+}

@@ -18,19 +18,28 @@ final class HarnessGrapple implements GrappleTool {
     private static final String ROOT = "com.kompot.adventurersharness.";
     private static final int ZIP = 3;
 
-    private final Method wearing, canPay, handle;
+    private final Method wearing, handle;
     private final Constructor<?> packet;
     private final Supplier<?> cost, range, enabled, factor, maxSpeed, oneHook;
 
-    HarnessGrapple() throws ReflectiveOperationException {
+    private final boolean sling;
+    private final Supplier<?> tension, launchCost, swingEnabled;
+    private final Method launch;
+    private final java.util.Map<BotPlayer, Integer> charging = new java.util.WeakHashMap<>();
+
+    HarnessGrapple(boolean sling) throws ReflectiveOperationException {
+        this.sling = sling;
+        swingEnabled = config("SWING_ENABLED");
+        tension = config("SLINGSHOT_TENSION_SECONDS");
+        launchCost = config("COST_SLINGSHOT");
+        launch = Class.forName(ROOT + "ability.Grapple").getMethod("launch", ServerPlayer.class, float.class);
         wearing = Class.forName(ROOT + "harness.WornHarness").getMethod("wearing", LivingEntity.class);
-        canPay = Class.forName(ROOT + "ability.HarnessServer").getMethod("canPay", ServerPlayer.class, int.class);
         Class<?> grapple = Class.forName(ROOT + "network.C2S$Grapple");
         packet = grapple.getConstructor(int.class);
         handle = grapple.getMethod("handle", ServerPlayer.class);
         cost = config("COST_GRAPPLE");
         range = config("GRAPPLE_RANGE");
-        enabled = config("ZIP_ENABLED");
+        enabled = config(sling ? "SLINGSHOT_ENABLED" : "ZIP_ENABLED");
         factor = config("ZIP_SPEED_FACTOR");
         maxSpeed = config("SLINGSHOT_MAX_SPEED");
         oneHook = config("SLINGSHOT_ONE_HOOK_FACTOR");
@@ -45,10 +54,32 @@ final class HarnessGrapple implements GrappleTool {
         return ((Number) s.get()).doubleValue();
     }
 
+    boolean canSwing(BotPlayer bot) {
+        return Compat.attempt("Harness hold",false,() -> (Boolean)swingEnabled.get() && (Boolean)wearing.invoke(null,bot)
+                && HarnessFuel.prepare(bot,(int)number(cost),false));
+    }
+
+    boolean hold(BotPlayer bot) {
+        return Compat.attempt("Harness hold",false,() -> {
+            if (!HarnessFuel.prepare(bot,(int)number(cost),true)) return false;
+            handle.invoke(packet.newInstance(0),bot);
+            return true;
+        });
+    }
+
+    void detach(BotPlayer bot) {
+        Compat.attempt("Harness detach",false,() -> {
+            handle.invoke(packet.newInstance(2),bot);
+            return true;
+        });
+    }
+
+    private int fuelCost() { return (int)number(cost) + (sling ? (int)number(launchCost) : 0); }
+
     @Override
     public boolean ready(BotPlayer bot) {
         return Compat.attempt("Adventurer's Harness", false, () -> (Boolean) wearing.invoke(null, bot) && (Boolean) enabled.get()
-            && (Boolean) canPay.invoke(null, bot, (int) number(cost)));
+            && HarnessFuel.prepare(bot, fuelCost(), false));
     }
 
     @Override
@@ -58,23 +89,37 @@ final class HarnessGrapple implements GrappleTool {
 
     @Override
     public double flingSpeed() {
-        return number(factor) * number(maxSpeed) * number(oneHook);
+        return (sling ? 1.0 : number(factor)) * number(maxSpeed) * number(oneHook);
     }
 
     @Override
     public boolean fire(BotPlayer bot) {
         return Compat.attempt("Adventurer's Harness", false, () -> {
-            handle.invoke(packet.newInstance(ZIP), bot);
+            if (!HarnessFuel.prepare(bot, fuelCost(), true)) return false;
+            handle.invoke(packet.newInstance(sling ? 0 : ZIP), bot);
+            if (sling) charging.put(bot, bot.tickCount + (int)Math.ceil(20 * number(tension)));
             return true;
         });
     }
 
     @Override
     public boolean tick(BotPlayer bot, Vec3 landing) {
-        return false; // the harness flings and lets go by itself
+        Integer until = charging.get(bot);
+        if (until == null) return false;
+        if (bot.tickCount < until) return true;
+        Compat.attempt("Harness slingshot", false, () -> {
+            launch.invoke(null, bot, 1f);
+            return true;
+        });
+        release(bot);
+        return false;
     }
 
     @Override
     public void release(BotPlayer bot) {
+        if (charging.remove(bot) != null) Compat.attempt("Harness release", false, () -> {
+            handle.invoke(packet.newInstance(2), bot);
+            return true;
+        });
     }
 }

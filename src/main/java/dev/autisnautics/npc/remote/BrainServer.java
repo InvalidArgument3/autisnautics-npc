@@ -48,10 +48,12 @@ public final class BrainServer {
         this.tools = tools;
         this.inbox = inbox;
         this.log = log;
+        InetAddress bind = InetAddress.getByName(address);
+        if (!bind.isLoopbackAddress()) throw new IOException("brain listener requires loopback address; use SSH forwarding");
         listener = new ServerSocket();
         listener.setReuseAddress(true);
         try {
-            listener.bind(new InetSocketAddress(InetAddress.getByName(address), port), MAX_STRANGERS);
+            listener.bind(new InetSocketAddress(bind, port), MAX_STRANGERS);
         } catch (IOException e) {
             listener.close();
             throw e;

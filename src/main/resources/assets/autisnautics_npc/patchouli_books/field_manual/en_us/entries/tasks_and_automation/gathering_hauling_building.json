@@ -1,0 +1,28 @@
+{
+  "name": "Gathering, Hauling & Building",
+  "icon": "minecraft:chest",
+  "category": "autisnautics_npc:tasks_and_automation",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Gathering & Hauling",
+      "text": "$(li)$(#006680)/npc gather <bot> [tag] <block> [radius] [count]$() mines or harvests matching blocks in range.$(li)$(#006680)/npc deposit <bot> <pos> [item] [count]$() stores items into a container.$(li)$(#006680)/npc withdraw <bot> <pos> [item] [count]$() pulls items from a container.$(li)$(#006680)/npc give <bot> <to> <item> [count]$() hands items to another bot or player."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Building Templates",
+      "text": "$(#006680)/npc build <bot> <name> [dry|pos [facing]]$() constructs a saved structure template.$(br2)Built-in templates include $(o)hut$(), $(o)wall$(), and $(o)watchtower$(). Use $(o)dry$() to preview placement without placing blocks."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Storage rules",
+      "text": "Use $(#006680)/npc route Cora set 100 64 200 #c:ores$() with your storage coordinates. Use #minecraft:saplings for saplings or minecraft:oak_sapling for one item. Exact items take priority. Cora checks her backpack too.$(br2)Use $(#006680)/npc route Cora list$() or $(#006680)/npc route Cora remove #c:ores$()."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Wearing gear",
+      "text": "Use $(#006680)/npc autoequip Cora true$() to fill empty slots between jobs. Give Cora a backpack and use $(#006680)/npc stow Cora$() to store goods. A fuelled Adventurer’s Harness can help her climb, grapple and launch toward reachable landings."
+    }
+  ]
+}

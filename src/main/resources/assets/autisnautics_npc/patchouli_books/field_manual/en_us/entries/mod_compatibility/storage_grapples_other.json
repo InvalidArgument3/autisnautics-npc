@@ -1,0 +1,18 @@
+{
+  "name": "Storage, Grapples & Other",
+  "icon": "minecraft:chest",
+  "category": "autisnautics_npc:mod_compatibility",
+  "sortnum": 3,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Storage",
+      "text": "$(li)$(l)Sophisticated Backpacks$(): a worn backpack acts as bot storage for stow/unstow, deposit, withdraw, and crafting."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Travel & Documentation",
+      "text": "$(li)$(l)Adventure's Harness$(): grapple travel.$(br2)$(li)$(l)Yo Hooks$(): grapple travel.$(br2)$(li)$(l)Patchouli$(): this Field Manual book itself."
+    }
+  ]
+}

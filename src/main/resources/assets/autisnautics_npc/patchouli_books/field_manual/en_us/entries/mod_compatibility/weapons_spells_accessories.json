@@ -1,0 +1,23 @@
+{
+  "name": "Weapons, Spells & Accessories",
+  "icon": "minecraft:iron_sword",
+  "category": "autisnautics_npc:mod_compatibility",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Guns & Spells",
+      "text": "$(li)$(l)Iron's Arms & Artifice$(): guns - aim, fire, reload, and keep distance; profile filters and reload hold are respected.$(br2)$(li)$(l)Iron's Spellbooks$(): attack spells cast from a worn spellbook or imbued items, with cooldown and mana checks; bots stand still while casting."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Melee & Combat Styles",
+      "text": "$(li)$(l)Better Combat$(): combo swings, wind-up, and sweep hits through its server handler, plus animation broadcast.$(br2)$(li)$(l)Simply Swords$(): weapon abilities between swings and held abilities."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Accessories",
+      "text": "$(li)$(l)Curios API$(): $(#006680)/npc equip$() and $(#006680)/npc unequip$(), with accessory slots shown in the give/take screen.$(br2)$(li)$(l)Accessories$(): accessory slots are supported; this integration is skipped when its Curios compat layer is present."
+    }
+  ]
+}

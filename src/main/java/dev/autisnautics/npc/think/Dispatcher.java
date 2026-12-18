@@ -58,7 +58,12 @@ public final class Dispatcher {
         @Nullable Job.Route unchecked; // the route a remote's path is being checked for
         int checkedNodes;
         @Nullable Runner runner;
+        String source = "local";
         long id, sent;
+
+        public String source() {
+            return source;
+        }
 
         Ask(Question question, Consumer<Answer> then, boolean low) {
             this.question = question;
@@ -186,6 +191,7 @@ public final class Dispatcher {
         if (a == null || a.runner != d.by) return; // cancelled, or given to somebody else since
         forget(a);
         if (d.by.trusted()) metrics.busy(d.nanos);
+        if (a.unchecked == null) a.source = d.by.name();
         if (!a.started) {
             a.started = true;
             metrics.waited(d.began - a.asked);

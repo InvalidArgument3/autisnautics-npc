@@ -64,7 +64,7 @@ public final class PathService {
         long spent;
         @Nullable private Path result;
         private boolean done;
-        boolean cancelled, moving;
+        boolean cancelled, moving, strategic;
         @Nullable Dispatcher.Ask ask;
         @Nullable Job.Route job;
         int stale;
@@ -83,6 +83,8 @@ public final class PathService {
         @Nullable public Path result() { return result; }
         /** The path leads over or near a moving ship and is only good for a moment. */
         public boolean moving() { return moving; }
+        /** The path includes sections from previously known (currently unloaded) terrain and needs live validation on entry. */
+        public boolean strategic() { return strategic; }
     }
 
     /** What makes one bot's way another's: where to, and what they can do on the way. */
@@ -134,13 +136,21 @@ public final class PathService {
         Request r = new Request(bot, goal, frame, goalInWorld, sx, sy, sz, allowBreak, allowPlace);
         current.put(bot, r);
         metrics.submitted();
-        if (NpcConfig.WORKER_THREADS.get() < 0 || frame != null || movingThings(bot, goalInWorld)) exact.submit(r);
+        if (NpcConfig.WORKER_THREADS.get() < 0 || frame != null || !MachineFields.nearby(bot).isEmpty() || movingThings(bot, goalInWorld)) exact.submit(r);
         else search(r);
         return r;
     }
 
+    // Long trips can span millions of blocks after dimension changes. Sable rejects
+    // unbounded entity searches. Refresh the local corridor on every replan.
+    public static AABB movingBounds(Vec3 start, Vec3 goal) {
+        Vec3 offset = goal.subtract(start);
+        if (offset.lengthSqr() > 512 * 512) goal = start.add(offset.normalize().scale(512));
+        return new AABB(start,goal).inflate(MARGIN);
+    }
+
     private static boolean movingThings(BotPlayer bot, Vec3 goal) {
-        AABB box = new AABB(bot.position(), goal).inflate(MARGIN);
+        AABB box = movingBounds(bot.position(),goal);
         List<SubLevelAccess> ships = new ArrayList<>(0);
         Ships.collect(bot.level(), box, ships);
         if (!ships.isEmpty()) return true;
@@ -192,6 +202,9 @@ public final class PathService {
                 long[] all = Arrays.copyOf(job.sections(), job.sections().length + sections.length);
                 System.arraycopy(sections, 0, all, job.sections().length, sections.length);
                 j = j.with(all, last);
+                r.job = j;
+            } else if (last && !j.last()) {
+                j = j.with(j.sections(), true);
                 r.job = j;
             }
             return j;
@@ -307,6 +320,16 @@ public final class PathService {
         return true;
     }
 
+    private boolean usesRemembered(int terrain, long[] keys) {
+        Terrain t = snapshots.terrain(terrain);
+        if (t == null) return false;
+        for (long key : keys) {
+            Section s = t.get(key);
+            if (s != null && s != Section.UNLOADED && !s.live) return true;
+        }
+        return false;
+    }
+
     private void answered(Request r, Answer a) {
         long t = System.nanoTime();
         answer(r, a);
@@ -315,17 +338,20 @@ public final class PathService {
 
     private void answer(Request r, Answer a) {
         if (r.cancelled) return;
+        Dispatcher.Ask finishedAsk = r.ask;
         r.ask = null;
         if (r.bot.isRemoved()) {
             r.finish(null);
             return;
         }
         if (!(a instanceof Answer.Routed found)) { // the worker could not do it
+            r.bot.record.planSource = "server";
             exact.submit(r);
             return;
         }
         Path p = found.path();
         if (found.claims() && (p == null || !p.complete)) { // exact land rights may open a way
+            r.bot.record.planSource = "server";
             exact.submit(r);
             return;
         }
@@ -339,8 +365,10 @@ public final class PathService {
             }, false);
             return;
         }
+        r.strategic = p != null && usesRemembered(job.terrain(), found.keys());
+        if (finishedAsk != null) r.bot.record.planSource = finishedAsk.source() + (r.strategic ? "+mem" : "");
         if (p != null && p.complete) {
-            share(errand(r.bot, job), p, found);
+            if (!r.strategic) share(errand(r.bot, job), p, found);
             trouble.remove(r.goal);
         } else {
             Failure f = failures.computeIfAbsent(from(r.bot, job), k -> new Failure());

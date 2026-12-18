@@ -27,6 +27,19 @@ public final class Contraptions {
 
     private Contraptions() {}
 
+    private static java.lang.reflect.Method canTransfer;
+
+    static void initDock() throws ReflectiveOperationException {
+        canTransfer = Class.forName("com.simibubi.create.content.contraptions.actors.psi.PortableStorageInterfaceBlockEntity")
+                .getMethod("canTransfer");
+    }
+
+    public static boolean docked(Level level,BlockPos pos) {
+        var block = level.getBlockEntity(pos);
+        return canTransfer != null && canTransfer.getDeclaringClass().isInstance(block)
+                && Compat.attempt("Create docking",false,() -> (boolean)canTransfer.invoke(block));
+    }
+
     static void init() throws ReflectiveOperationException {
         String root = "com.simibubi.create.content.contraptions.";
         Class<?> entity = Class.forName(root + "AbstractContraptionEntity");
@@ -82,6 +95,21 @@ public final class Contraptions {
                 throw new IllegalStateException(t);
             }
         });
+    }
+
+    /** Sample only cells near the projected player body, independent of total contraption size. */
+    public static boolean threatens(Entity machine, Vec3 feet, Vec3 velocity) {
+        Vec3 center = feet.add(0, 0.9, 0);
+        Vec3 drift = velocity.subtract(motion(machine, center));
+        for (int tick = 0; tick <= 6; tick += 2) {
+            Vec3 p = toLocal(machine, center.add(drift.scale(tick)));
+            for (BlockPos local : BlockPos.betweenClosed(BlockPos.containing(p.subtract(0.65, 1.2, 0.65)),
+                    BlockPos.containing(p.add(0.65, 1.2, 0.65)))) {
+                BlockState state = block(machine, local);
+                if (state != null && state.is(dev.autisnautics.npc.NpcTags.MACHINES)) return true;
+            }
+        }
+        return false;
     }
 
     public static boolean moving(Entity contraption) {

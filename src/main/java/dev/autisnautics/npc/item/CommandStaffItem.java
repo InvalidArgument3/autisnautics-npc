@@ -1,5 +1,7 @@
 package dev.autisnautics.npc.item;
 
+import dev.autisnautics.npc.ai.Formation;
+import dev.autisnautics.npc.ai.Formations;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
@@ -48,7 +50,7 @@ import java.util.UUID;
  * selection (or to all your bots nearby if none are selected).
  */
 public class CommandStaffItem extends Item {
-    public enum Mode { FOLLOW, STAY, MOVE, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION }
+    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP }
 
     private static final double RANGE = 64;
     private static final int GUARD_RADIUS = 8;
@@ -69,11 +71,43 @@ public class CommandStaffItem extends Item {
         }
     }
 
+    private static Formation shape(ItemStack stack) {
+        String name = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getString("shape");
+        try {
+            return name.isEmpty() ? Formation.BLOCK : Formation.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return Formation.BLOCK;
+        }
+    }
+
+    private static int group(ItemStack stack) {
+        int group = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getInt("group");
+        return group >= 1 && group <= 9 ? group : 1;
+    }
+
+    private static void selectGroup(ServerPlayer sp, ItemStack stack, int group) {
+        Set<UUID> members = new HashSet<>();
+        for (BotRecord r : BotManager.get().botsOf(sp.getUUID())) {
+            if (r.group == group) members.add(r.id);
+        }
+        write(stack, Mode.GROUP, members);
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> {
+            tag.putInt("group", group);
+            tag.putBoolean("groupSelection", true);
+        });
+        sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.group_selected", group, members.size()), true);
+    }
+
     private static Set<UUID> selection(ItemStack stack) {
         Set<UUID> out = new HashSet<>();
         ListTag list = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getList("selected", Tag.TAG_INT_ARRAY);
         for (Tag t : list) out.add(NbtUtils.loadUUID(t));
         return out;
+    }
+
+    /** Writes just the mode (the wheel payload, S2); selection and other data stay as they are. */
+    public static void setMode(ItemStack stack, Mode mode) {
+        CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putString("mode", mode.name()));
     }
 
     private static void write(ItemStack stack, Mode mode, Set<UUID> sel) {
@@ -89,6 +123,9 @@ public class CommandStaffItem extends Item {
     public void appendHoverText(ItemStack stack, TooltipContext ctx, List<Component> tooltip, TooltipFlag flag) {
         tooltip.add(Component.translatable("autisnautics_npc.staff.mode", Component.translatable("autisnautics_npc.staff.mode." + mode(stack).name().toLowerCase()))
             .withStyle(ChatFormatting.GOLD));
+        tooltip.add(Component.translatable("autisnautics_npc.staff.group", group(stack)).withStyle(ChatFormatting.AQUA));
+        tooltip.add(Component.translatable("autisnautics_npc.staff.shape", shape(stack).name()).withStyle(ChatFormatting.AQUA));
+        tooltip.add(Component.translatable("autisnautics_npc.staff.help0").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("autisnautics_npc.staff.help1").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("autisnautics_npc.staff.help2").withStyle(ChatFormatting.GRAY));
         tooltip.add(Component.translatable("autisnautics_npc.staff.help3").withStyle(ChatFormatting.GRAY));
@@ -103,6 +140,12 @@ public class CommandStaffItem extends Item {
         if (!(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
         ItemStack held = player.getItemInHand(hand); // interactLivingEntity gets a copy in creative
         if (target instanceof BotPlayer bot && bot.record.isOwner(sp)) {
+            if (mode(held) == Mode.GROUP) {
+                bot.record.group = group(held);
+                selectGroup(sp, held, bot.record.group);
+                return InteractionResult.SUCCESS;
+            }
+            CustomData.update(DataComponents.CUSTOM_DATA, held, tag -> tag.remove("groupSelection"));
             Set<UUID> sel = selection(held);
             if (!sel.remove(bot.getUUID())) sel.add(bot.getUUID());
             write(held, mode(held), sel);
@@ -110,7 +153,7 @@ public class CommandStaffItem extends Item {
                 bot.getName(), sel.size()), true);
             return InteractionResult.SUCCESS;
         }
-        if (mode(held) == Mode.ATTACK) {
+        if (mode(held) == Mode.ATTACK || mode(held) == Mode.GROUP) {
             order(sp, held, null, null, target);
             return InteractionResult.SUCCESS;
         }
@@ -177,58 +220,86 @@ public class CommandStaffItem extends Item {
     private void order(ServerPlayer sp, ItemStack stack, @Nullable BlockPos block, @Nullable Direction face, @Nullable LivingEntity entity) {
         BotManager m = BotManager.get();
         Mode mode = mode(stack);
+        if (mode == Mode.FORMATION) {
+            Formation[] shapes = Formation.values();
+            Formation next = shapes[(shape(stack).ordinal() + 1) % shapes.length];
+            CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.putString("shape", next.name()));
+            sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.shape", next.name()), true);
+            return;
+        }
+        if (mode == Mode.GROUP) {
+            selectGroup(sp, stack, group(stack) % 9 + 1);
+            return;
+        }
         if (mode == Mode.CLEAR_SELECTION) {
+            CustomData.update(DataComponents.CUSTOM_DATA, stack, tag -> tag.remove("groupSelection"));
             write(stack, mode, new HashSet<>());
             sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.cleared"), true);
             return;
         }
-        List<BotPlayer> bots = targets(sp, stack, m);
+        List<BotRecord> bots = targets(sp, stack, m);
         if (bots.isEmpty()) {
             sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.no_bots"), true);
             return;
         }
         BlockPos stand = block == null ? null : (face == Direction.UP || face == null ? block.above() : block.relative(face));
+        if (mode == Mode.GUARD || (mode == Mode.MOVE && stand != null)) {
+            BlockPos targetPos = stand == null ? Ships.nativeBlock(sp) : stand;
+            List<BotPlayer> awake = new ArrayList<>();
+            for (BotRecord r : bots) {
+                if (r.entity != null) awake.add(r.entity);
+                else m.issueOrder(r, mode == Mode.GUARD ? Order.guard(targetPos, GUARD_RADIUS) : Order.goTo(targetPos));
+            }
+            if (!awake.isEmpty()) {
+                Formations.issue(sp, awake, targetPos, shape(stack), mode == Mode.GUARD ? GUARD_RADIUS : 0);
+            }
+            return;
+        }
         // the item in the other hand says which item is meant
         ItemStack other = sp.getMainHandItem() == stack ? sp.getOffhandItem() : sp.getMainHandItem();
         String held = other.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(other.getItem()).toString();
-        int i = 0;
-        for (BotPlayer bot : bots) {
+        Order lastOrder = null;
+        for (BotRecord r : bots) {
+            BlockPos botPos = r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos;
             Order o = switch (mode) {
                 case FOLLOW -> Order.follow();
-                case STAY -> Order.stay(Ships.nativeBlock(bot));
-                case MOVE -> stand == null ? null : Order.goTo(formation(stand, i));
-                case GUARD -> Order.guard(stand != null ? formation(stand, i) : Ships.nativeBlock(sp), GUARD_RADIUS);
-                case ATTACK -> entity == null ? null : Order.attack(entity.getUUID(), bot.record.order);
+                case STAY -> Order.stay(botPos);
+                case SIT -> Order.sit(block);
+                case ATTACK -> entity == null ? null : Order.attack(entity.getUUID(), r.order);
                 case GATHER -> block == null ? null
                     : Order.gather(BuiltInRegistries.BLOCK.getKey(sp.level().getBlockState(block).getBlock()).toString(), block, GATHER_RADIUS, 0);
                 case CRAFT -> held == null ? null
-                    : Order.craft(held, 1, Ships.nativeBlock(bot), NpcConfig.CRAFT_SEARCH_RADIUS.get(), bot.record.order.standing());
-                case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, bot.record.order.standing());
-                case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, bot.record.order.standing());
-                case CLEAR_SELECTION -> null;
+                    : Order.craft(held, 1, botPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing());
+                case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, r.order.standing());
+                case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, r.order.standing());
+                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION -> null;
             };
             if (o == null) {
                 sp.displayClientMessage(Component.translatable(mode == Mode.CRAFT ? "autisnautics_npc.staff.need_item" : "autisnautics_npc.staff.need_target"), true);
                 return;
             }
-            bot.brain.accept(o);
-            i++;
+            m.issueOrder(r, o);
+            lastOrder = o;
         }
-        sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.ordered", bots.size(), bots.get(0).record.order.describe())
+        sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.ordered", bots.size(), lastOrder.describe())
             .withStyle(ChatFormatting.GREEN), true);
     }
 
-    /** Selected bots, or every awake bot of the player within range when nothing is selected. */
-    private static List<BotPlayer> targets(ServerPlayer sp, ItemStack stack, BotManager m) {
+    /** Selected bots (including dormant/unloaded ones), or every awake bot of the player within range when nothing is selected. */
+    private static List<BotRecord> targets(ServerPlayer sp, ItemStack stack, BotManager m) {
         Set<UUID> sel = selection(stack);
-        List<BotPlayer> out = new ArrayList<>();
+        List<BotRecord> out = new ArrayList<>();
+        // An empty group must never turn into a nearby broadcast, even after pruning.
+        if (sel.isEmpty() && stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY)
+                .copyTag().getBoolean("groupSelection")) return out;
         boolean pruned = false;
         for (BotRecord r : m.botsOf(sp.getUUID())) {
             BotPlayer b = r.entity;
+            if (b != null && !b.isAlive()) continue;
             if (sel.isEmpty()) {
-                if (b != null && b.level() == sp.level() && b.distanceToSqr(sp) <= RANGE * RANGE) out.add(b);
-            } else if (sel.contains(r.id) && b != null) {
-                out.add(b);
+                if (b != null && b.level() == sp.level() && b.distanceToSqr(sp) <= RANGE * RANGE) out.add(r);
+            } else if (sel.contains(r.id)) {
+                out.add(r);
             }
         }
         for (UUID id : sel) {
@@ -240,22 +311,5 @@ public class CommandStaffItem extends Item {
             write(stack, mode(stack), sel);
         }
         return out;
-    }
-
-    /** Spread bots on a small square spiral around the target so they do not all stand on one block. */
-    static BlockPos formation(BlockPos center, int i) {
-        if (i == 0) return center;
-        int ring = 1;
-        while ((2 * ring + 1) * (2 * ring + 1) <= i) ring++;
-        int k = i - (2 * ring - 1) * (2 * ring - 1);
-        int side = k / (2 * ring), off = k % (2 * ring);
-        int x, z;
-        switch (side) {
-            case 0 -> { x = -ring + off; z = -ring; }
-            case 1 -> { x = ring; z = -ring + off; }
-            case 2 -> { x = ring - off; z = ring; }
-            default -> { x = -ring; z = ring - off; }
-        }
-        return center.offset(x * 2, 0, z * 2);
     }
 }

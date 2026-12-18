@@ -1,0 +1,6 @@
+{
+  "name": "Tasks & Automation",
+  "description": "Survival acquisition (/npc acquire), gathering, hauling, building templates, pathfinding, and optional mod integrations.",
+  "icon": "minecraft:iron_pickaxe",
+  "sortnum": 2
+}
