@@ -16,7 +16,7 @@ import dev.autisnautics.npc.llm.OrderReader;
 import dev.autisnautics.npc.llm.Request;
 import dev.autisnautics.npc.remote.RemoteRunner;
 import dev.autisnautics.npc.think.Metrics;
-import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ChatType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -724,13 +724,12 @@ public final class BotManager {
 
     // ------------------------------------------------------------------ messages
 
-    /** A line from the bot to its owner (if online), e.g. "[Bob] Inventory full, coming back." */
+    /** Use the recipient's incoming whisper format without dispatching a chat command. */
     public void tell(BotRecord r, Component msg) {
-        LOG.info("[autisnautics_npc] <{}> {}", r.name, msg.getString());
         ServerPlayer owner = onlineOwner(r);
-        if (owner != null) {
-            owner.sendSystemMessage(Component.literal("[" + r.name + "] ").withStyle(ChatFormatting.AQUA).append(msg.copy().withStyle(ChatFormatting.WHITE)));
-        }
+        if (owner == null) return;
+        var whisper = ChatType.bind(ChatType.MSG_COMMAND_INCOMING, owner.registryAccess(), Component.literal(r.name));
+        owner.sendSystemMessage(whisper.decorate(msg));
     }
 
     /** Search the ring around the owner, up to three blocks away and one block up or down. */

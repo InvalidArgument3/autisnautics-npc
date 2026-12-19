@@ -52,6 +52,26 @@ public class BotInventoryMenu extends AbstractContainerMenu {
     private final UUID botUuid;
     private final Component botName;
     private final int botSlots;
+    private final String[] accessories = new String[13];
+
+    public int playerTop() { return sixth ? 149 : 131; }
+    public int bagTop() { return sixth ? 65 : 47; }
+
+    public String slotLabel(int i) {
+        if (i<0 || i>=slots.size()) return "";
+        if (i<5) return switch (i) {
+            case 0 -> "Helmet";
+            case 1 -> "Chest armor or harness";
+            case 2 -> "Leggings";
+            case 3 -> "Boots";
+            default -> "Offhand";
+        };
+        if (i>=botSlots) return i<botSlots+27 ? "Your inventory" : "Your hotbar";
+        if (i>=9 && i<BASE) return i<36 ? "Bot inventory" : "Bot hotbar";
+        String name=accessories[i<9 ? i-5 : i-BASE+4];
+        if (name==null) return "Accessory slot unavailable";
+        return "Accessory · " + name.replace('_',' ');
+    }
     private final boolean sixth;
 
     private int healthTimes10;
@@ -71,14 +91,19 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         Component name = net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf);
         int wornCount = buf.readVarInt();
         boolean sixth = wornCount > 4;
-        return new BotInventoryMenu(id, viewer, null, entityId, uuid, name, null, sixth, wornCount);
+        var menu = new BotInventoryMenu(id, viewer, null, entityId, uuid, name, null, sixth, wornCount);
+        for (int i=0; i<Math.min(wornCount,13); i++) menu.accessories[i]=buf.readUtf();
+        return menu;
     }
 
     public static void writeExtraData(RegistryFriendlyByteBuf buf, BotPlayer bot) {
         buf.writeVarInt(bot.getId());
         buf.writeUUID(bot.getUUID());
         net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, bot.getName());
-        buf.writeVarInt(Wearables.slots(bot).size());
+        var worn=Wearables.slots(bot);
+        if (worn.size()>13) worn=fullFirst(worn);
+        buf.writeVarInt(worn.size());
+        for (int i=0;i<Math.min(worn.size(),13);i++) buf.writeUtf(worn.get(i).name());
     }
 
     private BotInventoryMenu(int id, Inventory viewer, @Nullable BotPlayer bot, int entityId, UUID uuid,
@@ -98,6 +123,7 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         this.botSlots = rows * 9;
 
         if (worn != null && worn.size() > 13) worn = fullFirst(worn);
+        if (worn!=null) for (int i=0;i<Math.min(worn.size(),13);i++) accessories[i]=worn.get(i).name();
         Container view = bot != null ? new View(bot) : new SimpleContainer(BASE);
 
         for (int i = 0; i < botSlots; i++) {
@@ -106,9 +132,9 @@ public class BotInventoryMenu extends AbstractContainerMenu {
             int x = GRID_X + col * 18;
             int y;
             if (row == 0) y = 18;
-            else if (row <= 3) y = 40 + (row - 1) * 18;
-            else if (row == 4) y = 98;
-            else y = 118;
+            else if (row <= 3) y = bagTop() + (row - 1) * 18;
+            else if (row == 4) y = bagTop() + 56;
+            else y = 36;
 
             int w = i >= 5 && i < 9 ? i - 5 : i >= BASE ? i - BASE + 4 : -1;
             if (w < 0) {
@@ -121,7 +147,7 @@ public class BotInventoryMenu extends AbstractContainerMenu {
             }
         }
 
-        int top = sixth ? 142 : 124;
+        int top = playerTop();
         for (int row = 0; row < 3; row++) {
             for (int col = 0; col < 9; col++) {
                 addSlot(new Slot(viewer, col + row * 9 + 9, GRID_X + col * 18, top + row * 18));

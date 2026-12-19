@@ -15,6 +15,70 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(NpcMod.MODID)
 @PrefixGameTestTemplate(false)
 public final class IntegrationTests {
+    @GameTest(template="arena",batch="npc_inventory_labels",timeoutTicks=100)
+    public static void inventoryLabels(GameTestHelper h) {
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        var buf=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),h.getLevel().registryAccess());
+        try {
+            var server=dev.autisnautics.npc.menu.BotInventoryMenu.open(1,bot.getInventory(),bot);
+            dev.autisnautics.npc.menu.BotInventoryMenu.writeExtraData(buf,bot);
+            var client=dev.autisnautics.npc.menu.BotInventoryMenu.fromNetwork(1,bot.getInventory(),buf);
+            h.assertTrue(!buf.isReadable() && server.slots.size()==client.slots.size(),"menu data mismatch");
+            for (var a:server.slots) {
+                var b=client.getSlot(a.index);
+                h.assertTrue(a.x==b.x && a.y==b.y && !client.slotLabel(a.index).isBlank()
+                        && client.slotLabel(a.index).equals(server.slotLabel(a.index)),"slot "+a.index);
+                for (var c:client.slots) if (c.index!=a.index)
+                    h.assertTrue(Math.abs(c.x-a.x)>=18 || Math.abs(c.y-a.y)>=18,"overlapping slots");
+            }
+            h.assertTrue(client.slotLabel(4).equals("Offhand") && client.slotLabel(36).equals("Bot hotbar")
+                && client.slotLabel(client.slots.size()-1).equals("Your hotbar"),"incorrect slot ownership");
+        } finally { buf.release(); }
+        NpcGameTests.done(bot);
+        h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_prepare_assembly",timeoutTicks=1100)
+    public static void preparesPrecisionMechanism(GameTestHelper h) { prepareCreate(h,false); }
+
+    @GameTest(template="arena",batch="npc_prepare_intermediate",timeoutTicks=1300)
+    public static void preparesControllerParts(GameTestHelper h) { prepareCreate(h,true); }
+
+    private static void prepareCreate(GameTestHelper h,boolean intermediate) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=2;x<10;x++) for (int z=2;z<8;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        for (String id:java.util.List.of("create:cogwheel","create:large_cogwheel"))
+            inv.add(stack(id).copyWithCount(5));
+        inv.add(stack("create:golden_sheet"));
+        if (intermediate) {
+            inv.add(stack("create:brass_casing"));
+            inv.add(new ItemStack(Items.IRON_PICKAXE));
+            inv.add(new ItemStack(Items.COAL));
+            h.setBlock(5,1,6,net.minecraft.world.level.block.Blocks.FURNACE);
+            h.setBlock(6,1,4,net.minecraft.world.level.block.Blocks.IRON_ORE);
+        } else inv.add(new ItemStack(Items.IRON_INGOT));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        String goal=intermediate?"create:rotation_speed_controller":"create:precision_mechanism";
+        var job=dev.autisnautics.npc.ai.Order.craft(goal,1,bot.blockPosition(),6,home);
+        bot.brain.accept(job);
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && job.progress==0 && inv.countItem(Items.IRON_NUGGET)==9
+                && inv.countItem(stack("create:precision_mechanism").getItem())==0
+                && (!intermediate || inv.countItem(stack("create:brass_casing").getItem())==1
+                    && h.getBlockState(new net.minecraft.core.BlockPos(6,1,4)).isAir()
+                    && inv.countItem(stack(goal).getItem())==0)
+                && inv.countItem(stack("create:cogwheel").getItem())==5
+                && inv.countItem(stack("create:large_cogwheel").getItem())==5
+                && inv.countItem(stack("create:golden_sheet").getItem())==1,
+                "assembly "+bot.brain.debugAction()+" nuggets "+inv.countItem(Items.IRON_NUGGET));
+            NpcGameTests.done(bot);
+        });
+    }
+
     @GameTest(template="arena",batch="npc_sack_store",timeoutTicks=400)
     public static void sackStorage(GameTestHelper h) {
         if (!net.neoforged.fml.ModList.get().isLoaded("supplementaries")) { h.succeed(); return; }
@@ -1645,6 +1709,204 @@ public final class IntegrationTests {
 
     @GameTest(template = "arena", batch = "npc_drill", timeoutTicks = 420)
     public static void harnessDrill(GameTestHelper h) { drillOre(h,false,false); }
+    @GameTest(template="arena",batch="npc_wall_mining",timeoutTicks=600)
+    public static void minesWhileClimbing(GameTestHelper h) throws Exception { wallOre(h,false); }
+
+    @GameTest(template="arena",batch="npc_wall_cancel",timeoutTicks=600)
+    public static void cancelsWallMining(GameTestHelper h) throws Exception { wallOre(h,true); }
+
+    private static void wallOre(GameTestHelper h,boolean cancel) throws Exception {
+        var bot=harness(h,true);
+        if (bot==null) return;
+        var inv=bot.getInventory();
+        inv.add(new ItemStack(Items.COAL,3));
+        inv.add(new ItemStack(Items.DIRT,16));
+        for (int y=1;y<=11;y++) for (int z=3;z<=7;z++)
+            h.setBlock(8,y,z,y==10 && z>=4 && z<=6 ? net.minecraft.world.level.block.Blocks.IRON_ORE
+                    : net.minecraft.world.level.block.Blocks.BEDROCK);
+        var pos=h.absolutePos(new net.minecraft.core.BlockPos(8,10,5));
+        var iron=NpcGameTests.ironDrop(h,pos,bot);
+        var start=bot.blockPosition();
+        var order=dev.autisnautics.npc.ai.Order.gather("minecraft:iron_ore",start,16,3);
+        int[] held={0}, max={0};
+        h.runAfterDelay(8,()->bot.brain.accept(order));
+        h.onEachTick(()->{
+            if (HarnessClimb.engaged(bot) && HarnessDrill.activeJob(bot)!=null && !bot.onGround()
+                    && bot.getY()>start.getY()+6 && bot.brain.activeDrill!=null) {
+                held[0]++;
+                max[0]=Math.max(max[0],bot.brain.activeDrill.size());
+                if (cancel && held[0]==2) bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(start));
+            }
+        });
+        h.succeedWhen(()->{
+            int remaining=0;
+            for (int z=-1;z<=1;z++) if (h.getLevel().getBlockState(pos.offset(0,0,z)).is(net.minecraft.world.level.block.Blocks.IRON_ORE)) remaining++;
+            h.assertTrue(held[0]>=(cancel?2:5) && max[0]==3 && remaining==(cancel?3:0) && bot.record.order!=order
+                && bot.getY()<=start.getY()+0.2 && bot.onGround() && bot.getHealth()==bot.getMaxHealth()
+                && !HarnessClimb.engaged(bot) && bot.brain.activeDrill==null && inv.countItem(Items.DIRT)==16
+                && inv.countItem(iron)==(cancel?0:3) && inv.countItem(Items.COAL)==2,
+                "wall held "+held[0]+" max "+max[0]+" remaining "+remaining+" at "+bot.blockPosition().subtract(start)
+                    +" hp "+bot.getHealth()+" iron "+inv.countItem(iron)+" fuel "+inv.countItem(Items.COAL)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_cliff_reserve",timeoutTicks=150)
+    public static void refusesUnderfundedClimb(GameTestHelper h) throws Exception {
+        var bot=harness(h,true);
+        if (bot==null) return;
+        var item=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+        Class.forName("com.kompot.adventurersharness.harness.HarnessData")
+                .getMethod("setCharge",ItemStack.class,int.class,int.class).invoke(null,item,30,5000);
+        h.runAfterDelay(10,()->{
+            var legs=new HarnessClimb();
+            h.assertTrue(HarnessClimb.available(bot) && !legs.reserveTrip(bot,9)
+                && !legs.start(bot,bot.position().add(1,10,0)) && !HarnessClimb.engaged(bot),
+                "started without enough power for the climb");
+            NpcGameTests.done(bot);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_fuel_reserve",timeoutTicks=200)
+    public static void topsUpHarness(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        var bot=harness(h,true);
+        if (bot==null) return;
+        var item=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+        Class.forName("com.kompot.adventurersharness.harness.HarnessData")
+                .getMethod("setCharge",ItemStack.class,int.class,int.class).invoke(null,item,100,5000);
+        var fuel=Class.forName("com.kompot.adventurersharness.harness.HarnessFuel").getMethod("total",ItemStack.class);
+        var inv=bot.getInventory();
+        inv.add(new ItemStack(Items.CHARCOAL,3));
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        h.assertTrue(Packs.stow(bot,s -> s.is(Items.CHARCOAL))==3,"stow fuel");
+        h.runAfterDelay(65,()->{
+            long available;
+            try { available=(long)fuel.invoke(null,bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)); }
+            catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            h.assertTrue(available>=800 && Packs.contents(bot).stream().filter(s -> s.is(Items.CHARCOAL))
+                .mapToInt(ItemStack::getCount).sum()==2 && inv.countItem(Items.CHARCOAL)==0,"fuel reserve "+available);
+            NpcGameTests.done(bot);
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_drill_tunnel",timeoutTicks=500)
+    public static void harnessTunnels(GameTestHelper h) throws Exception {
+        var bot=harness(h,false);
+        if (bot==null) return;
+        var hard=net.minecraft.world.level.block.Blocks.BEDROCK;
+        for(int x=2;x<=14;x++) for(int y=1;y<=4;y++) {
+            h.setBlock(x,y,3,hard);
+            h.setBlock(x,y,7,hard);
+        }
+        for(int y=1;y<=4;y++) for(int z=4;z<=6;z++)
+            h.setBlock(8,y,z,y<=2?net.minecraft.world.level.block.Blocks.STONE:hard);
+        var end=h.absolutePos(new net.minecraft.core.BlockPos(12,1,5));
+        boolean[] saw={false};
+        h.runAfterDelay(8,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(end)));
+        h.succeedWhen(()->{
+            saw[0]|=bot.brain.activeDrill!=null;
+            h.assertTrue(saw[0] && bot.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(end))<1.1
+                    && bot.getInventory().countItem(Items.COBBLESTONE)==2,"tunnel "+bot.blockPosition().subtract(end)
+                    +" drill "+saw[0]+" loot "+bot.getInventory().countItem(Items.COBBLESTONE)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_harness_up",timeoutTicks=480)
+    public static void harnessPlansCliff(GameTestHelper h) throws Exception { cliff(h,false); }
+
+    @GameTest(template="arena",batch="npc_harness_down",timeoutTicks=480)
+    public static void harnessDescendsCliff(GameTestHelper h) throws Exception { cliff(h,true); }
+
+    private static void cliff(GameTestHelper h, boolean down) throws Exception {
+        var bot=harness(h,false);
+        if (bot==null) return;
+        // The default arena ceiling intersects a standing player on the upper deck.
+        for (int x=7;x<=15;x++) for (int z=3;z<=7;z++) for (int y=11;y<=14;y++)
+            h.setBlock(x,y,z,net.minecraft.world.level.block.Blocks.AIR);
+        for (int x=9;x<=15;x++) for (int z=3;z<=7;z++) for (int y=1;y<=10;y++)
+            h.setBlock(x,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
+        var lower=h.absolutePos(new net.minecraft.core.BlockPos(4,1,5));
+        var upper=lower.offset(9,10,0);
+        var end=down?lower:upper;
+        if (down) {
+            bot.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(upper));
+            bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(upper));
+        }
+        bot.getInventory().add(new ItemStack(Items.DIRT,32));
+        int[] vertical={0};
+        h.runAfterDelay(8,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(end)));
+        h.succeedWhen(()->{
+            if (bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.GRAPPLING) vertical[0]++;
+            h.assertTrue(vertical[0]>25 && bot.onGround() && bot.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(end))<1
+                    && bot.getInventory().countItem(Items.DIRT)==32 && bot.getHealth()==bot.getMaxHealth(),
+                    "cliff "+bot.blockPosition().subtract(lower)+" ticks "+vertical[0]+" dirt "+bot.getInventory().countItem(Items.DIRT)+" hp "+bot.getHealth()+" "+bot.brain.nav.state());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_drill_area",timeoutTicks=540)
+    public static void harnessArea(GameTestHelper h) throws Exception { area(h,false,12); }
+
+    @GameTest(template="arena",batch="npc_drill_area_stop",timeoutTicks=400)
+    public static void cancelHarnessArea(GameTestHelper h) throws Exception { area(h,true,12); }
+
+    @GameTest(template="arena",batch="npc_drill_limit",timeoutTicks=540)
+    public static void harnessAreaLimit(GameTestHelper h) throws Exception { area(h,false,5); }
+
+    private static void area(GameTestHelper h,boolean cancel,int limit) throws Exception {
+        var bot=harness(h,false);
+        if (bot==null) return;
+        var ore=net.minecraft.world.level.block.Blocks.IRON_ORE;
+        for (int y=1;y<=3;y++) for (int z=3;z<=6;z++) h.setBlock(6,y,z,ore);
+        h.setBlock(6,1,7,net.minecraft.world.level.block.Blocks.GOLD_ORE);
+        var origin=h.absolutePos(new net.minecraft.core.BlockPos(6,1,3));
+        var iron=NpcGameTests.ironDrop(h,origin,bot);
+        var order=dev.autisnautics.npc.ai.Order.gather("minecraft:iron_ore",bot.blockPosition(),6,limit);
+        int[] size={0}, stop={-1};
+        h.runAfterDelay(8,()->bot.brain.accept(order));
+        h.onEachTick(()->{
+            var drill=bot.brain.activeDrill;
+            if (drill!=null) {
+                size[0]=Math.max(size[0],drill.size());
+                if (cancel && stop[0]<0) {
+                    stop[0]=bot.tickCount;
+                    bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+                }
+            }
+        });
+        h.succeedWhen(()->{
+            int left=0;
+            for (int y=0;y<3;y++) for (int z=0;z<4;z++) if (h.getLevel().getBlockState(origin.offset(0,y,z)).is(ore)) left++;
+            h.assertTrue(size[0]>= (limit==12 ? 12 : 2) && bot.brain.activeDrill==null && bot.record.order!=order
+                && (!cancel || stop[0]>=0 && bot.tickCount-stop[0]>60) && left==(cancel?12:12-limit)
+                && order.progress==(cancel?0:limit) && bot.getInventory().countItem(iron)==order.progress
+                && h.getLevel().getBlockState(origin.offset(0,0,4)).is(net.minecraft.world.level.block.Blocks.GOLD_ORE),
+                "area "+size[0]+" remaining "+left+" progress "+order.progress+" inventory "+bot.getInventory().countItem(iron)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_drill_shared",timeoutTicks=240)
+    public static void harnessSharedMiner(GameTestHelper h) throws Exception {
+        var bot=harness(h,false);
+        if (bot==null) return;
+        h.setBlock(6,1,5,net.minecraft.world.level.block.Blocks.OBSIDIAN);
+        var pos=h.absolutePos(new net.minecraft.core.BlockPos(6,1,5));
+        var miner=new dev.autisnautics.npc.ai.Miner();
+        boolean[] seen={false};
+        h.succeedWhen(()->{
+            boolean complete=miner.tick(bot,pos);
+            seen[0]|=bot.brain.activeDrill!=null;
+            h.assertTrue(seen[0] && complete && h.getLevel().getBlockState(pos).isAir()
+                    && bot.getInventory().countItem(Items.OBSIDIAN)==1,"shared miner "+seen[0]+" "+miner.debugReason(bot));
+            NpcGameTests.done(bot);
+        });
+    }
+
 
     @GameTest(template = "arena", batch = "npc_drill_cancel", timeoutTicks = 420)
     public static void cancelHarnessDrill(GameTestHelper h) { drillOre(h,true,false); }

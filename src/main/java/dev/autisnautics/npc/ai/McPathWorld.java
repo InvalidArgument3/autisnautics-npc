@@ -335,7 +335,7 @@ final class McPathWorld implements PathWorld {
         float perState = stateBreak.getFloat(st);
         if (perState < 0) {
             float hardness = st.getDestroySpeed(level, mpos.set(x, y, z));
-            if (hardness < 0 || !InventoryHelper.canHarvest(bot, st)) {
+            if (hardness < 0 || !InventoryHelper.canHarvest(bot, st) && !dev.autisnautics.npc.compat.HarnessDrill.supports(bot,st)) {
                 perState = INF;
             } else if (hardness == 0) {
                 perState = 1f;

@@ -65,6 +65,8 @@ public final class Navigator {
     private final GrappleTravel grapple;
     private final PoweredFlight flight;
     private boolean attemptedFlight;
+    @Nullable private HarnessRoute wallRoute;
+    @Nullable private BlockPos lastWall;
     @Nullable private BlockPos lastHarnessLanding;
     private State state = State.IDLE;
     @Nullable private Target target;
@@ -255,6 +257,8 @@ public final class Navigator {
             goalKey = key;
             attemptedFlight = false;
             lastHarnessLanding = null;
+            lastWall = null;
+            wallRoute = null;
             failures = 0;
             partials = 0;
             backedOff = false;
@@ -266,6 +270,7 @@ public final class Navigator {
 
     public void stop() {
         shortcut = null;
+        wallRoute = null;
         if (request != null) BotManager.get().paths.cancel(bot);
         grapple.stop();
         bot.jetpacks.climb(false);
@@ -295,6 +300,34 @@ public final class Navigator {
         waitTicks = 0;
         miner.reset(bot);
         backingOff = false;
+        HarnessRoute pending = wallRoute;
+        wallRoute = null;
+        if (pending!=null) {
+            if (bot.position().distanceTo(Vec3.atBottomCenterOf(pending.approach()))<0.85 && bot.onGround()
+                    && hasHarness() && grapple.traverse(Vec3.atBottomCenterOf(pending.landing()))) {
+                state = State.GRAPPLING;
+                return;
+            }
+        } else if (Math.abs(target.pos().y-bot.getY())>=2 && hasHarness()
+                && dev.autisnautics.npc.compat.HarnessClimb.available(bot)) {
+            HarnessRoute route = HarnessRoute.plan(bot,target);
+            if (route!=null && !route.landing().equals(lastWall)) {
+                lastWall = route.landing();
+                Vec3 start = Vec3.atBottomCenterOf(route.approach());
+                if (bot.position().distanceTo(start)<0.65) {
+                    if (grapple.traverse(Vec3.atBottomCenterOf(route.landing()))) {
+                        state = State.GRAPPLING;
+                        return;
+                    }
+                } else {
+                    wallRoute = route;
+                    backingOff = true;
+                    submit(Target.feet(start,0.45));
+                    state = State.SEARCHING;
+                    return;
+                }
+            }
+        }
         submit(target);
         state = State.SEARCHING;
     }
@@ -309,7 +342,7 @@ public final class Navigator {
         goal = target.goal(level, frame, goalPos);
         BlockPos start = startNode();
         request = BotManager.get().paths.submit(bot, goal, frame, Ships.toWorld(frame, goalPos), start.getX(), start.getY(), start.getZ(),
-            NpcConfig.ALLOW_BREAKING.get() && mayBreak && !scouting, NpcConfig.ALLOW_PLACING.get() && !scouting);
+            NpcConfig.ALLOW_BREAKING.get() && mayBreak && !scouting && wallRoute==null, NpcConfig.ALLOW_PLACING.get() && !scouting && wallRoute==null);
         sinceSearch = 0;
     }
 

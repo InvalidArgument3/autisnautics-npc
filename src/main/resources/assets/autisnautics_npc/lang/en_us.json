@@ -129,6 +129,8 @@
   "autisnautics_npc.msg.tool_for": "a tool for %s",
   "autisnautics_npc.msg.got_tool": "I have %s now.",
   "autisnautics_npc.msg.crafted": "Done: made %s %s.",
+  "autisnautics_npc.msg.preparing": "I can't finish %s. I'll prepare the materials I can.",
+  "autisnautics_npc.msg.processing_inputs": "Item inputs for the blocked steps include %s.",
   "autisnautics_npc.msg.craft_fetch": "For %s I need to fetch: %s.",
   "autisnautics_npc.msg.craft_missing": "I can't make %s. Missing: %s.",
   "autisnautics_npc.msg.missing_far": "%s (comes from %s; not enough within %s blocks)",

@@ -412,7 +412,7 @@ final class FarmWork {
             BlockPos inside = plot.offset((plot.getX() & 15) < 8 ? 1 : -1, 0, (plot.getZ() & 15) < 8 ? 1 : -1);
             if (walk(Vec3.atBottomCenterOf(inside), plot.asLong() ^ 42L, 1)) return null;
         }
-        nav.stop();
+        if (!miner.drilling(plot)) nav.stop();
         if (rice && s.is(Blocks.WATER)) {
             if (!select(seed(item))) return missing("I need rice to plant.");
             if (!Protection.canPlace(bot,plot) || !Protection.canUse(bot,plot.below())

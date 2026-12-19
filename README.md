@@ -26,6 +26,18 @@ Staff from a gold ingot above two sticks, or use `/npc stay all`,
 your allies and `/npc dismiss <name>` to dismiss one. Owners can command
 their own allies; server operators can also command named allies.
 
+### Private bot messages
+
+Task updates, replies and respawn notices appear as incoming whispers for the bot's online owner. Bot deaths also go privately to the owner when death messages are enabled. Messages are dropped if the owner is offline. A player's own `@BotName` messages typed in public chat remain public.
+
+### Inventory and processing
+
+The bot menu separates equipment, accessories, bot storage and your own inventory. Hover over a slot to see its role, even when it is empty. Install matching builds on the client and server so both sides agree on accessory slots.
+
+If a craft order needs a machine the bot cannot operate, the bot can still gather and make materials for that step. This works partway through a recipe too. For a Create rotation speed controller, the bot can prepare the brass casing and the parts for the precision mechanism. Each assembly attempt needs one golden sheet, five cogwheels, five large cogwheels and five iron nuggets.
+
+The bot whispers what still needs work and keeps the prepared items. Complete the machine step, give the result to the bot and repeat the order. Counts cover recipe item inputs the bot can identify. Check the machine recipe for fluids, special tools and additional attempts if the output is random.
+
 ## Farm orders
 
 Start a bot at the farm. Substitute its name for Cora.
@@ -49,7 +61,7 @@ Use `/npc autoequip Cora true` to let Cora fill empty wearable slots while follo
 - `/npc unequip Cora` returns removable gear to the main inventory. When full, it tries to put single items into an accessible pack that accepts them. Backpacks and belts themselves require a free inventory slot. Add an item ID to remove just that type.
 - `/npc stow Cora` and `/npc unstow Cora` move items into and out of worn or carried backpacks. Add an item ID to limit the transfer.
 - Use `/npc recover Cora` beside Cora’s own Corpse or Quark Totem of Holding. She needs a clear view and interaction range. For a totem she also needs a free inventory slot or an empty hand. This command does not locate distant remains.
-- Give the bot an Adventurer's Harness. When it lacks power for a movement, the bot can load one plain coal or charcoal from its inventory or a compatible pack. It skips customized fuel and checks that one item can cover the immediate cost before loading it. Preload the harness if you want to reserve carried coal for crafting. With grapples enabled it can try nearby climbs, rope swings, quick pulls and charged single-hook launches when walking fails or takes a long detour. It needs a suitable hold and landing. For a swing, provide a solid overhead anchor near the midpoint of a clear gap. The bot considers landing targets 6 to 12 blocks away at roughly the same height. The harness swing setting must also be enabled. Passive artifacts use the equipped item's normal behavior. Some active items require client controls the bot does not implement.
+- Give the bot an Adventurer's Harness. Every 20 game ticks while awake, the bot checks its fuel reserve. Below 800 power, it tries to load one plain coal or charcoal from inventory or a compatible pack. It skips customized fuel. Keep crafting fuel in separate storage if you need to reserve it. With grapple travel enabled, a powered harness looks for a vertical route before the ordinary ground search. The bot can approach a cliff, climb up or down using its legs, then plan again from the landing. It can also use rope swings, quick pulls and charged single-hook launches. It needs a suitable hold and landing. For a swing, provide a solid overhead anchor near the midpoint of a clear gap. The bot considers landing targets 6 to 12 blocks away at roughly the same height. The harness swing setting must also be enabled. Passive artifacts use the equipped item's normal behavior. Some active items require client controls the bot does not implement.
 - Before starting a tower or bridge on ordinary terrain, a bot wearing the harness tries to climb, swing or grapple to the next solid landing. Keep grapple travel enabled and supply fuel. When the harness cannot make the crossing, the bot can still use scaffolding if block placement is allowed. High gathering targets also get a navigation attempt before the bot goes looking for dirt.
 
 ### Cobblemon
@@ -94,11 +106,13 @@ Equip the harness before using its tool slot and twelve block slots. The bot tri
 
 ### Adventurer's Harness mining
 
-Equip the harness and supply coal or charcoal. Use a normal gathering order such as `/npc gather Cora minecraft:iron_ore 24 1` to collect one block within a 24-block radius. The bot walks within normal interaction distance, then asks the harness to drill one target at a time. The harness chooses between its built-in tools and the Mining Item slot. Stow a suitable pickaxe if the built-in tools are disabled or too weak. An unpowered harness leaves ordinary tool gathering available.
+Equip the harness and supply coal or charcoal. For example, `/npc gather Cora minecraft:iron_ore 24 12` requests twelve iron ore blocks within 24 blocks of the order location. The bot automatically selects rectangular groups of matching blocks within arm reach. It can split a deposit into several selections to respect the remaining count, visibility rules, claim permissions and harness tier. Adjacent blocks of another type stay out of the selection.
 
-Changing orders cancels a pending drill job. The bot does not select a whole cuboid or drill intervening blocks with the harness.
+The harness chooses between built-in tools and the Mining Item slot. Stow a suitable pickaxe if the built-in tools are disabled or too weak. Movement, construction, farming and recipe jobs can use the drill for individual blocks. The bot keeps interactions like picking fruit separate and falls back to conventional tools when the harness is unavailable. A new order cancels pending drilling.
 
+For ore on a cliff, the bot looks for a clear approach beside a solid wall and checks that it can afford the trip back. It can plant its legs, mine a group while attached and lower itself to the approach. Keep grapple travel enabled. A new order stops the drill and lets the bot descend before continuing. Supply fuel in advance for remote trips. The reserve check uses carried fuel and does not launch a separate coal-gathering job.
 
+### Warrior harness combat
 
 Equip a Warrior harness with hostile targeting selected. Run `/npc toggle Cora adventurers_harness:netherite_warrior_harness` to turn combat mode on or off. For a Diamond, Thaumaturge or Psi Warrior harness use its exact item ID. The arms defend the wearer against nearby attackers under the harness mod's targeting rules. The mod handles weapon wear and energy costs. Use `/npc harnessweapon Cora minecraft:iron_sword` to load one compatible melee weapon from inventory or a pack. Use `/npc harnessweapon Cora` with a free inventory slot to unload it before changing weapons. With `/npc autoequip Cora true`, enabling combat mode also tries to fill an empty weapon slot with the second strongest usable sword by attack damage. Cora reserves the strongest sword for hand combat and skips nearly broken swords. The toggle refuses to enable unrestricted targeting and leaves the existing targeting setting alone.
 

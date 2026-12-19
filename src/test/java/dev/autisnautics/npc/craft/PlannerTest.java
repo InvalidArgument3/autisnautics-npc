@@ -18,6 +18,47 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlannerTest {
     @Test
+    void preparesIntermediateInputsAndIndependentSiblings() {
+        var b=vanilla();
+        b.recipeInfo("mix","create:mixing",null,"blend",2,0,slots("stick",3,"iron_ingot",1));
+        b.recipe("mid",Station.HAND,"part",1,0,slots("blend",1,"cobblestone",1));
+        b.recipe("end",Station.HAND,"device",1,0,slots("part",1,"birch_planks",1));
+        var w=new World(b.build()).forest().has("wooden_pickaxe",1).has("iron_ingot",2)
+                .has("birch_log",3).has("stick",2);
+        w.held.add("wooden_pickaxe");
+        var p=w.prepare("device",3);
+        assertEquals(Plan.Status.PREPARING,p.status(),p.toString());
+        assertTrue(p.materials().contains(new Plan.Material("stick",6)),p.toString());
+        assertTrue(p.materials().contains(new Plan.Material("iron_ingot",2)));
+        assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Gather g && g.item().equals("cobblestone") && g.count()==3));
+        assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Craft c && c.item().equals("stick") && c.times()==1));
+        assertTrue(p.steps().stream().noneMatch(s -> s instanceof Plan.Craft c && Set.of("device","part","blend").contains(c.item())));
+    }
+
+    @Test
+    void unavailablePressPreparesOnlyWhatIsMissing() {
+        var b=vanilla();
+        b.recipeInfo("press","create:pressing",Station.PRESS,"plate",1,0,slots("oak_planks",3));
+        var w=new World(b.build()).forest().has("oak_planks",2);
+        var p=w.prepare("plate",2);
+        assertEquals(Plan.Status.PREPARING,p.status());
+        assertEquals(2,p.steps().size(),p.toString());
+        assertEquals(1,((Plan.Gather)p.steps().getFirst()).count());
+        assertEquals("oak_planks",((Plan.Craft)p.steps().getLast()).item());
+        assertTrue(w.has("oak_planks",6).prepare("plate",2).steps().isEmpty());
+    }
+
+    @Test
+    void machineCycleNeverProducesImaginaryParts() {
+        var b=vanilla();
+        b.recipeInfo("first","example:machine",null,"a",1,0,slots("b",1));
+        b.recipeInfo("second","example:machine",null,"b",1,0,slots("a",1));
+        var p=new World(b.build()).prepare("a",1);
+        assertFalse(p.ok());
+        assertTrue(p.steps().isEmpty());
+    }
+
+    @Test
     void pressOnlyWhenItSavesMaterialAndIsAvailable() {
         var b = vanilla();
         b.recipe("batch", Station.TABLE, "sheet", 3, 0, slots("iron_ingot", 3));
@@ -106,6 +147,14 @@ class PlannerTest {
 
         World forest() {
             return ore("oak_log", 60, 6, null, "oak_log").ore("cobblestone", 100000, 6, WOOD_UP, "stone");
+        }
+
+        Plan prepare(String goal,int n) {
+            var s=new Int2IntOpenHashMap();
+            stock.forEach((k,v)->s.put(book.id(k),v.intValue()));
+            var h=new IntOpenHashSet();
+            held.forEach(t->h.add(book.id(t)));
+            return Planner.withPreparation(new Planner.Request(book,new int[]{book.id(goal)},n,s,h,sources,tools,near,banned,5_000_000),Set.of());
         }
 
         Plan plan(String goal, int n) {

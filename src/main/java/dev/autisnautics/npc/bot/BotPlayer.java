@@ -207,6 +207,8 @@ public final class BotPlayer extends ServerPlayer {
         }
         Metrics m = BotManager.get().metrics;
         if ((tickCount + getId()) % 10 == 0) far = isFar();
+        // Distant idle bots skip brain updates but still need their fuel reserve.
+        if (tickCount % 20 == 0) dev.autisnautics.npc.compat.HarnessFuel.maintain(this);
         int rest = far && idle() ? NpcConfig.FAR_IDLE_INTERVAL.get() : 1;
         m.botTick(far);
         if (tickCount % rest != 0) return; // by its own clock, so that what happens every 20 ticks still does

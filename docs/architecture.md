@@ -192,7 +192,7 @@ A ship's blocks live in a far-away *plot* of the same level, and its pose maps p
 Used when there is no walkable path, or when it is much quicker (`useGrapples`). `GrappleTravel` picks an anchor by ray casts, at most once a second, and steers in the air.
 
 - **Yo Hooks**: the cable hauls the bot in. It needs something to hook at least one block above the landing. Range depends on the hook's tier (iron 12, diamond 21 blocks). Too close under a cliff, the bot backs off first.
-- **Adventurer's Harness** supports quick pulls, charged launches, climbing and single-anchor swings. GrappleTravel looks for a midpoint hold above an open gap. HarnessSwing reads the server's live anchor and uses GrappleRope for reeling, steering and constraining the wearer. The bot estimates its landing from velocity and releases in flight. Changing orders releases its hook.
+- **Adventurer's Harness** supports quick pulls, charged launches, vertical routing and single-anchor swings. HarnessRoute checks three lanes toward an elevated or lower goal up to 32 blocks ahead for a clear wall face and supported landing. Each traverse is limited to 24 vertical blocks. The approach search disables digging and scaffolding. HarnessClimb drives the legs across the lip and checks fuel before descending. A failed approach returns to normal navigation. GrappleTravel looks for a midpoint hold above an open gap. HarnessSwing reads the server's live anchor and uses GrappleRope for reeling, steering and constraining the wearer. The bot estimates its landing from velocity and releases in flight. Changing orders releases its hook.
 
 Both go through reflection, so neither mod is a dependency.
 
@@ -355,3 +355,15 @@ Run `./gradlew test jar runGameTestServer` with Java 21. The integration tests b
 ## AE2 Pattern Access Terminal
 
 The installpattern order persists the provider position separately from the optional terminal position and face. PatternEncoder resolves the provider in the open AE2 menu and targets an empty slot by its tracker ID. This avoids routing by provider icon when multiple providers share an icon. The patternAccessTerminal test reloads the order, installs the pattern, crafts a diamond block on the grid and checks duplicate handling.
+
+## Harness mining
+
+The shared Miner starts native single-block drill jobs before ordinary digging. Gatherer expands matching faces into dense cuboids for explicit gather orders, bounded by the equipped tier, reach, remaining order count and a 256-block batch limit. Separate batches handle irregular deposits. BlockFinder checks visibility and radius. HarnessDrill tracks the original states and the native job identity. Each break event checks the live job, permissions and tool. Progress counts confirmed removals. Changing orders releases the job.
+
+## Cliff work and fuel
+
+CliffWork chooses a supported approach beside an exposed face. The leg solver runs during ascent, drilling and descent. The attachment is independent of the gather order so cancellation can release the drill without switching the legs off in midair. The planner checks fuel before departure and monitors the return allowance while working. The fuel check uses plain coal and charcoal from the bot's inventory and compatible packs. Ordinary cliff routing and suspended mining are limited to loaded, stationary terrain.
+
+## Partial craft orders
+
+CraftPlanning captures item ingredients for unsupported recipes on the server thread, including the base and repeated stages of Create sequenced assembly. For a missing single craft goal, Planner.withPreparation can run a second search over that snapshot. It chooses one recipe per blocked step and shares stock across branches. A missing dependency prevents execution of its parent while independent branches can still run. PREPARING carries the executable steps and required materials separately. Crafter can explore for missing resources, then reports the outstanding work privately without counting a machine output as delivered.

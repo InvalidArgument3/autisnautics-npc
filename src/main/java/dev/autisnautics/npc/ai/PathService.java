@@ -225,7 +225,7 @@ public final class PathService {
         }
         Terrain t = snapshots.of(level);
         Job.Route j = new Job.Route(t.id, corridor(r.sx, r.sy, r.sz, r.goalInWorld, t), false, r.goal, r.sx, r.sy, r.sz, NpcConfig.PATH_MAX_NODES.get(),
-            snapshots.toolsOf(bot).id, r.allowBreak, r.allowPlace && InventoryHelper.scaffoldSlot(bot) >= 0, bot.getFoodData().getFoodLevel() > 6, maxFall(bot),
+            snapshots.toolsOf(bot,dev.autisnautics.npc.compat.HarnessDrill.tools(bot)).id, r.allowBreak, r.allowPlace && InventoryHelper.scaffoldSlot(bot) >= 0, bot.getFoodData().getFoodLevel() > 6, maxFall(bot),
             avoid, moves, Protection.active() ? new long[0] : null, Protection.active() ? new boolean[0] : null, null);
         if (Protection.active()) {
             LongOpenHashSet chunks = new LongOpenHashSet();

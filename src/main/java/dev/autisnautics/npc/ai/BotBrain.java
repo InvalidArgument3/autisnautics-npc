@@ -37,6 +37,7 @@ public final class BotBrain {
 
     private final BotPlayer bot;
     @javax.annotation.Nullable public dev.autisnautics.npc.compat.HarnessDrill activeDrill;
+    final CliffWork cliff = new CliffWork();
     public final Miner miner = new Miner();
     public final Navigator nav;
     public final Combat combat;
@@ -191,6 +192,8 @@ public final class BotBrain {
     }
 
     public void onDeath() {
+        cliff.stop(bot);
+        if (activeDrill != null) activeDrill.stop(bot);
         fishing.reset();
         combat.reset();
         nav.stop();
@@ -246,6 +249,7 @@ public final class BotBrain {
     }
 
     public void tick(int elapsed) {
+        miner.releaseFinished(bot);
         ticks++;
         bot.xxa = 0;
         bot.zza = 0;
@@ -253,6 +257,7 @@ public final class BotBrain {
         bot.setShiftKeyDown(false);
         bot.setSprinting(false);
 
+        if (cliff.tick(bot)) return;
         nav.closeDoors();
         boolean battling = training.tick(bot);
         activeTarget = null;

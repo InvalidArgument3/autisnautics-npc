@@ -222,7 +222,9 @@ public final class Crafter {
                 asked = null;
                 LOG.info("[autisnautics_npc] <{}> plan for {} x{}: {} in {} us {}", bot.record.name, o.blocks, o.count - o.progress, plan.status(), plan.micros(),
                     plan.ok() ? plan.steps() : plan.missing());
-                if (!plan.ok()) {
+                if (plan.status()==Plan.Status.PREPARING) {
+                    if (!announced) brain.say(Component.translatable("autisnautics_npc.msg.preparing",goalName(o)));
+                } else if (!plan.ok()) {
                     if (plan.status() == Plan.Status.MISSING && !plan.missing().isEmpty() && !mineExhausted
                             && plan.missing().stream().allMatch(m -> m.why() == Plan.Why.NOT_NEARBY)
                             && search.allowed(o)) {
@@ -241,6 +243,22 @@ public final class Crafter {
             }
             case RUN -> {
                 if (step >= plan.steps().size()) {
+                    if (plan.status()==Plan.Status.PREPARING) {
+                        if (!mineExhausted && search.allowed(o)) {
+                            for (var m:plan.missing()) if (m.why()==Plan.Why.NOT_NEARBY && !m.from().isEmpty()) {
+                                explore(o,item(m.item()),m.count(),String.join(";",m.from()));
+                                return;
+                            }
+                        }
+                        var msg=explain(o,plan).copy();
+                        if (!plan.materials().isEmpty()) {
+                            var inputs=plan.materials().stream().<Component>map(m ->
+                                Component.literal(m.count()+" ").append(name(m.item()))).toList();
+                            msg.append(" ").append(Component.translatable("autisnautics_npc.msg.processing_inputs",list(inputs)));
+                        }
+                        conclude(msg,false);
+                        return;
+                    }
                     inventoryProgress(o);
                     phase = Phase.SURVEY; // counts as done there, or goes on if something was lost on the way
                     if (o.progress < o.count && ++replans > MAX_REPLANS) conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
@@ -387,7 +405,7 @@ public final class Crafter {
                 continue;
             }
             BlockState st = bot.level().getBlockState(p);
-            boolean leave = CraftPlanning.station(st) == null || !InventoryHelper.canHarvest(bot, st)
+            boolean leave = CraftPlanning.station(st) == null || (!InventoryHelper.canHarvest(bot, st) && !dev.autisnautics.npc.compat.HarnessDrill.supports(bot,st))
                 || InventoryHelper.isFull(bot) && !Packs.stowExtra(bot);
             if (!leave) {
                 Clicks.close(bot);

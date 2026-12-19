@@ -25,14 +25,21 @@ public final class Miner {
     @Nullable private BlockPos pos;
     @Nullable private BlockState state;
     private float progress;
-    private boolean started, failed;
+    private boolean started, failed, drilling;
+    private final dev.autisnautics.npc.compat.HarnessDrill drill = new dev.autisnautics.npc.compat.HarnessDrill();
+
+    boolean drilling(BlockPos at) { return drilling && at.equals(pos); }
+
+    void releaseFinished(BotPlayer bot) {
+        if (drilling && !drill.running(bot)) reset(bot);
+    }
     private int ticks;
     private ItemStack held = ItemStack.EMPTY;
     private String reason = "";
     private int reasonUntil;
 
     @Nullable public Vec3 debugTarget(BotPlayer bot) {
-        return started && pos != null ? Ships.toWorld(bot.level(), Vec3.atCenterOf(pos)) : null;
+        return busy() && pos != null ? Ships.toWorld(bot.level(), Vec3.atCenterOf(pos)) : null;
     }
 
     public String debugReason(BotPlayer bot) {
@@ -88,7 +95,7 @@ public final class Miner {
 
     /** In the middle of breaking a block. */
     public boolean busy() {
-        return started;
+        return started || drilling;
     }
 
     public boolean failed() {
@@ -96,6 +103,8 @@ public final class Miner {
     }
 
     public void reset(BotPlayer bot) {
+        drill.stop(bot);
+        drilling = false;
         if (started && pos != null) {
             bot.gameMode.handleBlockBreakAction(pos, Action.ABORT_DESTROY_BLOCK, Direction.UP, bot.level().getMaxBuildHeight(), 0);
         }
@@ -126,11 +135,16 @@ public final class Miner {
             state = st;
         }
         if (failed) return false;
-        if (!bot.canInteractWithBlock(target, 0.5)) {
-            failed = true;
+        if (!bot.canInteractWithBlock(target, 0.5)) return refuse(bot,"out of reach");
+        if (st.getDestroySpeed(level, target) < 0) return refuse(bot, "unbreakable");
+        if (drilling) {
+            if (++ticks > GIVE_UP_TICKS+40 || !drill.running(bot)) return refuse(bot,"drill stopped");
             return false;
         }
-        if (st.getDestroySpeed(level, target) < 0) return refuse(bot, "unbreakable");
+        if (!started && drill.start(bot,target,st,allowed)) {
+            drilling = true;
+            return false;
+        }
         if (started && !ItemStack.isSameItemSameComponents(held, bot.getMainHandItem()))
             return refuse(bot, "mining tool changed");
         if (!started) {

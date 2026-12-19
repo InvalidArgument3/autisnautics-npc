@@ -77,9 +77,65 @@ public final class Gatherer {
 
     private final HarnessDrill drill = new HarnessDrill();
     private BlockState drilling;
-    private int drillStart;
+    private int drillStart, batchLimit = 1, batchMined;
+
+    private BlockPos cliffBase;
+    private boolean triedCliff;
+
+    void abortCliff() {
+        stopDrill();
+        phase=Phase.FIND;
+        if (current!=null) finder.blacklist.add(current.asLong());
+    }
+
+    private boolean inReach(BlockPos at, double margin) {
+        if (bot.canInteractWithBlock(at,margin)) return true;
+        if (!bot.level().isLoaded(at) || Ships.at(bot.level(),at)!=null) return false;
+        int reach = HarnessDrill.range(bot);
+        return reach>0 && bot.getEyePosition().closerThan(Vec3.atCenterOf(at),reach)
+                && HarnessDrill.supports(bot,bot.level().getBlockState(at)) && inTheWay(bot.serverLevel(),at)==null;
+    }
+
+    // Expand by whole faces. A cuboid containing even one ineligible cell is never submitted.
+    private boolean startDrill(BlockPos target, BlockState state) {
+        if (batchLimit <= 1 || state.hasBlockEntity() || Ships.at(bot.level(),target)!=null
+                || !HarnessDrill.supports(bot,state) || generatorOutput(bot.serverLevel(),target,state))
+            return drill.start(bot,target,state);
+        int side = HarnessDrill.span(bot), reach = HarnessDrill.range(bot);
+        BlockPos lo = target, hi = target;
+        int count = 1;
+        var level = bot.serverLevel();
+        if (!mayClear(level,target) || target.equals(bot.blockPosition().below()))
+            return drill.start(bot,target,state);
+        var directions = java.util.EnumSet.allOf(Direction.class);
+        while (!directions.isEmpty() && count < batchLimit) {
+            for (var it = directions.iterator(); it.hasNext();) {
+                Direction d = it.next();
+                boolean positive = d.getAxisDirection()==Direction.AxisDirection.POSITIVE;
+                BlockPos a = positive ? lo : lo.relative(d), b = positive ? hi.relative(d) : hi;
+                int dx=b.getX()-a.getX()+1, dy=b.getY()-a.getY()+1, dz=b.getZ()-a.getZ()+1;
+                int volume=dx*dy*dz;
+                if (dx>side || dy>side || dz>side || volume>batchLimit) { it.remove(); continue; }
+                boolean ok = true;
+                for (BlockPos p : BlockPos.betweenClosed(a,b)) {
+                    if (p.getX()>=lo.getX() && p.getX()<=hi.getX() && p.getY()>=lo.getY()
+                            && p.getY()<=hi.getY() && p.getZ()>=lo.getZ() && p.getZ()<=hi.getZ()) continue;
+                    if (brain.cliff.working(this) && p.getY()<target.getY()) { ok=false; break; }
+                    if (!level.isLoaded(p) || !bot.getEyePosition().closerThan(Vec3.atCenterOf(p),reach)
+                            || p.equals(bot.blockPosition().below()) || level.getBlockState(p)!=state
+                            || !finder.eligibleNeighbor(p,state) || !mayClear(level,p)) { ok=false; break; }
+                }
+                if (!ok) { it.remove(); continue; }
+                lo=a;
+                hi=b;
+                count=volume;
+            }
+        }
+        return count>1 ? drill.start(bot,lo,hi) : drill.start(bot,target,state);
+    }
 
     private void stopDrill() {
+        brain.cliff.recall(this);
         drill.stop(bot);
         drilling = null;
     }
@@ -89,6 +145,8 @@ public final class Gatherer {
         mineExhausted = false;
         deferredScaffolds = 0;
         climbNeed = 0;
+        cliffBase = null;
+        triedCliff = false;
         if (climb != null) climb.reset();
         phase = Phase.FIND;
         current = null;
@@ -149,6 +207,7 @@ public final class Gatherer {
 
     /** The gather order. */
     public void tick(Order o) {
+        batchLimit = o.count>0 ? Math.min(256,o.count-o.progress) : 256;
         int before = mined;
         Result r = work(o.blocks, o.pos, o.radius, BlockFinder.Mode.ORDER, () -> o.count > 0 && o.progress >= o.count);
         o.progress += mined - before;
@@ -258,6 +317,8 @@ public final class Gatherer {
                 }
             }
             phase = Phase.GOTO;
+            cliffBase = null;
+            triedCliff = false;
             detourTicks = 0;
             divesBefore = brain.dives();
             deferredScaffolds = 0;
@@ -305,10 +366,33 @@ public final class Gatherer {
                     if (detourTicks > 0) nav.stop();
                     detourTicks = 0;
                 }
-                if (bot.canInteractWithBlock(current, -0.5) && bot.onGround()) {
+                if (bot.onGround() && inReach(current,-0.5)) {
                     nav.stop();
                     startMining();
                     break;
+                }
+                if (!triedCliff && current.getY()-bot.getBlockY()>=4 && nav.hasHarness()
+                        && HarnessDrill.supports(bot,level.getBlockState(current))) {
+                    if (cliffBase==null) cliffBase=CliffWork.approach(bot,current);
+                    if (cliffBase!=null) {
+                        Vec3 base=Vec3.atBottomCenterOf(cliffBase);
+                        if (bot.onGround() && bot.position().distanceTo(base)<0.8) {
+                            nav.stop();
+                            triedCliff=true;
+                            if (brain.cliff.start(bot,this,cliffBase,current)) {
+                                startMining();
+                                break;
+                            }
+                        } else {
+                            var state=nav.scoutTo(Target.feet(base,0.5),current.asLong() ^ 0x43524946L);
+                            if (state!=Navigator.State.FAILED && state!=Navigator.State.ARRIVED) {
+                                nav.tick();
+                                break;
+                            }
+                            nav.stop();
+                        }
+                    }
+                    triedCliff=true;
                 }
                 if (nav.shortcut(current)) return Result.RUNNING;
                 Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(current), 3.5), current.asLong());
@@ -333,17 +417,23 @@ public final class Gatherer {
                 // The harness breaks blocks on its own player tick, between brain updates.
                 if (drilling != null) {
                     BlockState original = drilling;
-                    if (level.isLoaded(current) && level.getBlockState(current).isAir()) {
-                        stopDrill();
-                        collect(level, original);
-                        break;
+                    int completed = drill.completed(bot);
+                    if (completed>0) {
+                        mined += completed;
+                        batchMined += completed;
+                        drillStart = bot.tickCount;
                     }
-                    if (level.isLoaded(current) && level.getBlockState(current)==original
-                            && Protection.canBreak(bot,current) && bot.canInteractWithBlock(current,0.5)
-                            && bot.tickCount-drillStart < 640 && drill.running(bot)) break;
+                    if (drill.size()>0 && level.isLoaded(current) && bot.tickCount-drillStart < 640
+                            && drill.running(bot) && !InventoryHelper.isFull(bot) && drill.refuel(bot)) break;
                     stopDrill();
-                    if (!bot.canInteractWithBlock(current,0.5)) phase = Phase.GOTO;
+                    if (batchMined>0) collect(level,original);
+                    else if (!bot.canInteractWithBlock(current,0.5)) phase = Phase.GOTO;
                     else giveUpOn(current);
+                    break;
+                }
+                if (brain.cliff.working(this) && (!level.isLoaded(current) || !predicate.test(level.getBlockState(current))
+                        || !HarnessDrill.supports(bot,level.getBlockState(current)) || !inReach(current,0.5))) {
+                    abortCliff();
                     break;
                 }
                 if (!level.isLoaded(current) || !Protection.canBreak(bot, current)) {
@@ -358,7 +448,7 @@ public final class Gatherer {
                 }
                 // Combat can move a worker away between mining ticks. A distant
                 // block is still a valid target and must not be blacklisted.
-                if (!bot.canInteractWithBlock(current, 0.5)) {
+                if (!inReach(current,0.5)) {
                     miner.reset(bot);
                     clearing = null;
                     phase = Phase.GOTO;
@@ -379,9 +469,14 @@ public final class Gatherer {
                     clearing = first;
                 }
                 BlockPos target = clearing != null ? clearing : current;
-                if (clearing == null && !miner.busy() && drill.start(bot,target,st)) {
+                if (clearing == null && !miner.busy() && startDrill(target,st)) {
+                    batchMined = 0;
                     drilling = st;
                     drillStart = bot.tickCount;
+                    break;
+                }
+                if (brain.cliff.working(this)) {
+                    abortCliff();
                     break;
                 }
                 if (miner.tick(bot, target)) {
@@ -389,6 +484,7 @@ public final class Gatherer {
                         clearing = null;
                         break;
                     }
+                    mined++;
                     collect(level, st);
                 } else if (miner.failed()) {
                     miner.reset(bot);
@@ -433,7 +529,6 @@ public final class Gatherer {
     }
 
     private void collect(ServerLevel level, BlockState st) {
-        mined++;
         generator = generatorOutput(level,current,st);
         patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS;
         lastMined = current;

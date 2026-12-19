@@ -196,6 +196,10 @@ final class BlockFinder {
     }
 
     /** The answer may come from another computer, and is taken for a hint only. */
+    boolean eligibleNeighbor(BlockPos p, BlockState st) {
+        return mode == Mode.ORDER && !blacklist.contains(p.asLong()) && inArea(p) && mayKnow(p,st);
+    }
+
     private boolean inArea(BlockPos p) {
         double dx = p.getX() - anchor.getX(), dy = mode.column ? 0 : p.getY() - anchor.getY(), dz = p.getZ() - anchor.getZ();
         return dx * dx + dy * dy + dz * dz <= (double) radius * radius;

@@ -13,10 +13,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
-/** One native click per requested block. Only release a job started by this gatherer. */
+/** Native single-block and rectangular jobs. Only release jobs owned by this instance. */
 public final class HarnessDrill {
     private static final String NAME = "Harness mining";
-    private static Method tier, builtIns, find, tool, peek, setMode, click, flag, number;
+    private static Method select, selection, reach, tier, builtIns, find, tool, peek, setMode, click, flag, number;
     private static Field job, mode;
     private static Object enabled, builtin, cost;
     private static boolean ready;
@@ -40,6 +40,9 @@ public final class HarnessDrill {
         enabled = config.getField("MINING_ENABLED").get(null);
         builtin = config.getField("MINING_BUILT_IN_TOOLS").get(null);
         cost = config.getField("COST_MINING").get(null);
+        select = mining.getMethod("select",ServerPlayer.class,BlockPos.class,BlockPos.class);
+        selection = worn.getMethod("selection",LivingEntity.class);
+        reach = worn.getMethod("reach",LivingEntity.class);
         ready = true;
     }
 
@@ -74,33 +77,75 @@ public final class HarnessDrill {
     }
 
     private Object owned;
-    private BlockPos block;
-    private BlockState original;
+    private final java.util.Map<BlockPos,BlockState> targets = new java.util.HashMap<>();
+    private final java.util.Set<BlockPos> breaking = new java.util.HashSet<>();
+
+    public static int span(BotPlayer bot) {
+        return ready ? Compat.attempt(NAME,1,() -> (int)selection.invoke(null,bot)) : 1;
+    }
+
+    public static int range(BotPlayer bot) {
+        return ready && HarnessClimb.equipped(bot) ? Compat.attempt(NAME,0,() -> (int)reach.invoke(null,bot)) : 0;
+    }
+
+    public int size() { return targets.size(); }
+
+    // Break events run before removal. Credit only approved positions actually cleared.
+    public int completed(BotPlayer bot) {
+        int count = 0;
+        for (var it = breaking.iterator(); it.hasNext();) {
+            BlockPos pos = it.next();
+            if (bot.level().isLoaded(pos) && bot.level().getBlockState(pos).isAir()) {
+                targets.remove(pos);
+                count++;
+            }
+            it.remove();
+        }
+        return count;
+    }
 
     public boolean permits(BotPlayer bot, BlockPos pos, BlockState state) {
-        return pos.equals(block) && state == original && running(bot)
-            && Protection.canBreak(bot,pos) && supports(bot,state);
+        if (targets.get(pos)!=state || !running(bot) || !Protection.canBreak(bot,pos)
+                || !supports(bot,state)) return false;
+        breaking.add(pos.immutable());
+        return true;
     }
 
     public boolean start(BotPlayer bot, BlockPos target, BlockState state) {
-        if (!supports(bot,state)) return false;
+        return start(bot,target,state,stack -> true);
+    }
+
+    public boolean start(BotPlayer bot, BlockPos target, BlockState state, java.util.function.Predicate<ItemStack> allowed) {
+        var tools = tools(bot);
+        if (tools.isEmpty() || !tools.stream().allMatch(allowed) || !Protection.canBreak(bot,target)
+                || state.requiresCorrectToolForDrops() && tools.stream().noneMatch(s -> s.isCorrectToolForDrops(state))) return false;
+        return start(bot,target,target);
+    }
+
+    public boolean start(BotPlayer bot, BlockPos target, BlockPos end) {
+        if (!ready || bot.brain.activeDrill!=null) return false;
         return Compat.attempt(NAME,false,() -> {
             Object s = peek.invoke(null,bot);
             if (s != null && (mode.getInt(s)!=0 || job.get(s)!=null)) return false;
             if (!funded(bot,true)) return false;
             try {
                 setMode.invoke(null,bot,1,0);
-                click.invoke(null,bot,target);
+                if (target.equals(end)) click.invoke(null,bot,target);
+                else select.invoke(null,bot,target,end);
                 owned = activeJob(bot);
                 if (owned == null) return false;
-                block = target.immutable();
-                original = state;
+                for (BlockPos p : BlockPos.betweenClosed(target,end))
+                    targets.put(p.immutable(),bot.level().getBlockState(p));
                 bot.brain.activeDrill = this;
                 return true;
             } finally {
                 if (owned == null) setMode.invoke(null,bot,0,0);
             }
         });
+    }
+
+    public boolean refuel(BotPlayer bot) {
+        return owned!=null && Compat.attempt(NAME,false,() -> funded(bot,true));
     }
 
     public boolean running(BotPlayer bot) { return owned != null && owned == activeJob(bot); }
@@ -114,6 +159,8 @@ public final class HarnessDrill {
             return true;
         });
         if (bot.brain.activeDrill == this) bot.brain.activeDrill = null;
+        targets.clear();
+        breaking.clear();
         owned = null;
     }
 }

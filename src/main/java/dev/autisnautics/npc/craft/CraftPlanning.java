@@ -216,7 +216,7 @@ public final class CraftPlanning {
                 st = Station.STONECUTTER;
             if (type == RecipeType.SMITHING && r instanceof dev.autisnautics.npc.mixin.SmithingInputs)
                 st = Station.SMITHING;
-            for (Ingredient in : inputs(r)) {
+            for (Ingredient in : typeId.equals("create:sequenced_assembly") ? assemblyInputs(r) : inputs(r)) {
                 if (in.isEmpty()) continue;
                 slots.add(plainOptions(in));
             }
@@ -263,6 +263,23 @@ public final class CraftPlanning {
         } catch (Exception | LinkageError ignored) { // a custom ingredient that cannot list its items
         }
         return new ArrayList<>(options);
+    }
+
+    // Create exposes the base and the operations separately. The base is used
+    // once, while the deployers' additional inputs repeat on each loop.
+    private static List<Ingredient> assemblyInputs(Recipe<?> recipe) throws ReflectiveOperationException {
+        var result=new ArrayList<Ingredient>();
+        result.add((Ingredient)recipe.getClass().getMethod("getIngredient").invoke(recipe));
+        int loops=(int)recipe.getClass().getMethod("getLoops").invoke(recipe);
+        var sequence=(List<?>)recipe.getClass().getMethod("getSequence").invoke(recipe);
+        var additions=new ArrayList<Ingredient>();
+        for (Object step:sequence) {
+            Object op=step.getClass().getMethod("getAsAssemblyRecipe").invoke(step);
+            op.getClass().getMethod("addAssemblyIngredients",List.class).invoke(op,additions);
+        }
+        if (loops<=0 || loops>1024 || (long)loops*additions.size()>4096) return List.of();
+        for (int i=0;i<loops;i++) result.addAll(additions);
+        return result;
     }
 
     public static List<Ingredient> inputs(Recipe<?> recipe) {
@@ -327,13 +344,14 @@ public final class CraftPlanning {
             Station st = station(s);
             if (st != null && !q.avoid.contains(blockId(s.getBlock()))) near.add(st);
         }
-        Plan p = Planner.plan(new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros),
-            switch (q.dimension) {
+        var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros);
+        Set<String> nativeOres = switch (q.dimension) {
                 case "minecraft:overworld" -> k.overworldOres;
                 case "minecraft:the_nether" -> k.netherOres;
                 default -> Set.of();
-            });
-        return new Plan(p.status(), p.goal(), p.steps(), p.missing(), (System.nanoTime() - t0) / 1000);
+            };
+        Plan p = q.goal.startsWith("@") ? Planner.plan(request,nativeOres) : Planner.withPreparation(request,nativeOres);
+        return new Plan(p.status(), p.goal(), p.steps(), p.missing(), (System.nanoTime() - t0) / 1000,p.materials());
     }
 
     private static String blockId(Block b) {

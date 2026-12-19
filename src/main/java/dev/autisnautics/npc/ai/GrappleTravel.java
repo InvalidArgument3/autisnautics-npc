@@ -57,6 +57,10 @@ final class GrappleTravel {
         return null;
     }
 
+    boolean traverse(Vec3 landing) {
+        return safeCorridor(landing,0) && climb.start(bot,landing);
+    }
+
     /** Shoots if that looks like it gets the bot to the target. */
     boolean start(Vec3 target) {
         if (GrappleTool.TOOLS.isEmpty() || !NpcConfig.USE_GRAPPLES.get() || bot.tickCount < nextTry || !bot.onGround() || bot.isPassenger()) return false;

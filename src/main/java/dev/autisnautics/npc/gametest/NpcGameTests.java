@@ -1239,6 +1239,11 @@ public final class NpcGameTests {
     }
 
     private static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative) {
+        return owner(h,x,y,z,creative,null);
+    }
+
+    private static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative,
+                                      java.util.List<net.minecraft.network.chat.Component> inbox) {
         // Vanilla's deprecated helper skips configuration, so login payloads fail channel validation.
         // Model a matching NeoForge peer while retaining the ordinary server listener and login events.
         MinecraftServer server = h.getLevel().getServer();
@@ -1246,6 +1251,10 @@ public final class NpcGameTests {
         ClientInformation info = ClientInformation.createDefault();
         ServerPlayer p = new ServerPlayer(server, h.getLevel(), profile, info) {
             @Override public boolean isCreative() { return creative; }
+            @Override public void sendSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+                if (inbox!=null && !overlay) inbox.add(message);
+                super.sendSystemMessage(message,overlay);
+            }
         };
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         new EmbeddedChannel(connection);
@@ -1258,6 +1267,40 @@ public final class NpcGameTests {
         dev.autisnautics.npc.compat.NeoOrigins.onLogin(p);
         p.setOnGround(true);
         return p;
+    }
+
+    @GameTest(template = "arena", batch = "npc_private_chat", timeoutTicks = 100)
+    public static void privateBotWhispers(GameTestHelper h) {
+        fill(h,0,0,0,12,0,12,Blocks.STONE);
+        var mine = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        var other = new java.util.ArrayList<net.minecraft.network.chat.Component>();
+        ServerPlayer recipient = owner(h,3,1,3,true,mine);
+        ServerPlayer stranger = owner(h,7,1,3,true,other);
+        BotPlayer bot = spawnFor(h,recipient,5,1,3);
+        h.runAfterDelay(5, () -> {
+            mine.clear();
+            other.clear();
+            String marker = "private-test-" + bot.getId();
+            bot.brain.say(net.minecraft.network.chat.Component.literal(marker));
+            bot.brain.say(net.minecraft.network.chat.Component.literal(marker));
+            h.assertTrue(mine.size()==1 && mine.getFirst().getString().contains(marker)
+                    && mine.getFirst().getString().contains(bot.record.name)
+                    && mine.getFirst().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
+                    && text.getKey().equals("commands.message.display.incoming"),"missing or duplicate whisper "+mine);
+            h.assertTrue(other.isEmpty(),"stranger saw a reply "+other);
+            mine.clear();
+            bot.hurt(bot.damageSources().genericKill(),1000);
+            h.assertTrue(bot.isDeadOrDying(),"test bot survived");
+            h.assertTrue(other.stream().noneMatch(m -> m.getString().contains(bot.record.name)), "public death "+other);
+            if (h.getLevel().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_SHOWDEATHMESSAGES))
+                h.assertTrue(mine.stream().filter(m -> m.getString().contains(bot.record.name)).count()==1,"death notice "+mine);
+            recipient.server.getPlayerList().remove(recipient);
+            other.clear();
+            BotManager.get().tell(bot.record,net.minecraft.network.chat.Component.literal(marker));
+            h.assertTrue(other.isEmpty(),"offline owner message leaked");
+            done(bot,stranger);
+            h.succeed();
+        });
     }
 
     private static BotPlayer spawnFor(GameTestHelper h, ServerPlayer owner, int x, int y, int z) {

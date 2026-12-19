@@ -7,8 +7,19 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-/** Only commit a refill when the movement is attempted. The harness bills the actual action. */
-final class HarnessFuel {
+/** Keep a working reserve. The harness itself bills each action. */
+public final class HarnessFuel {
+    // Half a vanilla coal item. Leave additional fuel in the pack for other tasks.
+    private static final int RESERVE = 800;
+
+    public static void maintain(BotPlayer bot) {
+        if (find==null || bot.containerMenu!=bot.inventoryMenu) return;
+        Compat.attempt("Harness fuel",false,() -> {
+            if (((ItemStack)find.invoke(null,bot)).isEmpty()) return false;
+            return prepare(bot,RESERVE,true);
+        });
+    }
+
     private static Method find, canPay, insert, funded;
 
     static void init() throws ReflectiveOperationException {

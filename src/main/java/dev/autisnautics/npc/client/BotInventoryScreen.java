@@ -39,11 +39,11 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
     public BotInventoryScreen(BotInventoryMenu menu, Inventory playerInventory, Component title) {
         super(menu, playerInventory, title);
         this.imageWidth = BotInventoryMenu.GUI_WIDTH;
-        this.imageHeight = menu.hasSixthRow() ? 226 : 208;
+        this.imageHeight = menu.playerTop() + 81;
         this.titleLabelX = 8;
         this.titleLabelY = 6;
         this.inventoryLabelX = BotInventoryMenu.GRID_X;
-        this.inventoryLabelY = (menu.hasSixthRow() ? 142 : 124) - 11;
+        this.inventoryLabelY = menu.playerTop() - 11;
     }
 
     @Override
@@ -115,7 +115,17 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
-        this.renderTooltip(g, mouseX, mouseY);
+        if (hoveredSlot!=null && menu.getCarried().isEmpty() && !hoveredSlot.hasItem())
+            g.renderTooltip(font,Component.literal(menu.slotLabel(hoveredSlot.index)),mouseX,mouseY);
+        else this.renderTooltip(g, mouseX, mouseY);
+    }
+
+    @Override
+    protected java.util.List<Component> getTooltipFromContainerItem(net.minecraft.world.item.ItemStack stack) {
+        var lines = new java.util.ArrayList<>(super.getTooltipFromContainerItem(stack));
+        if (hoveredSlot!=null) lines.add(Component.literal(menu.slotLabel(hoveredSlot.index))
+                .withStyle(net.minecraft.ChatFormatting.DARK_AQUA));
+        return lines;
     }
 
     @Override
@@ -123,13 +133,10 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
         int x = this.leftPos;
         int y = this.topPos;
 
-        // Main panel from 256x256 sheet; 5-row mode stitches the 6px bottom border from y=220..226.
-        if (this.menu.hasSixthRow()) {
-            g.blit(TEXTURE, x, y, 0, 0, this.imageWidth, 226);
-        } else {
-            g.blit(TEXTURE, x, y, 0, 0, this.imageWidth, 202);
-            g.blit(TEXTURE, x, y + 202, 0, 220, this.imageWidth, 6);
-        }
+        // Extend the plain section of the sheet, keeping its beveled lower edge.
+        g.blit(TEXTURE,x,y,0,0,imageWidth,200);
+        g.blit(TEXTURE,x,y+200,0,160,imageWidth,imageHeight-206);
+        g.blit(TEXTURE,x,y+imageHeight-6,0,220,imageWidth,6);
 
         // Left panel: 3D entity preview clipped to the painted 70x78 frame
         int px1 = x + 8;
@@ -149,12 +156,12 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
         drawBar(g, barX, y + 100, this.menu.getBotHealth() / this.menu.getBotMaxHealth(), 20, 238,
             String.format("HP %.0f/%.0f", this.menu.getBotHealth(), this.menu.getBotMaxHealth()));
         drawBar(g, barX, y + 111, this.menu.getBotArmor() / 20f, 20, 246,
-            "ARM " + this.menu.getBotArmor());
+            "Armor " + this.menu.getBotArmor());
         drawBar(g, barX, y + 122, this.menu.getBotHunger() / 20f, 92, 238,
             "FOOD " + this.menu.getBotHunger());
 
         // Current order readout
-        g.drawString(this.font, "Mode: " + this.menu.getOrderLabel(), barX, y + 133, 0xFF404040, false);
+        g.drawString(font,font.plainSubstrByWidth(menu.getOrderLabel(),70),barX,y+133,0xFF244960,false);
 
         // Slot recesses from (0, 228) in the sheet
         for (Slot slot : this.menu.slots) {
@@ -174,8 +181,16 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
 
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
-        g.drawString(this.font, this.menu.getBotName(), this.titleLabelX, this.titleLabelY, 0xFF404040, false);
-        g.drawString(this.font, this.playerInventoryTitle, this.inventoryLabelX, this.inventoryLabelY, 0xFF404040, false);
+        g.drawString(font,font.plainSubstrByWidth(menu.getBotName().getString(),70),8,6,0xFF303030,false);
+        heading(g,"Equipment",86,6,0xFF344355);
+        heading(g,"Accessories",176,6,0xFF593962);
+        heading(g,"Bot inventory",86,menu.bagTop()-11,0xFF204E60);
+        heading(g,"Your inventory",86,inventoryLabelY,0xFF305438);
+    }
+
+    private void heading(GuiGraphics g,String text,int x,int y,int color) {
+        g.fill(x-1,y,x+1,y+8,color);
+        g.drawString(font,text,x+4,y,color,false);
     }
 
     private static final class TexturedButton extends Button {
