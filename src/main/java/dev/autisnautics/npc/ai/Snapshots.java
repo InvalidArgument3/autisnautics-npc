@@ -416,10 +416,14 @@ public final class Snapshots implements Dispatcher.Supplies {
 
     /** The bot's tools as they are now. What enchantments and effects add is left out. */
     public Tools toolsOf(BotPlayer bot) {
+        return toolsOf(bot, List.of());
+    }
+
+    Tools toolsOf(BotPlayer bot, List<ItemStack> extra) {
         List<Object> key = new ArrayList<>();
         List<ItemStack> stacks = new ArrayList<>();
-        for (int i = 0; i < 36; i++) {
-            ItemStack s = bot.getInventory().getItem(i);
+        for (int i = 0; i < 36 + extra.size(); i++) {
+            ItemStack s = i < 36 ? bot.getInventory().getItem(i) : extra.get(i-36);
             if (s.isEmpty() || s.isStackable() || s.getItem() instanceof net.minecraft.world.item.ArmorItem) continue;
             List<Object> one = Arrays.asList(BuiltInRegistries.ITEM.getId(s.getItem()), s.get(DataComponents.TOOL), InventoryHelper.nearlyBroken(s));
             if (key.contains(one)) continue;

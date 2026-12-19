@@ -34,6 +34,7 @@ public final class Compat {
         if (loaded("ftbteams")) enable("FTB Teams", FtbTeams::init);
         if (loaded("adventurers_harness")) enable("Harness fuel", HarnessFuel::init);
         if (loaded("adventurers_harness")) enable("Harness storage", HarnessStorage::init);
+        if (loaded("adventurers_harness")) enable("Harness mining", HarnessDrill::init);
         if (loaded("adventurers_harness")) enable("Adventurer's Harness", () -> GrappleTool.TOOLS.add(new HarnessGrapple(false)));
         if (loaded("adventurers_harness")) enable("Harness swing", HarnessSwing::init);
         if (loaded("adventurers_harness")) enable("Harness slingshot", () -> GrappleTool.TOOLS.add(new HarnessGrapple(true)));

@@ -1,5 +1,7 @@
 package dev.autisnautics.npc.ai;
 
+import dev.autisnautics.npc.compat.HarnessDrill;
+
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
@@ -69,10 +71,21 @@ public final class Gatherer {
         this.miner = miner;
         this.brain = brain;
         this.finder = new BlockFinder(bot);
+        finder.allowDrill = true;
         this.mine = new Mine(bot, nav, finder);
     }
 
+    private final HarnessDrill drill = new HarnessDrill();
+    private BlockState drilling;
+    private int drillStart;
+
+    private void stopDrill() {
+        drill.stop(bot);
+        drilling = null;
+    }
+
     public void reset() {
+        stopDrill();
         mineExhausted = false;
         climbNeed = 0;
         if (climb != null) climb.reset();
@@ -255,6 +268,7 @@ public final class Gatherer {
     }
 
     private void giveUpOn(BlockPos pos) {
+        stopDrill();
         finder.blacklist.add(pos.asLong());
         nav.stop();
         phase = Phase.FIND;
@@ -305,6 +319,22 @@ public final class Gatherer {
                 nav.tick();
             }
             case MINE -> {
+                // The harness breaks blocks on its own player tick, between brain updates.
+                if (drilling != null) {
+                    BlockState original = drilling;
+                    if (level.isLoaded(current) && level.getBlockState(current).isAir()) {
+                        stopDrill();
+                        collect(level, original);
+                        break;
+                    }
+                    if (level.isLoaded(current) && level.getBlockState(current)==original
+                            && Protection.canBreak(bot,current) && bot.canInteractWithBlock(current,0.5)
+                            && bot.tickCount-drillStart < 640 && drill.running(bot)) break;
+                    stopDrill();
+                    if (!bot.canInteractWithBlock(current,0.5)) phase = Phase.GOTO;
+                    else giveUpOn(current);
+                    break;
+                }
                 if (!level.isLoaded(current) || !Protection.canBreak(bot, current)) {
                     miner.reset(bot);
                     giveUpOn(current);
@@ -323,7 +353,7 @@ public final class Gatherer {
                     phase = Phase.GOTO;
                     break;
                 }
-                if (!InventoryHelper.canHarvest(bot, st)) { // the tool broke
+                if (!finder.harvestable(st)) { // the tool broke
                     miner.reset(bot);
                     miner.note(bot, "lost harvest tool");
                     phase = Phase.FIND;
@@ -338,17 +368,17 @@ public final class Gatherer {
                     clearing = first;
                 }
                 BlockPos target = clearing != null ? clearing : current;
+                if (clearing == null && !miner.busy() && drill.start(bot,target,st)) {
+                    drilling = st;
+                    drillStart = bot.tickCount;
+                    break;
+                }
                 if (miner.tick(bot, target)) {
                     if (target == clearing) {
                         clearing = null;
                         break;
                     }
-                    mined++;
-                    generator = generatorOutput(level,target,st);
-                    patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS; // worth digging after
-                    lastMined = current;
-                    collectTicks = 0;
-                    phase = Phase.COLLECT;
+                    collect(level, st);
                 } else if (miner.failed()) {
                     miner.reset(bot);
                     clearing = null;
@@ -389,6 +419,15 @@ public final class Gatherer {
             default -> { }
         }
         return Result.RUNNING;
+    }
+
+    private void collect(ServerLevel level, BlockState st) {
+        mined++;
+        generator = generatorOutput(level,current,st);
+        patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS;
+        lastMined = current;
+        collectTicks = 0;
+        phase = Phase.COLLECT;
     }
 
     @Nullable private BlockPos clearing; // a block between the eyes and the one to mine

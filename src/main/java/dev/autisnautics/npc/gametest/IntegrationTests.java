@@ -1607,6 +1607,56 @@ public final class IntegrationTests {
         });
     }
 
+    @GameTest(template = "arena", batch = "npc_drill", timeoutTicks = 420)
+    public static void harnessDrill(GameTestHelper h) { drillOre(h,false,false); }
+
+    @GameTest(template = "arena", batch = "npc_drill_cancel", timeoutTicks = 420)
+    public static void cancelHarnessDrill(GameTestHelper h) { drillOre(h,true,false); }
+
+    @GameTest(template = "arena", batch = "npc_drill_slot", timeoutTicks = 420)
+    public static void slottedHarnessDrill(GameTestHelper h) { drillOre(h,false,true); }
+
+    private static void drillOre(GameTestHelper h, boolean cancel, boolean slotted) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("adventurers_harness")) { h.succeed(); return; }
+        for (int x=2;x<9;x++) h.setBlock(x,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var ore = net.minecraft.world.level.block.Blocks.IRON_ORE;
+        h.setBlock(6,1,4,ore);
+        h.setBlock(7,1,4,ore);
+        var pos = h.absolutePos(new net.minecraft.core.BlockPos(6,1,4));
+        var bot = NpcGameTests.spawn(h,4,1,4);
+        var inv = bot.getInventory();
+        inv.clearContent();
+        var harness = stack("adventurers_harness:diamond_harness");
+        inv.add(harness.copy());
+        Wearables.equip(bot,s -> s.is(harness.getItem()));
+        inv.add(new ItemStack(Items.COAL));
+        if (slotted) {
+            inv.add(new ItemStack(Items.NETHERITE_PICKAXE));
+            h.assertTrue(Packs.stow(bot,s -> s.is(Items.NETHERITE_PICKAXE))==1,"load tool slot");
+        }
+        var iron = NpcGameTests.ironDrop(h,pos,bot);
+        h.assertTrue(dev.autisnautics.npc.compat.HarnessDrill.supports(bot,ore.defaultBlockState()),"no drill tools");
+        int[] seen = {-1};
+        var order = dev.autisnautics.npc.ai.Order.gather("minecraft:iron_ore",bot.blockPosition(),6,1);
+        bot.brain.accept(order);
+        h.onEachTick(() -> {
+            if (seen[0]<0 && dev.autisnautics.npc.compat.HarnessDrill.activeJob(bot)!=null) {
+                seen[0] = bot.tickCount;
+                if (cancel) bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(seen[0]>=0 && bot.tickCount-seen[0]>50,"waiting for arm "+bot.brain.debugAction());
+            h.assertTrue(dev.autisnautics.npc.compat.HarnessDrill.activeJob(bot)==null,"arm still active");
+            h.assertTrue(h.getLevel().getBlockState(pos.east()).is(ore),"adjacent ore lost");
+            h.assertTrue(h.getLevel().getBlockState(pos).is(ore)==cancel && inv.countItem(iron)==(cancel?0:1),"ore or loot mismatch "+bot.brain.debugAction());
+            h.assertTrue(bot.record.order!=order && order.progress==(cancel?0:1),"waiting for order completion "+order.progress);
+            if (slotted) h.assertTrue(Packs.contents(bot).stream().anyMatch(s -> s.is(Items.NETHERITE_PICKAXE)
+                && s.getDamageValue()==1),"drill tool wear "+Packs.contents(bot));
+            NpcGameTests.done(bot);
+        });
+    }
+
     @GameTest(template = "arena", batch = "npc_harness_pick", timeoutTicks = 420)
     public static void harnessPickaxe(GameTestHelper h) {
         if (!net.neoforged.fml.ModList.get().isLoaded("adventurers_harness")) { h.succeed(); return; }

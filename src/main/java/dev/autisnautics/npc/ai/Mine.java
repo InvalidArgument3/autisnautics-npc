@@ -40,6 +40,7 @@ final class Mine {
         this.bot = bot;
         this.nav = nav;
         this.finder = new BlockFinder(bot, of.blacklist);
+        finder.allowDrill = of.allowDrill;
     }
 
     void reset() {
@@ -145,7 +146,7 @@ final class Mine {
             failed++;
         }
         if (failed > MAX_FAILED || length >= NpcConfig.MINE_LENGTH.get() || legs > NpcConfig.MINE_LENGTH.get()) return State.EXHAUSTED;
-        if (!InventoryHelper.canHarvest(bot, ore) && !dev.autisnautics.npc.compat.Packs.retrieveTool(bot, ore)) return State.NO_TOOL;
+        if (!finder.harvestable(ore) && !dev.autisnautics.npc.compat.Packs.retrieveTool(bot, ore)) return State.NO_TOOL;
         at = next;
         advance();
         return State.DIGGING;

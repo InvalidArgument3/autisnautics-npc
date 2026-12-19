@@ -1,5 +1,7 @@
 package dev.autisnautics.npc.ai;
 
+import dev.autisnautics.npc.compat.HarnessDrill;
+
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Protection;
@@ -59,6 +61,12 @@ final class BlockFinder {
     @Nullable private BlockState tooHard;
     @Nullable private BlockState hidden;
     private int level;
+
+    boolean allowDrill;
+
+    boolean harvestable(BlockState state) {
+        return InventoryHelper.canHarvest(bot,state) || allowDrill && HarnessDrill.supports(bot,state);
+    }
 
     BlockFinder(BotPlayer bot) {
         this(bot, new LongOpenHashSet());
@@ -133,7 +141,7 @@ final class BlockFinder {
         Arrays.sort(skipped);
         answer = null;
         ask = thinking.dispatcher.ask((sections, chunks, last) -> new Job.Scan(thinking.snapshots.of(level).id, sections, last, thinking.snapshots.kinds(predicate),
-            anchor.getX(), anchor.getY(), anchor.getZ(), radius, from.x, from.y, from.z, thinking.snapshots.toolsOf(bot).id,
+            anchor.getX(), anchor.getY(), anchor.getZ(), radius, from.x, from.y, from.z, thinking.snapshots.toolsOf(bot, allowDrill ? HarnessDrill.tools(bot) : java.util.List.of()).id,
             mode.column, mode.buried, mode.natural, !NpcConfig.MINE_UNSEEN_ORE.get(), mode.toUse, skipped), a -> answer = a, false);
     }
 
@@ -158,7 +166,7 @@ final class BlockFinder {
         for (long at : found.found()) {
             BlockPos p = BlockPos.of(at);
             BlockState st = level.isLoaded(p) ? level.getBlockState(p) : null;
-            if (st != null && inArea(p) && predicate.test(st) && mayKnow(p, st) && (mode.toUse ? Protection.canUse(bot, p) : InventoryHelper.canHarvest(bot, st) && Protection.canBreak(bot, p))) {
+            if (st != null && inArea(p) && predicate.test(st) && mayKnow(p, st) && (mode.toUse ? Protection.canUse(bot, p) : harvestable(st) && Protection.canBreak(bot, p))) {
                 best = p;
                 running = false;
                 return true;
@@ -182,7 +190,7 @@ final class BlockFinder {
             BlockState state = level.getBlockState(p);
             // Leave tree classification and buried deposits to the snapshot worker.
             if (state.is(BlockTags.LOGS) || !predicate.test(state) || !level.isEmptyBlock(p.above())) continue;
-            if (InventoryHelper.canHarvest(bot, state) && Protection.canBreak(bot, p)) return p.immutable();
+            if (harvestable(state) && Protection.canBreak(bot, p)) return p.immutable();
         }
         return null;
     }

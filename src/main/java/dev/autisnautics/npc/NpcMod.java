@@ -102,9 +102,12 @@ public final class NpcMod {
         // Vanilla may finish a delayed STOP on a later tick, after the tool was lost.
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
             (net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) -> {
-                if (e.getPlayer() instanceof BotPlayer bot &&
-                    (e.getState().getDestroySpeed(bot.level(), e.getPos()) < 0 ||
-                        !e.getState().canHarvestBlock(bot.level(), e.getPos(), bot))) {
+                if (!(e.getPlayer() instanceof BotPlayer bot)) return;
+                // The harness applies its own tool to loot and wear, leaving the hand empty.
+                var drill = bot.brain.activeDrill;
+                if (e.getState().getDestroySpeed(bot.level(), e.getPos()) < 0 ||
+                        !(drill == null ? e.getState().canHarvestBlock(bot.level(), e.getPos(), bot)
+                            : drill.permits(bot,e.getPos(),e.getState()))) {
                     e.setCanceled(true);
                     bot.brain.miner.note(bot, "harvest denied");
                 }

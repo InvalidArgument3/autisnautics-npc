@@ -36,6 +36,7 @@ public final class BotBrain {
     private static final int FOLLOW_GIVE_UP = 128;
 
     private final BotPlayer bot;
+    @javax.annotation.Nullable public dev.autisnautics.npc.compat.HarnessDrill activeDrill;
     public final Miner miner = new Miner();
     public final Navigator nav;
     public final Combat combat;

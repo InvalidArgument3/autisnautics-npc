@@ -91,7 +91,13 @@ Bots leave room around Immersive Engineering Tesla coils even when idle and arou
 
 Equip the harness before using its tool slot and twelve block slots. The bot tries other compatible packs first. Use `/npc stow Cora minecraft:iron_pickaxe` to store a pickaxe. A gathering order can retrieve it when needed. Use `/npc unstow Cora minecraft:iron_pickaxe` to retrieve it manually. Category routes such as `#c:ores` can deliver stored blocks. Fuel, tank and weapon slots stay separate.
 
-### Warrior harness combat
+### Adventurer's Harness mining
+
+Equip the harness and supply coal or charcoal. Use a normal gathering order such as `/npc gather Cora minecraft:iron_ore 24 1` to collect one block within a 24-block radius. The bot walks within normal interaction distance, then asks the harness to drill one target at a time. The harness chooses between its built-in tools and the Mining Item slot. Stow a suitable pickaxe if the built-in tools are disabled or too weak. An unpowered harness leaves ordinary tool gathering available.
+
+Changing orders cancels a pending drill job. The bot does not select a whole cuboid or drill intervening blocks with the harness.
+
+
 
 Equip a Warrior harness with hostile targeting selected. Run `/npc toggle Cora adventurers_harness:netherite_warrior_harness` to turn combat mode on or off. For a Diamond, Thaumaturge or Psi Warrior harness use its exact item ID. The arms defend the wearer against nearby attackers under the harness mod's targeting rules. The mod handles weapon wear and energy costs. Use `/npc harnessweapon Cora minecraft:iron_sword` to load one compatible melee weapon from inventory or a pack. Use `/npc harnessweapon Cora` with a free inventory slot to unload it before changing weapons. With `/npc autoequip Cora true`, enabling combat mode also tries to fill an empty weapon slot with the second strongest usable sword by attack damage. Cora reserves the strongest sword for hand combat and skips nearly broken swords. The toggle refuses to enable unrestricted targeting and leaves the existing targeting setting alone.
 
