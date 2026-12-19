@@ -1,6 +1,21 @@
 {
   "replace": false,
   "values": [
+    {"id": "enigmaticlegacyplus:antique_bag", "required": false},
+    {"id": "supplementaries:sack", "required": false},
+    {"id": "supplementaries:quiver", "required": false},
+    {"id": "analogaudio:cassette_bag", "required": false},
+    {"id": "thaumaturge:focus_pouch", "required": false},
+    {"id": "tide:fish_satchel", "required": false},
+    {"id": "quark:seed_pouch", "required": false},
+    {"id": "quark:backpack", "required": false},
+    {"id": "roots:herb_pouch", "required": false},
+    {"id": "roots:component_pouch", "required": false},
+    {"id": "roots:apothecary_pouch", "required": false},
+    {"id": "roots:sylvan_pouch", "required": false},
+    {"id": "roots:wildwood_quiver", "required": false},
+    {"id": "immersiveengineering:toolbox", "required": false},
+    {"id": "toolbelt:belt", "required": false},
     {
       "id": "sophisticatedbackpacks:backpack",
       "required": false

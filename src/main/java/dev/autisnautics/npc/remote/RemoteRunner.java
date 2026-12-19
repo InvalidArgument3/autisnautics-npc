@@ -41,7 +41,10 @@ public final class RemoteRunner implements Runner {
     private final Consumer<String> log;
     private final ConcurrentLinkedQueue<Task> tasks = new ConcurrentLinkedQueue<>();
     private final Semaphore ready = new Semaphore(0);
-    private final Map<Long, Job> open = new ConcurrentHashMap<>();
+    private record OpenJob(Job job, long sentNanos) {}
+    private static final long STALE_OPEN_NANOS = TimeUnit.SECONDS.toNanos(60);
+
+    private final Map<Long, OpenJob> open = new ConcurrentHashMap<>();
     private volatile boolean gone;
     private volatile int threads;
     public volatile long cpuMillis, answered;
@@ -86,7 +89,8 @@ public final class RemoteRunner implements Runner {
         switch ((byte) in.u8()) {
             case Wire.ANSWER -> {
                 long id = in.i64(), nanos = in.i64();
-                Job asked = open.remove(id);
+                OpenJob entry = open.remove(id);
+                Job asked = entry == null ? null : entry.job;
                 Answer a = Wire.answer(in, asked, kinds.size());
                 in.end();
                 if (asked == null) throw new Wire.Malformed("answer to a question that was not asked");
@@ -203,6 +207,8 @@ public final class RemoteRunner implements Runner {
 
     /** Brings what the brain has up to date, and lets it forget what the server has forgotten. */
     private void sweep() throws IOException {
+        long now = System.nanoTime();
+        open.entrySet().removeIf(e -> now - e.getValue().sentNanos > STALE_OPEN_NANOS);
         for (Map.Entry<Integer, Map<Long, Long>> e : sentSections.entrySet()) {
             Terrain t = terrains.apply(e.getKey());
             long[] changed = new long[16], lost = new long[16];
@@ -228,7 +234,7 @@ public final class RemoteRunner implements Runner {
 
     @Override
     public void start(long id, Job job) {
-        open.put(id, job);
+        open.put(id, new OpenJob(job, System.nanoTime()));
         tasks.add(new Task(id, job));
         ready.release();
     }

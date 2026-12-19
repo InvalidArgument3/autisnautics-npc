@@ -1,0 +1,6 @@
+{
+  "name": "Mod Compatibility",
+  "description": "Optional integrations with other mods, how each one changes bot behavior, and what is planned.",
+  "icon": "minecraft:book",
+  "sortnum": 5
+}

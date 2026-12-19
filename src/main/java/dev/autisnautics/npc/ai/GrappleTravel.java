@@ -2,6 +2,8 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.GrappleTool;
+import dev.autisnautics.npc.compat.HarnessClimb;
+import dev.autisnautics.npc.compat.HarnessSwing;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.world.entity.Entity;
@@ -31,8 +33,10 @@ final class GrappleTravel {
     private final BotPlayer bot;
     @Nullable private GrappleTool tool;
     private Vec3 landing = Vec3.ZERO; // native: stays right on a ship that moves
+    private HarnessSwing.Cord cord;
     private boolean attached, flown;
     private int ticks, nextTry;
+    private final HarnessClimb climb = new HarnessClimb();
 
     GrappleTravel(BotPlayer bot) {
         this.bot = bot;
@@ -53,12 +57,25 @@ final class GrappleTravel {
         return null;
     }
 
+    boolean traverse(Vec3 landing) {
+        return safeCorridor(landing,0) && climb.start(bot,landing);
+    }
+
     /** Shoots if that looks like it gets the bot to the target. */
     boolean start(Vec3 target) {
         if (GrappleTool.TOOLS.isEmpty() || !NpcConfig.USE_GRAPPLES.get() || bot.tickCount < nextTry || !bot.onGround() || bot.isPassenger()) return false;
         Vec3 eyes = bot.getEyePosition();
         double dx = target.x - bot.getX(), dz = target.z - bot.getZ(), across = Math.sqrt(dx * dx + dz * dz), rise = target.y - bot.getY();
         if (across < MIN_DISTANCE && rise < MIN_RISE) return false;
+        if (rise >= MIN_RISE && across <= 4 && Ships.under(bot) == null && bot.tickCount >= nextTry) {
+            Vec3 floor = floorUnder(target);
+            if (floor != null && safeCorridor(floor,0) && climb.start(bot, floor)) {
+                nextTry = bot.tickCount + RETRY_TICKS;
+                return true;
+            }
+        }
+        if (across >= 6 && across <= 12 && rise >= -2 && rise <= 0.5 && Ships.under(bot)==null
+                && startSwing(target,eyes)) return true;
         for (GrappleTool t : GrappleTool.TOOLS) {
             if (!t.ready(bot)) continue;
             nextTry = bot.tickCount + RETRY_TICKS;
@@ -66,6 +83,7 @@ final class GrappleTravel {
             Vec3 floor = floorUnder(target);
             if (floor == null) return false;
             Vec3 at = Ships.toWorld(bot.level(), floor);
+            if (t.flingSpeed()<=0 && !safeCorridor(at,2)) continue;
             Vec3 anchor = t.flingSpeed() > 0 ? flingAnchor(t, eyes, at) : haulAnchor(t, eyes, at);
             if (NpcDebug.ON) NpcDebug.log("{} grapple {} to {}: anchor {}", bot.getGameProfile().getName(), t.getClass().getSimpleName(), at, anchor);
             if (anchor == null) continue;
@@ -82,13 +100,59 @@ final class GrappleTravel {
         return false;
     }
 
+    // Allow room above the straight path for the upswing before release.
+    private boolean safeCorridor(Vec3 end,double extraHeight) {
+        Vec3 delta=end.subtract(bot.position());
+        if (delta.lengthSqr()>128*128) return false;
+        var fields=MachineFields.nearby(bot);
+        int steps=Math.max(1,(int)Math.ceil(delta.length()*2));
+        Vec3 step=delta.scale(1.0/steps);
+        var swept=bot.getBoundingBox().expandTowards(step).expandTowards(0,extraHeight,0);
+        for (int i=0;i<steps;i++)
+            if (MachineFields.unsafeVolume(bot,swept.move(step.scale(i)),fields)) return false;
+        return true;
+    }
+
+    private boolean startSwing(Vec3 target, Vec3 eyes) {
+        double range = HarnessSwing.range(bot);
+        if (range < 5) return false;
+        Vec3 floor = floorUnder(target);
+        if (floor==null || !Ships.toWorld(bot.level(),floor).equals(floor)) return false;
+        if (!bot.level().noCollision(bot,bot.getBoundingBox().move(floor.subtract(bot.position())))) return false;
+        Vec3 mid = bot.position().lerp(floor,0.5);
+        if (floorUnder(mid)!=null || ray(eyes,floor.add(0,1,0))!=null) return false;
+        Vec3 hold = ray(mid.add(0,4,0),mid.add(0,12,0));
+        if (hold==null || hold.y-eyes.y<3 || hold.distanceTo(eyes)>range) return false;
+        Vec3 hit = ray(eyes,hold.add(0,0.1,0));
+        if (hit==null || hit.distanceTo(hold)>0.5 || !safeCorridor(floor,3)) return false;
+        Look.at(bot,hold.x,hold.y+0.1,hold.z);
+        cord = HarnessSwing.attach(bot,hit);
+        if (cord==null) return false;
+        nextTry = bot.tickCount + RETRY_TICKS;
+        landing = floor;
+        attached = true;
+        flown = false;
+        ticks = 0;
+        return true;
+    }
+
     /** One tick of the trip. False when it is over, well or badly. */
     boolean tick() {
-        if (tool == null) return false;
+        if (climb.active()) return climb.tick(bot);
+        if (tool == null && cord == null) return false;
         Vec3 at = Ships.toWorld(bot.level(), landing);
-        if (attached) {
+        if (attached && cord!=null) {
+            Look.face(bot,at.x,at.z);
+            Vec3 delta = at.subtract(bot.position());
+            Vec3 v = bot.getDeltaMovement();
+            boolean release = flown && bot.getY() >= at.y && v.y >= 0
+                    && Air.miss(bot.position(),v,at).dot(new Vec3(delta.x,0,delta.z)) <= 0.35;
+            if (release || ticks>=45 || (flown && bot.onGround()) || !cord.step(bot)) {
+                cord.close(bot);
+                attached = false;
+            }
+        } else if (attached) {
             attached = tool.tick(bot, at);
-            if (tool.flingSpeed() > 0) attached = false;
         }
         boolean down = bot.onGround() || bot.isInWater() || bot.onClimbable();
         if (!down) flown = true;
@@ -116,6 +180,9 @@ final class GrappleTravel {
     }
 
     void stop() {
+        climb.stop(bot);
+        if (cord!=null && attached) cord.close(bot);
+        cord = null;
         if (tool != null) tool.release(bot);
         tool = null;
         attached = false;
@@ -126,6 +193,7 @@ final class GrappleTravel {
     private Vec3 floorUnder(Vec3 target) {
         Vec3 from = target.add(0, 0.6, 0);
         BlockHitResult hit = bot.level().clip(new ClipContext(from, from.add(0, -3.5, 0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot));
+        if (hit.getType() == HitResult.Type.BLOCK && Snapshots.isDanger(bot.level().getBlockState(hit.getBlockPos()))) return null;
         return hit.getType() == HitResult.Type.BLOCK && !hit.isInside() ? hit.getLocation() : null;
     }
 
@@ -194,6 +262,7 @@ final class GrappleTravel {
         Vec3 v = anchor.subtract(pos.add(0, bot.getBbHeight() * 0.5, 0)).normalize().scale(speed);
         if (v.y < 0.3) v = new Vec3(v.x, 0.3, v.z);
         double top = pos.y;
+        var fields = MachineFields.nearby(bot);
         // it stands on the ground in the tick it is flung, and ground friction takes its share of the first step
         double drag = Air.DRAG * level.getBlockState(bot.getOnPos()).getBlock().getFriction();
         for (int n = 0; n < 90; n++, drag = Air.DRAG) {
@@ -201,6 +270,7 @@ final class GrappleTravel {
             double off = miss.horizontalDistance();
             if (off > 0.05) v = v.add(miss.scale(Math.min(1, off * 4) * Air.STEER / off));
             Vec3 moved = Entity.collideBoundingBox(bot, v, box, level, List.of());
+            if (MachineFields.unsafeVolume(bot,box.expandTowards(moved),fields)) return Double.MAX_VALUE;
             pos = pos.add(moved);
             box = box.move(moved);
             top = Math.max(top, pos.y);

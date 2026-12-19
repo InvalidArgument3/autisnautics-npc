@@ -16,6 +16,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -42,7 +43,7 @@ import java.util.List;
  * looking happens in world coordinates.
  */
 public final class Navigator {
-    public enum State { IDLE, SEARCHING, MOVING, GRAPPLING, ARRIVED, FAILED }
+    public enum State { IDLE, SEARCHING, MOVING, GRAPPLING, FLYING, ARRIVED, FAILED }
 
     /** Collision this low (carpet, thin snow, a closed trapdoor) is walked over. */
     static final double LOW_TOP = 0.2;
@@ -62,6 +63,11 @@ public final class Navigator {
     private final BotPlayer bot;
     private final Miner miner;
     private final GrappleTravel grapple;
+    private final PoweredFlight flight;
+    private boolean attemptedFlight;
+    @Nullable private HarnessRoute wallRoute;
+    @Nullable private BlockPos lastWall;
+    @Nullable private BlockPos lastHarnessLanding;
     private State state = State.IDLE;
     @Nullable private Target target;
     /** The goal as last searched for, and its position, in {@link #frame} coordinates. */
@@ -80,7 +86,8 @@ public final class Navigator {
     private int badUntil;
     private int stepTicks, failures, partials, placeCooldown, placeFails, doorCooldown, sinceSearch;
     private int waitTicks;
-    private boolean jumped, runUp, overMovingShip;
+    private boolean jumped, runUp, overMovingShip, strategic;
+    private int loadWaitTicks;
     /** Walking back for a clear shot with the grapple; once per errand. */
     private boolean backingOff, backedOff;
     /** Where a jump is to end (native), and where that was in the frame a tick ago. */
@@ -88,11 +95,126 @@ public final class Navigator {
     private Vec3 landingBefore = Vec3.ZERO;
     private final List<BlockPos> openedDoors = new ArrayList<>();
     private final BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
+    /** May searches break blocks to get through? The builder turns this off while building (see docs B4). */
+    public boolean mayBreak = true;
+    private boolean scouting;
+    private WaystoneTravel.Route shortcut;
+    private int shortcutDeadline, retryShortcut, landingDeadline;
+
+    /** True while approaching a stone or on the tick of travel. Leave the work order intact. */
+    boolean shortcut(BlockPos destination) {
+        // Waystones can land a player above the ground. Pathfinding from midair
+        // can incorrectly mark the destination unreachable before the first step.
+        if (bot.tickCount < landingDeadline && !bot.onGround() && !bot.isInWater()) return true;
+        landingDeadline = 0;
+        if (shortcut != null && (!shortcut.goal().equals(destination) || !bot.record.autoWaystones
+                || bot.tickCount >= shortcutDeadline || bot.isPassenger())) {
+            shortcut = null;
+            stop();
+            retryShortcut = bot.tickCount + 100;
+        }
+        if (!bot.record.autoWaystones || bot.tickCount < retryShortcut || bot.isPassenger()
+                || state == State.GRAPPLING || state == State.FLYING) return false;
+        if (shortcut == null) {
+            if (bot.blockPosition().distSqr(destination) < 16 * 16 || Ships.at(bot.level(), destination) != null
+                    || Ships.at(bot.level(), bot.position()) != null) return false;
+            retryShortcut = bot.tickCount + 40;
+            var route = WaystoneTravel.find(bot, destination);
+            if (route == null) return false;
+            stop();
+            shortcut = route;
+            retryShortcut = 0;
+            shortcutDeadline = bot.tickCount + 120;
+        }
+        BlockPos source = shortcut.from();
+        if (!bot.canInteractWithBlock(source, 0)) {
+            State approach = scoutTo(Target.near(Vec3.atCenterOf(source), 3), source.asLong());
+            if (approach != State.FAILED && approach != State.ARRIVED) return true;
+        }
+        BlockPos destinationStone = shortcut.to();
+        shortcut = null;
+        stop();
+        if (WaystoneTravel.use(bot, source, destinationStone) == null) {
+            landingDeadline = bot.tickCount + 12;
+            return true;
+        }
+        retryShortcut = bot.tickCount + 100;
+        return false;
+    }
+
+
+    /** Speculative trips should not dig shortcuts or spend building materials. */
+    State scoutTo(Target destination, long key) {
+        scouting = true;
+        try {
+            State s = moveTo(destination, key);
+            if (s != State.ARRIVED && s != State.FAILED) tick();
+            return s;
+        } finally {
+            scouting = false;
+        }
+    }
+    /** Told the world position of every block this navigator places (PILLAR, BRIDGE), for scaffold take-back. */
+    @Nullable private java.util.function.Consumer<BlockPos> scaffoldListener;
+
+    public void setScaffoldListener(@Nullable java.util.function.Consumer<BlockPos> listener) {
+        this.scaffoldListener = listener;
+    }
 
     Navigator(BotPlayer bot, Miner miner) {
         this.bot = bot;
         this.miner = miner;
         this.grapple = new GrappleTravel(bot);
+        flight = new PoweredFlight(bot);
+    }
+
+    private String failureReason = "";
+
+    public String debugProgress() {
+        String step = path != null && idx < path.length()
+            ? " " + (idx + 1) + "/" + path.length() + " " + path.move(idx) : "";
+        return state + step + (state != State.IDLE && failures > 0 ? " | " + failureReason + " x" + failures : "")
+            + (waitTicks > 0 ? " wait " + waitTicks : "");
+    }
+
+    public Vec3 debugDestination() {
+        return target == null ? null : Ships.toWorld(bot.level(), target.pos());
+    }
+
+    public java.util.List<Vec3> debugPath() {
+        var nodes = new java.util.ArrayList<Vec3>();
+        if (path != null) for (int i = idx; i < Math.min(path.length(), idx + 48); i++)
+            nodes.add(Ships.toWorld(frame, new Vec3(path.x[i] + .5, path.y[i] + .12, path.z[i] + .5)));
+        return nodes;
+    }
+
+    /**
+     * Bounded 1-chunk lookahead along the active path (or toward the goal) in the world frame.
+     * Returns null when stationary or staying within the current chunk.
+     */
+    @Nullable
+    public ChunkPos lookaheadChunk() {
+        if (frame != null || (state != State.MOVING && state != State.SEARCHING)) return null;
+        ChunkPos cur = bot.chunkPosition();
+        if (path != null && idx < path.length()) {
+            int end = Math.min(path.length(), idx + 16);
+            for (int i = idx; i < end; i++) {
+                int cx = path.x[i] >> 4, cz = path.z[i] >> 4;
+                if (cx != cur.x || cz != cur.z) {
+                    return new ChunkPos(cur.x + Integer.signum(cx - cur.x), cur.z + Integer.signum(cz - cur.z));
+                }
+            }
+            // A partial path may end at the loaded edge. Keep the scout's intended next chunk ticketed.
+            if (!bot.record.order.scouting()) return null;
+        }
+        if (target != null) {
+            Vec3 dest = target.pos();
+            int cx = net.minecraft.util.Mth.floor(dest.x) >> 4, cz = net.minecraft.util.Mth.floor(dest.z) >> 4;
+            if (cx != cur.x || cz != cur.z) {
+                return new ChunkPos(cur.x + Integer.signum(cx - cur.x), cur.z + Integer.signum(cz - cur.z));
+            }
+        }
+        return null;
     }
 
     public State state() {
@@ -121,7 +243,7 @@ public final class Navigator {
     }
 
     public boolean busy() {
-        return state == State.SEARCHING || state == State.MOVING || state == State.GRAPPLING;
+        return state == State.SEARCHING || state == State.MOVING || state == State.GRAPPLING || state == State.FLYING;
     }
 
     /**
@@ -133,6 +255,10 @@ public final class Navigator {
         if (key != goalKey || state == State.IDLE) {
             boolean walking = state == State.MOVING && path != null;
             goalKey = key;
+            attemptedFlight = false;
+            lastHarnessLanding = null;
+            lastWall = null;
+            wallRoute = null;
             failures = 0;
             partials = 0;
             backedOff = false;
@@ -143,8 +269,11 @@ public final class Navigator {
     }
 
     public void stop() {
+        shortcut = null;
+        wallRoute = null;
         if (request != null) BotManager.get().paths.cancel(bot);
         grapple.stop();
+        bot.jetpacks.climb(false);
         request = null;
         path = null;
         target = null;
@@ -153,6 +282,8 @@ public final class Navigator {
         goalKey = Long.MIN_VALUE;
         state = State.IDLE;
         waitTicks = 0;
+        loadWaitTicks = 0;
+        strategic = false;
         miner.reset(bot);
     }
 
@@ -169,6 +300,34 @@ public final class Navigator {
         waitTicks = 0;
         miner.reset(bot);
         backingOff = false;
+        HarnessRoute pending = wallRoute;
+        wallRoute = null;
+        if (pending!=null) {
+            if (bot.position().distanceTo(Vec3.atBottomCenterOf(pending.approach()))<0.85 && bot.onGround()
+                    && hasHarness() && grapple.traverse(Vec3.atBottomCenterOf(pending.landing()))) {
+                state = State.GRAPPLING;
+                return;
+            }
+        } else if (Math.abs(target.pos().y-bot.getY())>=2 && hasHarness()
+                && dev.autisnautics.npc.compat.HarnessClimb.available(bot)) {
+            HarnessRoute route = HarnessRoute.plan(bot,target);
+            if (route!=null && !route.landing().equals(lastWall)) {
+                lastWall = route.landing();
+                Vec3 start = Vec3.atBottomCenterOf(route.approach());
+                if (bot.position().distanceTo(start)<0.65) {
+                    if (grapple.traverse(Vec3.atBottomCenterOf(route.landing()))) {
+                        state = State.GRAPPLING;
+                        return;
+                    }
+                } else {
+                    wallRoute = route;
+                    backingOff = true;
+                    submit(Target.feet(start,0.45));
+                    state = State.SEARCHING;
+                    return;
+                }
+            }
+        }
         submit(target);
         state = State.SEARCHING;
     }
@@ -183,7 +342,7 @@ public final class Navigator {
         goal = target.goal(level, frame, goalPos);
         BlockPos start = startNode();
         request = BotManager.get().paths.submit(bot, goal, frame, Ships.toWorld(frame, goalPos), start.getX(), start.getY(), start.getZ(),
-            NpcConfig.ALLOW_BREAKING.get(), NpcConfig.ALLOW_PLACING.get());
+            NpcConfig.ALLOW_BREAKING.get() && mayBreak && !scouting && wallRoute==null, NpcConfig.ALLOW_PLACING.get() && !scouting && wallRoute==null);
         sinceSearch = 0;
     }
 
@@ -191,6 +350,7 @@ public final class Navigator {
     private BlockPos startNode() {
         // a hair of rounding or tilt on a deck must not mean the block below
         BlockPos feet = BlockPos.containing(pos.x, pos.y + (frame == null ? 0.01 : 0.1), pos.z);
+        if (!bot.level().isLoaded(feet)) return feet;
         BlockState st = bot.level().getBlockState(feet);
         VoxelShape shape = st.getCollisionShape(bot.level(), feet);
         if (!shape.isEmpty() && !st.is(BlockTags.CLIMBABLE) && !isDoor(st)) {
@@ -206,6 +366,15 @@ public final class Navigator {
     }
 
     public void tick() {
+        if (state == State.FLYING) {
+            if (!flight.tick(target)) {
+                bot.jetpacks.climb(false);
+                if (bot.onGround() && !target.reach() && bot.position().distanceTo(target.pos()) <= target.range()) {
+                    state = State.ARRIVED;
+                } else search();
+            }
+            return;
+        }
         if (state == State.GRAPPLING) {
             if (!grapple.tick()) {
                 failures = 0;
@@ -232,6 +401,8 @@ public final class Navigator {
     private boolean searched() {
         Path found = request.result();
         overMovingShip = request.moving();
+        strategic = request.strategic();
+        loadWaitTicks = 0;
         request = null;
         if (NpcDebug.ON) NpcDebug.log("{} path to {}{}: {}", bot.getGameProfile().getName(), goal, frame == null ? "" : " on a ship", found);
         boolean refresh = state == State.MOVING && path != null;
@@ -241,11 +412,11 @@ public final class Navigator {
                 search();
                 return false;
             }
-            if (tryGrapple()) return false;
+            if (tryPoweredTravel()) return false;
             noWay();
             return false;
         }
-        if (!refresh && !backingOff && (!found.complete || found.cost > LONG_WAY) && tryGrapple()) return false;
+        if (!refresh && !backingOff && (!found.complete || found.cost > LONG_WAY) && tryPoweredTravel()) return false;
         if (found.length() < 2) {
             BlockPos s = startNode();
             path = null;
@@ -290,10 +461,47 @@ public final class Navigator {
         }
         Move m = path.move(idx);
         if (m == Move.PARKOUR || m == Move.PILLAR || m == Move.BRIDGE) return;
+        if (strategic && sinceSearch >= 20 && bot.serverLevel().isLoaded(mpos.set(path.x[idx], path.y[idx], path.z[idx]))) {
+            // Re-validate strategic route against newly loaded live terrain without stopping.
+            submit(target);
+            return;
+        }
         if (overMovingShip && sinceSearch >= 2 * REFRESH_TICKS || target.in(bot.level(), frame).distanceToSqr(goalPos) > 1) submit(target);
     }
 
-    private boolean tryGrapple() {
+    boolean hasHarness() {
+        return NpcConfig.USE_GRAPPLES.get() && dev.autisnautics.npc.compat.HarnessClimb.equipped(bot);
+    }
+
+    // A short, complete walking path may still spend blocks. Aim at the first
+    // real foothold after the scaffold, even when the final goal is far away.
+    private boolean bypassScaffold(Path p) {
+        if (frame != null || backingOff || !bot.onGround() || miner.busy() || !hasHarness()) return false;
+        for (int k = idx + 1; k < Math.min(p.length(), idx + 25); k++) {
+            BlockPos feet = new BlockPos(p.x[k], p.y[k], p.z[k]);
+            if (!bot.level().isLoaded(feet)) return false;
+            if (!hasCollision(feet.getX(), feet.getY()-1, feet.getZ())) continue;
+            if (feet.equals(lastHarnessLanding) || MachineFields.unsafeStep(bot, feet.getX(), feet.getY(), feet.getZ())
+                    || !bot.level().noCollision(bot, bot.getBoundingBox().move(Vec3.atBottomCenterOf(feet).subtract(bot.position()))))
+                return false;
+            if (!grapple.start(Vec3.atBottomCenterOf(feet))) return false;
+            lastHarnessLanding = feet;
+            if (request != null) BotManager.get().paths.cancel(bot);
+            request = null;
+            path = null;
+            state = State.GRAPPLING;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean tryPoweredTravel() {
+        if (!attemptedFlight && target != null && flight.start(target)) {
+            attemptedFlight = true;
+            path = null;
+            state = State.FLYING;
+            return true;
+        }
         if (target == null || !grapple.start(Ships.toWorld(bot.level(), target.pos()))) return false;
         path = null;
         state = State.GRAPPLING;
@@ -311,6 +519,7 @@ public final class Navigator {
             state = State.SEARCHING;
             return;
         }
+        failureReason = "no route";
         boolean ship = overMovingShip || Ships.moving(Ships.at(bot.level(), target.pos()));
         if (++failures > (ship ? PATIENCE : MAX_FAILURES)) {
             state = State.FAILED;
@@ -321,6 +530,7 @@ public final class Navigator {
     }
 
     private void fail() {
+        failureReason = "step failed";
         if (NpcDebug.ON) NpcDebug.log("{} step failed at idx {} pos {} (failures {})", bot.getGameProfile().getName(), idx, pos, failures + 1);
         if (path != null && idx < path.length()) remember(path.x[idx], path.y[idx], path.z[idx], path.move(idx));
         if (++failures > MAX_FAILURES || target == null) {
@@ -358,7 +568,7 @@ public final class Navigator {
             }
             return;
         }
-        if (!p.complete && !backingOff && bot.onGround() && !miner.busy() && tryGrapple()) return; // in range on the way to nowhere
+        if (!p.complete && !backingOff && bot.onGround() && !miner.busy() && tryPoweredTravel()) return; // in range on the way to nowhere
         if (++stepTicks > (miner.busy() ? MAX_DIG_TICKS : MAX_STEP_TICKS)) {
             fail();
             return;
@@ -366,6 +576,33 @@ public final class Navigator {
         int tx = p.x[idx], ty = p.y[idx], tz = p.z[idx];
         int px = p.x[idx - 1], py = p.y[idx - 1], pz = p.z[idx - 1];
         Move m = p.move(idx);
+        ChunkPos curChunk = bot.chunkPosition();
+        boolean crossesChunk = frame == null && ((tx >> 4) != curChunk.x || (tz >> 4) != curChunk.z);
+        if (frame == null && (!bot.serverLevel().isLoaded(mpos.set(tx, ty, tz)) || (crossesChunk && bot.record.lookaheadBlocked))) {
+            bot.zza = 0;
+            bot.setSprinting(false);
+            if (bot.record.lookaheadBlocked || "blocked: ungenerated".equals(bot.record.areaState)) {
+                failureReason = "ungenerated terrain";
+                state = State.FAILED;
+                path = null;
+                return;
+            }
+            stepTicks = 0;
+            if (++loadWaitTicks > MAX_STEP_TICKS) {
+                failureReason = "chunk not loaded";
+                fail();
+            }
+            return;
+        }
+        loadWaitTicks = 0;
+        if (frame == null && (MachineFields.unsafeStep(bot, tx, ty, tz)
+                || Snapshots.isDanger(bot.serverLevel().getBlockState(mpos.set(tx, ty, tz)))
+                || Snapshots.isDanger(bot.serverLevel().getBlockState(mpos.set(tx, ty + 1, tz)))
+                || bot.serverLevel().getBlockState(mpos.set(tx, ty - 1, tz)).is(dev.autisnautics.npc.NpcTags.MACHINES))) {
+            failureReason = "live hazard";
+            search();
+            return;
+        }
         double ox = pos.x - (tx + 0.5), oz = pos.z - (tz + 0.5);
         double low = Math.min(py, ty) - 1.2, high = Math.max(py, ty) + 1.3;
         if (ox * ox + oz * oz > 36 || Math.abs(pos.y - ty) > 8 || bot.onGround() && (pos.y < low || pos.y > high)) {
@@ -374,6 +611,7 @@ public final class Navigator {
             return;
         }
 
+        if ((m == Move.PILLAR || m == Move.BRIDGE) && stepTicks == 1 && bypassScaffold(p)) return;
         if (clearObstacles(m, px, py, pz, tx, ty, tz)) return;
 
         switch (m) {
@@ -449,6 +687,7 @@ public final class Navigator {
     /** Where the feet will stand in this cell. */
     private double floorAt(int x, int y, int z) {
         BlockPos below = mpos.set(x, y - 1, z);
+        if (!bot.level().isLoaded(below)) return y;
         VoxelShape s = bot.level().getBlockState(below).getCollisionShape(bot.level(), below);
         return s.isEmpty() ? y : y - 1 + s.max(Direction.Axis.Y);
     }
@@ -567,6 +806,7 @@ public final class Navigator {
     private boolean obstacle(int x, int y, int z, int px, int pz, int tx, int tz) {
         ServerLevel level = bot.serverLevel();
         BlockPos at = mpos.set(x, y, z);
+        if (!level.isLoaded(at)) return false;
         BlockState st = level.getBlockState(at);
         if (st.isAir() || st.is(BlockTags.CLIMBABLE)) return false;
         if (isDoor(st)) return door(x, y, z, px, pz, tx, tz);
@@ -575,7 +815,8 @@ public final class Navigator {
         bot.zza = 0;
         bot.setSprinting(false);
         if (bot.isInWater()) bot.setJumping(true);
-        if (frame != null) { // the search breaks nothing on a ship: something was put here since
+        // A growing plant or newly placed block can change the collision shape after planning.
+        if (frame != null || scouting || !mayBreak || st.is(dev.autisnautics.npc.NpcTags.NEVER_BREAK)) {
             fail();
             return true;
         }
@@ -597,6 +838,7 @@ public final class Navigator {
      */
     private boolean door(int x, int y, int z, int px, int pz, int tx, int tz) {
         BlockPos at = mpos.set(x, y, z);
+        if (!bot.level().isLoaded(at)) return false;
         BlockState st = bot.level().getBlockState(at);
         if (!isDoor(st)) return false;
         boolean open = st.getValue(BlockStateProperties.OPEN);
@@ -643,6 +885,10 @@ public final class Navigator {
     void closeDoors() {
         for (int i = openedDoors.size() - 1; i >= 0; i--) {
             BlockPos at = openedDoors.get(i);
+            if (!bot.level().isLoaded(at)) {
+                openedDoors.remove(i);
+                continue;
+            }
             BlockState st = bot.level().getBlockState(at);
             if (!isDoor(st) || !st.getValue(BlockStateProperties.OPEN)) {
                 openedDoors.remove(i);
@@ -671,7 +917,7 @@ public final class Navigator {
 
     private boolean hasCollision(int x, int y, int z) {
         BlockPos at = mpos.set(x, y, z);
-        return !bot.level().getBlockState(at).getCollisionShape(bot.level(), at).isEmpty();
+        return bot.level().isLoaded(at) && !bot.level().getBlockState(at).getCollisionShape(bot.level(), at).isEmpty();
     }
 
     // ------------------------------------------------------------------ placing
@@ -758,7 +1004,9 @@ public final class Navigator {
         bot.setShiftKeyDown(true); // like a player: sneak so a chest or table under us is not opened
         InteractionResult r = use(against, face, hit, true);
         bot.setShiftKeyDown(wasSneaking);
-        return r.consumesAction() && held.changed();
+        boolean placed = r.consumesAction() && held.changed();
+        if (placed && scaffoldListener != null) scaffoldListener.accept(against.relative(face));
+        return placed;
     }
 
     private InteractionResult use(BlockPos pos, Direction face, Vec3 hit, boolean swing) {

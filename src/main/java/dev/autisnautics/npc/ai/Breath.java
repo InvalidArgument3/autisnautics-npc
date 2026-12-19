@@ -18,6 +18,7 @@ final class Breath {
     @Nullable private BlockPos air;
     @Nullable private BlockPos dry; // where it last had its head out of the water
     private int dives;
+    private int nextGearCheck;
 
     Breath(BotPlayer bot, Navigator nav) {
         this.bot = bot;
@@ -26,6 +27,13 @@ final class Breath {
 
     /** Before anything else the bot does. True if breathing is all it does this tick. */
     boolean tick() {
+        if (bot.record.autoEquip && !bot.isPassenger() && bot.tickCount >= nextGearCheck
+                && !bot.isUsingItem() && bot.containerMenu == bot.inventoryMenu) {
+            // A finite Artifacts snorkel charges only while the wearer's eyes are above water.
+            boolean diving = bot.isInWater() || approachingWater();
+            nextGearCheck = bot.tickCount + (diving ? 40 : 10);
+            if (diving) dev.autisnautics.npc.compat.Diving.prepare(bot);
+        }
         if (!bot.isInWater() || bot.isPassenger()) {
             gasping = false;
             dry = bot.blockPosition();
@@ -59,6 +67,23 @@ final class Breath {
         return true;
     }
 
+    private boolean approachingWater() {
+        var level = bot.level();
+        var order = bot.record.order;
+        if (order.pos != null && order.pos.closerThan(bot.blockPosition(),32) && level.isLoaded(order.pos)
+                && level.getFluidState(order.pos.above()).is(FluidTags.WATER)) return true;
+        if (!bot.onGround()) return false;
+        var here = bot.blockPosition();
+        for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            for (int i=1; i<=3; i++) {
+                var edge = here.relative(dir,i).below();
+                if (level.isLoaded(edge) && level.getFluidState(edge).is(FluidTags.WATER)
+                        && level.getFluidState(edge.below()).is(FluidTags.WATER)) return true;
+            }
+        }
+        return false;
+    }
+
     /** How often it has had to break off for air. */
     int dives() {
         return dives;
@@ -67,11 +92,15 @@ final class Breath {
     /** With how much air left to turn back: enough for the way it came, if there is a roof over it. */
     private int reserve() {
         if (dry == null || openAbove(bot.blockPosition())) return LOW;
-        double way = Math.sqrt(dry.distToCenterSqr(bot.position()));
-        return way > 40 ? LOW : Math.min(ENOUGH - 20, Math.max(LOW, 40 + (int) (way * 10)));
+        // A ceiling often forces a horizontal swim followed by a separate
+        // ascent. Include the turn and path search before retracing both legs.
+        var delta = dry.getBottomCenter().subtract(bot.position());
+        double ticks = 50 + 11 * delta.horizontalDistance() + 10 * Math.max(0, delta.y);
+        return Math.min(ENOUGH - 20, Math.max(LOW, (int)Math.ceil(ticks)));
     }
 
     private boolean openAbove(BlockPos from) {
+        if (!bot.level().isLoaded(from)) return false;
         BlockPos.MutableBlockPos p = from.mutable();
         for (int i = 0; i < LOOK_UP; i++) {
             BlockState s = bot.level().getBlockState(p.move(0, 1, 0));
@@ -85,6 +114,7 @@ final class Breath {
     @Nullable
     private BlockPos nearestAir() {
         for (BlockPos p : BlockPos.withinManhattan(bot.blockPosition(), LOOK_AROUND, LOOK_AROUND, LOOK_AROUND)) {
+            if (!bot.level().isLoaded(p)) continue;
             if (bot.level().getFluidState(p).is(FluidTags.WATER) && bot.level().isEmptyBlock(p.above())) return p.immutable();
         }
         return null;

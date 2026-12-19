@@ -121,7 +121,7 @@ final class SnapshotWorld implements PathWorld {
     public float breakTicks(int x, int y, int z) {
         if (!job.canBreak() || y < terrain.minY) return INF;
         int k = kind(x, y, z);
-        if (kinds.is(k, Kinds.NO_BREAK)) return INF;
+        if (kinds.is(k, Kinds.NO_BREAK) || !tools.harvests(k)) return INF;
         float t = tools.breakTicks(k);
         if (t == INF) return INF;
         // breaking next to a fluid floods the path

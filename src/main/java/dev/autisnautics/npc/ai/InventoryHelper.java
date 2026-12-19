@@ -1,6 +1,7 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.NpcTags;
+import dev.autisnautics.npc.compat.Packs;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -37,6 +38,9 @@ public final class InventoryHelper {
 
     public static double attackDamage(ItemStack stack) {
         if (stack.isEmpty()) return 1.0;
+        // Firearms can have attack attributes, but only the ranged selector checks their ammunition.
+        var guns = dev.autisnautics.npc.ai.weapon.Gun.api;
+        if (guns != null && guns.isGun(stack)) return 1.0;
         double[] dmg = {1.0};
         stack.getAttributeModifiers().forEach(EquipmentSlot.MAINHAND, (attr, mod) -> {
             if (attr.is(Attributes.ATTACK_DAMAGE) && mod.operation() == AttributeModifier.Operation.ADD_VALUE) dmg[0] += mod.amount();
@@ -71,7 +75,8 @@ public final class InventoryHelper {
             if (s.isEmpty() || nearlyBroken(s)) continue;
             float speed = s.getDestroySpeed(state);
             boolean drops = !state.requiresCorrectToolForDrops() || s.isCorrectToolForDrops(state);
-            float score = drops ? speed : speed * 0.01f;
+            if (!drops) continue;
+            float score = speed;
             if (score > bestScore) {
                 bestScore = score;
                 best = i;
@@ -89,8 +94,8 @@ public final class InventoryHelper {
     public static boolean canHarvest(Player p, BlockState state) {
         if (!state.requiresCorrectToolForDrops()) return true;
         Inventory inv = p.getInventory();
-        for (int i = 0; i < 36; i++) if (inv.getItem(i).isCorrectToolForDrops(state)) return true;
-        return false;
+        for (int i = 0; i < 36; i++) if (!nearlyBroken(inv.getItem(i)) && inv.getItem(i).isCorrectToolForDrops(state)) return true;
+        return dev.autisnautics.npc.compat.DiggingClaws.canHarvest(p,state);
     }
 
     public static boolean nearlyBroken(ItemStack s) {
@@ -114,35 +119,54 @@ public final class InventoryHelper {
         return !s.isEmpty() && s.getItem() instanceof BlockItem && s.is(NpcTags.SCAFFOLD);
     }
 
-    /** Food with no bad effects. */
-    public static boolean goodFood(ItemStack s) {
-        FoodProperties food = s.get(DataComponents.FOOD);
-        return food != null && food.nutrition() > 0 && food.effects().stream().allMatch(e -> e.effect().getEffect().value().isBeneficial()
-            && !e.effect().getEffect().is(MobEffects.HUNGER));
+    /** Ask the item for this eater's properties, including dynamically prepared meals. */
+    private static int foodScore(Player player, ItemStack stack, boolean emergency) {
+        if (stack.isEmpty() || stack.is(NpcTags.MANUAL_FOOD)) return 0;
+        FoodProperties food = stack.getFoodProperties(player);
+        if (food == null || food.nutrition() <= 0) return 0;
+        // Cuisine Delight marks perfect dishes always edible, even ordinary fried rice.
+        boolean reserved = food.canAlwaysEat() && !net.minecraft.core.registries.BuiltInRegistries.ITEM
+            .getKey(stack.getItem()).getNamespace().equals("cuisinedelight");
+        if (reserved != emergency) return 0;
+        var stew = stack.get(DataComponents.SUSPICIOUS_STEW_EFFECTS);
+        if (stew != null && stew.effects().stream().anyMatch(e -> !e.effect().value().isBeneficial())) return 0;
+        boolean heals = false;
+        for (var possible : food.effects()) {
+            var effect = possible.effect().getEffect();
+            if (!effect.value().isBeneficial() || effect.is(MobEffects.HUNGER)) return 0;
+            if (effect.is(MobEffects.REGENERATION) || effect.is(MobEffects.HEAL) || effect.is(MobEffects.ABSORPTION))
+                heals = true;
+        }
+        if (emergency && !heals) return 0;
+        return food.nutrition();
     }
 
-    /** The most filling ordinary food, or -1. Golden apples and the like are kept for an emergency. */
-    public static int foodSlot(Player p) {
-        Inventory inv = p.getInventory();
-        int best = -1, bestNutrition = 0;
-        for (int i = 0; i < 36; i++) {
-            ItemStack s = inv.getItem(i);
-            if (!goodFood(s)) continue;
-            FoodProperties food = s.get(DataComponents.FOOD);
-            if (!food.canAlwaysEat() && food.nutrition() > bestNutrition) {
-                bestNutrition = food.nutrition();
+    /** Prefer carried food, then retrieve one matching serving without unpacking other rations. */
+    public static int foodSlot(dev.autisnautics.npc.bot.BotPlayer bot, boolean emergency) {
+        Inventory inv = bot.getInventory();
+        int best = -1, score = 0;
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) {
+            int value = foodScore(bot, inv.getItem(i), emergency);
+            if (value > score) {
                 best = i;
+                score = value;
             }
         }
-        return best;
-    }
-
-    /** A golden apple or anything else that can be eaten on a full stomach for its effect, or -1. */
-    public static int healingFoodSlot(Player p) {
-        Inventory inv = p.getInventory();
-        for (int i = 0; i < 36; i++) {
-            ItemStack s = inv.getItem(i);
-            if (goodFood(s) && s.get(DataComponents.FOOD).canAlwaysEat() && !s.get(DataComponents.FOOD).effects().isEmpty()) return i;
+        if (best >= 0) return best;
+        var choices = new java.util.ArrayList<ItemStack>();
+        for (var stack : Packs.contents(bot)) {
+            int value = foodScore(bot, stack, emergency);
+            if (value <= 0) continue;
+            if (value > score) {
+                choices.addFirst(stack.copyWithCount(1));
+                score = value;
+            } else choices.add(stack.copyWithCount(1));
+        }
+        for (var meal : choices) {
+            if (Packs.room(inv, meal) == 0 && !Packs.freeOneSlot(bot)) return -1;
+            if (Packs.fetch(bot, s -> ItemStack.isSameItemSameComponents(s, meal), 1) != 1) continue;
+            for (int i = 0; i < Inventory.INVENTORY_SIZE; i++)
+                if (ItemStack.isSameItemSameComponents(inv.getItem(i), meal)) return i;
         }
         return -1;
     }

@@ -3,16 +3,24 @@ package dev.autisnautics.npc.bot;
 import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import dev.autisnautics.npc.ai.Order;
+import dev.autisnautics.npc.ai.MachineFields;
 import dev.autisnautics.npc.ai.PathService;
 import dev.autisnautics.npc.ai.Thinking;
+import dev.autisnautics.npc.ai.weapon.Caster;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
+import dev.autisnautics.npc.llm.LlmService;
+import dev.autisnautics.npc.llm.OrderReader;
+import dev.autisnautics.npc.llm.Request;
 import dev.autisnautics.npc.remote.RemoteRunner;
 import dev.autisnautics.npc.think.Metrics;
-import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ChatType;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -21,7 +29,9 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.SkullBlockEntity;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -49,6 +59,8 @@ public final class BotManager {
 
     public final MinecraftServer server;
     public final BotRegistry registry;
+    public final NpcLimits limits;
+    public final DebugViewers debug = new DebugViewers();
     public final Metrics metrics = new Metrics();
     public Thinking thinking = new Thinking(metrics);
     public PathService paths = thinking.paths;
@@ -59,6 +71,7 @@ public final class BotManager {
     private BotManager(MinecraftServer server) {
         this.server = server;
         this.registry = server.overworld().getDataStorage().computeIfAbsent(BotRegistry.FACTORY, BotRegistry.ID);
+        this.limits = server.overworld().getDataStorage().computeIfAbsent(NpcLimits.FACTORY, NpcLimits.ID);
     }
 
     public static BotManager get() {
@@ -74,13 +87,16 @@ public final class BotManager {
     public static void start(MinecraftServer server) {
         instance = new BotManager(server);
         instance.crafting.prepare(server);
+        dev.autisnautics.npc.llm.LlmService.start();
         LOG.info("[autisnautics_npc] {} bot(s) registered", instance.registry.all().size());
     }
 
     public static void stop() {
         if (instance == null) return;
         for (BotRecord r : new ArrayList<>(instance.registry.all())) instance.sleep(r);
+        instance.areas.clearAll();
         instance.crafting.stop();
+        dev.autisnautics.npc.llm.LlmService.stop();
         instance.thinking.stop();
         Teams.forget();
         instance = null;
@@ -88,6 +104,7 @@ public final class BotManager {
 
     /** Tags and with them what the workers were told about blocks may be different now: start over. */
     public void reloaded() {
+        Caster.reloaded();
         thinking.stop();
         thinking = new Thinking(metrics);
         paths = thinking.paths;
@@ -100,6 +117,10 @@ public final class BotManager {
 
     // ------------------------------------------------------------------ queries
 
+    public int maxBotsFor(UUID owner) {
+        return limits.getEffectiveLimit(owner, NpcConfig.MAX_BOTS_PER_PLAYER.get());
+    }
+
     public List<BotRecord> botsOf(UUID owner) {
         List<BotRecord> out = new ArrayList<>();
         for (BotRecord r : registry.all()) if (r.owner.equals(owner)) out.add(r);
@@ -107,6 +128,10 @@ public final class BotManager {
     }
 
     @Nullable
+    public BotRecord byId(UUID id) {
+        return registry.get(id);
+    }
+
     public BotRecord byName(String name) {
         for (BotRecord r : registry.all()) if (r.name.equalsIgnoreCase(name)) return r;
         return null;
@@ -183,6 +208,74 @@ public final class BotManager {
         LOG.info("[autisnautics_npc] dismissed bot {}", r.name);
     }
 
+    /**
+     * Package a bot into a CompoundTag (Record + Player NBT) and remove it from the world and registry
+     * without dropping any items.
+     */
+    public CompoundTag packageBot(BotRecord r) {
+        BotPlayer bot = r.entity;
+        Teams.Parties parties = Teams.parties();
+        if (bot != null && parties != null && parties.describe(r) != null) parties.leave(bot);
+
+        CompoundTag playerTag = new CompoundTag();
+        if (bot != null) {
+            bot.saveWithoutId(playerTag);
+        } else {
+            Path dat = playerFile(r.id, ".dat");
+            if (Files.exists(dat)) {
+                try {
+                    playerTag = NbtIo.readCompressed(dat, NbtAccounter.unlimitedHeap());
+                } catch (Exception e) {
+                    LOG.warn("Could not read playerdata of packaged bot {}", r.name, e);
+                }
+            }
+        }
+
+        sleep(r);
+        registry.remove(r.id);
+        for (String ext : new String[]{".dat", ".dat_old"}) {
+            try {
+                Files.deleteIfExists(playerFile(r.id, ext));
+            } catch (Exception e) {
+                LOG.warn("Could not delete playerdata of packaged bot {}", r.name, e);
+            }
+        }
+        try {
+            Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_STATS_DIR).resolve(r.id + ".json"));
+            Files.deleteIfExists(server.getWorldPath(LevelResource.PLAYER_ADVANCEMENTS_DIR).resolve(r.id + ".json"));
+        } catch (Exception ignored) {
+        }
+
+        CompoundTag out = new CompoundTag();
+        out.put("Record", r.save());
+        out.put("Player", playerTag);
+        out.putUUID("Owner", r.owner);
+        out.putString("OwnerName", r.ownerName);
+        out.putString("BotName", r.name);
+        LOG.info("[autisnautics_npc] packaged bot {} ({})", r.name, r.id);
+        return out;
+    }
+
+    /**
+     * Restore a packaged bot from a CompoundTag, write its playerdata, and wake it at the given position.
+     */
+    public BotRecord unpackBot(CompoundTag data, ServerLevel level, Vec3 pos) {
+        BotRecord r = BotRecord.load(data.getCompound("Record"));
+        registry.add(r);
+        if (data.contains("Player")) {
+            Path dat = playerFile(r.id, ".dat");
+            try {
+                Files.createDirectories(dat.getParent());
+                NbtIo.writeCompressed(data.getCompound("Player"), dat);
+            } catch (Exception e) {
+                LOG.warn("Could not write playerdata for unpacked bot {}", r.name, e);
+            }
+        }
+        wake(r, level, pos);
+        LOG.info("[autisnautics_npc] unpacked bot {} ({})", r.name, r.id);
+        return r;
+    }
+
     private Path playerFile(UUID id, String ext) {
         return server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(id + ext);
     }
@@ -194,36 +287,74 @@ public final class BotManager {
      * it is moved there.
      */
     public BotPlayer wake(BotRecord r, @Nullable ServerLevel at, @Nullable Vec3 pos) {
+        return wake(r, at, pos, 0f, 0f, false);
+    }
+
+    private BotPlayer wake(BotRecord r, @Nullable ServerLevel at, @Nullable Vec3 pos, float yRot, float xRot, boolean respawning) {
         if (r.entity != null) return r.entity;
-        ServerLevel savedLevel = server.getLevel(r.dimension);
-        if (savedLevel == null) savedLevel = server.overworld();
-        savedLevel.getChunk(r.lastPos); // load where the playerdata will put it
+        ServerLevel targetLevel;
+        if (at != null && pos != null) {
+            if (!at.isLoaded(BlockPos.containing(pos)))
+                throw new IllegalStateException("Cannot wake outside loaded terrain");
+            targetLevel = at;
+        } else {
+            ServerLevel savedLevel = server.getLevel(r.dimension);
+            if (savedLevel == null) savedLevel = server.overworld();
+            if (!savedLevel.isLoaded(r.lastPos))
+                throw new IllegalStateException("Cannot wake outside loaded terrain");
+            if (!savedLevel.isNaturalSpawningAllowed(new ChunkPos(r.lastPos)))
+                throw new IllegalStateException("Cannot wake outside entity-ticking terrain");
+            targetLevel = savedLevel;
+        }
         GameProfile profile = r.profile();
         boolean firstTime = !Files.exists(playerFile(r.id, ".dat"));
-        BotPlayer bot = new BotPlayer(server, savedLevel, profile, r);
+        BotPlayer bot = new BotPlayer(server, targetLevel, profile, r);
+        if (at != null && pos != null) {
+            bot.setPendingSpawn(at, pos, yRot, xRot, respawning);
+        } else if (firstTime) {
+            bot.setPendingSpawn(targetLevel, new Vec3(r.lastPos.getX() + 0.5, r.lastPos.getY(), r.lastPos.getZ() + 0.5), 0f, 0f, respawning);
+        }
         r.entity = bot;
         r.sleeping = false;
         r.deadTicks = 0;
-        server.getPlayerList().placeNewPlayer(new BotConnection(), bot,
-            new CommonListenerCookie(profile, 0, BotPlayer.CLIENT_INFO, false, ConnectionType.NEOFORGE));
-        if (bot.isDeadOrDying()) revive(bot);
-        if (firstTime) bot.setGameMode(net.minecraft.world.level.GameType.SURVIVAL); // bots play survival, whatever the server default
-        if (at != null && pos != null) {
-            at.getChunk(BlockPos.containing(pos));
-            bot.teleportTo(at, pos.x, pos.y, pos.z, bot.getYRot(), 0);
+        r.pendingRespawn = false;
+        try {
+            server.getPlayerList().placeNewPlayer(new BotConnection(), bot,
+                new CommonListenerCookie(profile, 0, BotPlayer.CLIENT_INFO, false, ConnectionType.NEOFORGE));
+        } catch (RuntimeException e) {
+            r.entity = null;
+            r.sleeping = true;
+            if (respawning) r.pendingRespawn = true;
+            throw e;
         }
+        dev.autisnautics.npc.compat.NeoOrigins.onLogin(bot);
+        dev.autisnautics.npc.compat.LoginProtection.ready(bot);
+        // NeoVitae grants operators on every development login, including synthetic players.
+        if (server instanceof net.minecraft.gametest.framework.GameTestServer && server.getPlayerList().isOp(profile))
+            server.getPlayerList().deop(profile);
+        // A login hook may have restored the death coordinates in the new dimension.
+        // Only reassert the already validated respawn, never an ordinary login.
+        if (respawning && pos != null && bot.level() == targetLevel && bot.distanceToSqr(pos) > 0.0001
+                && targetLevel.isLoaded(BlockPos.containing(pos))) {
+            bot.connection.teleport(pos.x, pos.y, pos.z, yRot, xRot);
+        }
+        bot.clearPendingSpawn();
+        if (firstTime) bot.setGameMode(net.minecraft.world.level.GameType.SURVIVAL); // bots play survival, whatever the server default
         r.dimension = bot.level().dimension();
         r.lastPos = bot.blockPosition();
-        updateTicket(r, bot);
         bot.brain.onWake();
         return bot;
     }
 
     /** Save the bot (vanilla playerdata) and take it out of the world. */
     public void sleep(BotRecord r) {
+        areas.release(r);
+        park(r);
+    }
+
+    private void park(BotRecord r) {
         BotPlayer bot = r.entity;
         if (bot == null) return;
-        removeTicket(r);
         paths.cancel(bot);
         if (!bot.isRemoved() || bot.isDeadOrDying()) {
             r.dimension = bot.level().dimension();
@@ -240,87 +371,140 @@ public final class BotManager {
         server.execute(() -> sleep(bot.record));
     }
 
-    private void revive(BotPlayer bot) {
-        bot.setHealth(bot.getMaxHealth());
-        bot.getFoodData().setFoodLevel(20);
-        bot.getFoodData().setSaturation(5f);
-        bot.clearFire();
-        bot.removeAllEffects();
-        bot.deathTime = 0;
-        bot.fallDistance = 0;
-    }
-
-    /** A place to stand close by that no block and nobody else is in, so that a crowd does not pile up in one spot. */
-    private static Vec3 freeSpot(ServerLevel level, Vec3 around) {
-        List<dev.ryanhcode.sable.companion.SubLevelAccess> ships = new ArrayList<>();
-        Ships.collect(level, new net.minecraft.world.phys.AABB(around, around).inflate(8), ships);
-        if (!ships.isEmpty()) return around; // a deck is not where its blocks are
-        BlockPos c = BlockPos.containing(around.x, around.y + 0.1, around.z);
-        Vec3 fallback = null;
-        for (BlockPos p : BlockPos.withinManhattan(c, 7, 3, 7)) {
-            if (!level.isLoaded(p)) continue;
-            double top = level.getBlockState(p.below()).getCollisionShape(level, p.below()).max(net.minecraft.core.Direction.Axis.Y);
-            if (!(top > 0.4 && top <= 1) || !level.getFluidState(p).isEmpty() || level.getBlockState(p.below()).is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK)) continue;
-            Vec3 at = new Vec3(p.getX() + 0.5, p.getY() - 1 + top, p.getZ() + 0.5);
-            net.minecraft.world.phys.AABB body = net.minecraft.world.entity.EntityType.PLAYER.getDimensions().makeBoundingBox(at);
-            if (!level.noBlockCollision(null, body)) continue;
-            if (level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, body.inflate(0.1), e -> e.isAlive()).isEmpty()) return at;
-            if (fallback == null) fallback = at;
-        }
-        return fallback != null ? fallback : around;
-    }
-
+    /** Respawn a dead bot at its bed, respawn anchor, or world spawn, matching real player respawn semantics. */
     private void respawn(BotRecord r) {
         BotPlayer old = r.entity;
         if (old != null) {
-            removeTicket(r);
+            areas.release(r);
             paths.cancel(old);
             r.entity = null;
-            server.getPlayerList().remove(old);
+            if (server.getPlayerList().getPlayer(r.id) == old) server.getPlayerList().remove(old);
         }
-        ServerPlayer owner = onlineOwner(r);
-        ServerLevel level;
-        Vec3 pos;
-        if (owner != null) {
-            level = owner.serverLevel();
-            pos = owner.position();
-        } else {
-            level = server.overworld();
-            BlockPos s = level.getSharedSpawnPos();
-            pos = Vec3.atBottomCenterOf(level.getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, s));
+        if (!ownerAllowsAwake(r)) {
+            r.pendingRespawn = true;
+            return;
         }
+        BotPlayer source = old;
+        if (source == null) {
+            source = new BotPlayer(server, server.overworld(), r.profile(), r);
+            server.getPlayerList().load(source);
+        }
+        DimensionTransition transition = source.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
+        var event = net.neoforged.neoforge.event.EventHooks.firePlayerRespawnPositionEvent(source, transition, false);
+        transition = event.getDimensionTransition();
+        ServerLevel targetLevel = transition.newLevel();
+        Vec3 targetPos = transition.pos();
+        targetLevel.getChunk(BlockPos.containing(targetPos));
+
         if (r.order.type == Order.Type.ATTACK) r.order = r.order.resume != null ? r.order.resume : Order.follow();
-        BotPlayer bot = wake(r, level, freeSpot(level, pos));
-        revive(bot);
+        r.dimension = targetLevel.dimension();
+        r.lastPos = BlockPos.containing(targetPos);
+
+        BotPlayer bot = wake(r, targetLevel, targetPos, transition.yRot(), transition.xRot(), true);
+        if (event.copyOriginalSpawnPosition()) {
+            bot.copyRespawnPosition(source);
+        } else {
+            bot.setRespawnPosition(Level.OVERWORLD, null, 0f, false, false);
+        }
+        net.neoforged.neoforge.event.EventHooks.firePlayerRespawnEvent(bot, false);
         tell(r, Component.translatable("autisnautics_npc.msg.respawned"));
     }
 
     // ------------------------------------------------------------------ chunk tickets
 
-    private void updateTicket(BotRecord r, BotPlayer bot) {
-        ServerLevel level = bot.serverLevel();
-        ChunkPos cp = bot.chunkPosition();
-        int radius = NpcConfig.TICKET_RADIUS.get();
-        if (r.ticketLevel == level && cp.equals(r.ticketPos) && r.ticketRadius == radius) return;
-        removeTicket(r);
-        level.getChunkSource().addRegionTicket(TICKET, cp, radius, r.id, true);
-        r.ticketLevel = level;
-        r.ticketPos = cp;
-        r.ticketRadius = radius;
-    }
-
-    private void removeTicket(BotRecord r) {
-        if (r.ticketLevel != null) {
-            r.ticketLevel.getChunkSource().removeRegionTicket(TICKET, r.ticketPos, r.ticketRadius, r.id, true);
-            r.ticketLevel = null;
-            r.ticketPos = null;
-        }
-    }
+    public final WorkAreas areas = new WorkAreas();
 
     // ------------------------------------------------------------------ ticking
 
+    /** Finished llm questions drained each tick and applied there (L3). */
+    public final List<LlmService.Result> llmResults = new ArrayList<>();
+    /** The last few things each bot's owner said to it, for the next llm request. Memory only. */
+    private final java.util.Map<UUID, java.util.Deque<String>> recentChat = new java.util.HashMap<>();
+
+    /** What became of an owner's words to a bot in llm mode. */
+    public enum AskResult { ASKED, MODE_OFF, DOWN, NOT_YOURS }
+
+    /**
+     * The owner's words to a bot in llm mode: sends one question to the language service (off this
+     * thread); the answer is applied in {@link #tick} when it comes back. Only the owner's words count.
+     */
+    public AskResult ask(BotPlayer bot, ServerPlayer asker, String text) {
+        if (!bot.record.llmMode) return AskResult.MODE_OFF;
+        if (!bot.record.owner.equals(asker.getUUID())) return AskResult.NOT_YOURS;
+        if (!LlmService.active()) {
+            bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
+            return AskResult.DOWN;
+        }
+        java.util.Deque<String> recent = recentChat.computeIfAbsent(bot.record.id, id -> new java.util.ArrayDeque<>());
+        recent.addLast(text);
+        while (recent.size() > 6) recent.pollFirst();
+        java.util.Map<String, Integer> inventory = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < bot.getInventory().getContainerSize(); i++) {
+            var stack = bot.getInventory().getItem(i);
+            if (!stack.isEmpty()) inventory.merge(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(), stack.getCount(), Integer::sum);
+        }
+        java.util.Set<String> nearby = new java.util.LinkedHashSet<>();
+        BlockPos c = bot.blockPosition();
+        for (int dx = -2; dx <= 2 && nearby.size() < 16; dx++)
+            for (int dy = -1; dy <= 1 && nearby.size() < 16; dy++)
+                for (int dz = -2; dz <= 2 && nearby.size() < 16; dz++) {
+                    var st = bot.level().getBlockState(c.offset(dx, dy, dz));
+                    if (!st.isAir()) nearby.add(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
+                }
+        Request request = new Request(bot.record.id, asker.getUUID(), bot.record.name,
+            bot.record.order.describe().getString(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
+            inventory, List.copyOf(nearby), List.copyOf(recent));
+        LlmService.ask(request);
+        return AskResult.ASKED;
+    }
+
+    /** Chat starting with {@code @<bot name>}: the bot in llm mode hears its owner; the chat itself is never cancelled. */
+    public static void chat(ServerPlayer player, String rawText) {
+        BotManager m = getOrNull();
+        if (m == null || rawText == null || !rawText.startsWith("@")) return;
+        String rest = rawText.substring(1);
+        int sp = rest.indexOf(' ');
+        if (sp < 0) return;
+        String name = rest.substring(0, sp).trim();
+        String text = rest.substring(sp + 1).trim();
+        if (name.isEmpty() || text.isEmpty()) return;
+        BotRecord r = m.byName(name);
+        if (r == null || r.entity == null || !r.llmMode) return; // script mode ignores chat
+        m.ask(r.entity, player, text);
+    }
+
+    /** Applies one finished llm question: the checked order, said first, then done. A vanished bot or owner is no harm. */
+    private void applyLlmResult(LlmService.Result result) {
+        BotRecord r = registry.get(result.request().botId());
+        if (r == null || r.entity == null || !r.entity.isAlive()) return;
+        BotPlayer bot = r.entity;
+        if (result.error() != null || result.answer() == null) {
+            bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
+            return;
+        }
+        ServerPlayer asker = server.getPlayerList().getPlayer(result.request().askerId());
+        if (asker == null) return; // owner left before the answer came back: drop it quietly
+        OrderReader.Result read = OrderReader.read(result.answer(), bot, asker);
+        if (read.error() != null) {
+            bot.brain.say(Component.literal(read.error()));
+            return;
+        }
+        bot.brain.say(read.order().describe());
+        bot.brain.accept(read.order());
+    }
+
     public void tick() {
         tickCount++;
+        areas.tick(tickCount);
+        llmResults.addAll(LlmService.drain());
+        for (LlmService.Result result : new ArrayList<>(llmResults)) {
+            try {
+                applyLlmResult(result);
+            } catch (RuntimeException e) {
+                LOG.error("[autisnautics_npc] llm answer could not be applied", e);
+            }
+        }
+        llmResults.clear();
         metrics.tick(paths.queued());
         long t = System.nanoTime();
         thinking.tick();
@@ -328,26 +512,70 @@ public final class BotManager {
         boolean slow = tickCount % 20 == 0;
         for (BotRecord r : registry.all().toArray(new BotRecord[0])) {
             BotPlayer bot = r.entity;
+            if (!ownerAllowsAwake(r)) {
+                areas.release(r);
+                if (bot == null || bot.serverLevel().players().stream().noneMatch(p -> p != bot && p.getCamera() == bot)) sleep(r);
+                continue;
+            }
             if (bot != null) {
                 if (bot.isDeadOrDying()) {
-                    if (++r.deadTicks >= NpcConfig.RESPAWN_DELAY_TICKS.get()) respawn(r);
+                    areas.release(r);
+                    if (!bot.isRemoved() && !bot.serverLevel().isPositionEntityTicking(bot.blockPosition())) {
+                        bot.tickDeadAnimation();
+                    }
+                    // Vanilla removes the body after its animation. Drop the login and player
+                    // info too, retaining the dead record only until the configured respawn.
+                    if (bot.isRemoved() && server.getPlayerList().getPlayer(r.id) == bot) {
+                        areas.release(r);
+                        paths.cancel(bot);
+                        server.getPlayerList().remove(bot);
+                    }
+                    r.deadTicks = BotRespawn.nextDeadTicks(r.deadTicks);
+                    if (BotRespawn.shouldAttemptRespawn(true, true, r.pendingRespawn, r.deadTicks, NpcConfig.RESPAWN_DELAY_TICKS.get())) {
+                        respawn(r);
+                    }
                     continue;
                 }
                 if (bot.isRemoved()) { // changed dimension or removed by something else
                     if (server.getPlayerList().getPlayer(r.id) != bot) {
                         r.entity = null;
-                        removeTicket(r);
+                        areas.release(r);
                     }
                     continue;
                 }
-                updateTicket(r, bot);
                 r.dimension = bot.level().dimension();
                 r.lastPos = bot.blockPosition();
-                if (slow && shouldSleep(r, bot)) sleep(r);
-            } else if (slow && !r.pendingSpawn && shouldWake(r)) {
+                boolean active = hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
+                int dormancy = NpcConfig.IDLE_DORMANCY_TICKS.get();
+                if (active || !shouldSleep(r, bot)) r.idleTicks = 0;
+                else r.idleTicks++;
+                if (r.idleTicks >= dormancy) {
+                    sleep(r);
+                } else {
+                    ChunkPos lookahead = active ? bot.brain.nav.lookaheadChunk() : null;
+                    boolean allowGrace = !active && areas.holdsRemote(r) && r.idleTicks < dormancy;
+                    if (!areas.admit(r, bot.serverLevel(), bot.chunkPosition(), lookahead, active, allowGrace)) {
+                        if (!active) sleep(r);
+                        else {
+                            boolean transientLoad = ("checking terrain".equals(r.areaState) || "loading".equals(r.areaState))
+                                && bot.serverLevel().isLoaded(bot.blockPosition());
+                            if (!transientLoad) park(r);
+                        }
+                    }
+                }
+            } else if (r.pendingRespawn) {
+                r.deadTicks = BotRespawn.nextDeadTicks(r.deadTicks);
+                if (BotRespawn.shouldAttemptRespawn(true, false, true, r.deadTicks, NpcConfig.RESPAWN_DELAY_TICKS.get())) {
+                    respawn(r);
+                }
+            } else if (!r.pendingSpawn && (slow || areas.isQueued(r) || "checking terrain".equals(r.areaState) || "loading".equals(r.areaState))) {
+                ServerLevel level = server.getLevel(r.dimension);
+                if (level == null || !shouldWake(r)) { areas.release(r); continue; }
+                if (!areas.admit(r, level, new ChunkPos(r.lastPos), null, hasWork(r), false)) continue;
                 try {
                     wake(r, null, null);
                 } catch (RuntimeException e) {
+                    areas.release(r);
                     LOG.error("[autisnautics_npc] could not wake bot {}", r.name, e);
                     r.entity = null;
                 }
@@ -372,28 +600,62 @@ public final class BotManager {
         return true;
     }
 
-    private boolean ownerAllowsAwake(BotRecord r) {
-        if (r.alwaysActive) return true;
-        return !NpcConfig.SLEEP_WHEN_OWNER_OFFLINE.get() || onlineOwner(r) != null;
+    boolean ownerAllowsAwake(BotRecord r) {
+        return onlineOwner(r) != null || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
     }
 
     private boolean hasWork(BotRecord r) {
         return switch (r.order.type) {
-            case GOTO, GUARD, GATHER, ATTACK, CRAFT, DEPOSIT, WITHDRAW -> true;
+            case FOLLOW, GOTO, GUARD, GATHER, ATTACK, BREED, FISH, CRAFT, DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID, BUILD, GIVE -> true;
             default -> false;
         };
     }
 
+    /**
+     * Deliver an order to a bot, waking or queueing it for remote chunk loading if it is
+     * currently dormant/unloaded so execution begins as soon as its chunk is ready.
+     */
+    public void issueOrder(BotRecord r, Order order) {
+        r.idleTicks = 0;
+        if (r.entity != null && r.entity.isAlive()) {
+            r.entity.brain.accept(order);
+            if (hasWork(r) && ownerAllowsAwake(r)) {
+                areas.admit(r, r.entity.serverLevel(), r.entity.chunkPosition(), r.entity.brain.nav.lookaheadChunk(), true, false);
+            }
+            return;
+        }
+        r.order = order;
+        r.formation = null;
+        if (r.pendingSpawn || r.pendingRespawn || !ownerAllowsAwake(r)) return;
+        ServerLevel level = server.getLevel(r.dimension);
+        if (level == null || !shouldWake(r)) return;
+        if (areas.admit(r, level, new ChunkPos(r.lastPos), null, hasWork(r), false)) {
+            try {
+                wake(r, null, null);
+            } catch (RuntimeException e) {
+                areas.release(r);
+                LOG.error("[autisnautics_npc] could not wake bot {} for order", r.name, e);
+                r.entity = null;
+            }
+        }
+    }
+
     private boolean shouldSleep(BotRecord r, BotPlayer bot) {
-        if (!ownerAllowsAwake(r)) return true;
-        if (r.alwaysActive || hasWork(r)) return false;
-        int d = NpcConfig.IDLE_SLEEP_DISTANCE.get();
-        return d > 0 && !realPlayerNear(bot.serverLevel(), bot.position(), d);
+        if (ownerAllowsAwake(r)) {
+            if (hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return false;
+            int d = NpcConfig.IDLE_SLEEP_DISTANCE.get();
+            if (d <= 0 || realPlayerNear(bot.serverLevel(), bot.position(), d)) return false;
+        }
+        // A spectator following the bot is a viewer even though proximity ignores spectators.
+        for (ServerPlayer p : bot.serverLevel().players()) {
+            if (p != bot && p.getCamera() == bot) return false;
+        }
+        return true;
     }
 
     private boolean shouldWake(BotRecord r) {
         if (!ownerAllowsAwake(r)) return false;
-        if (r.alwaysActive || hasWork(r)) return true;
+        if (hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return true;
         int d = NpcConfig.IDLE_SLEEP_DISTANCE.get();
         if (d <= 0) return true;
         ServerLevel level = server.getLevel(r.dimension);
@@ -419,6 +681,7 @@ public final class BotManager {
     public List<String> stats() {
         Metrics.Window w = metrics.recent();
         List<String> out = new ArrayList<>();
+        out.add(areas.stats());
         long awake = registry.all().stream().filter(r -> r.entity != null).count();
         out.add(String.format("%d bots, %d awake. Server thread: %.2f ms per tick for bots", registry.all().size(), awake, w.botMillisPerTick()));
         StringBuilder parts = new StringBuilder();
@@ -431,8 +694,9 @@ public final class BotManager {
             paths.queued(), w.ticks == 0 ? 0.0 : (double) w.queueSum / w.ticks, w.queueMax, w.finished() / w.seconds(),
             100.0 * w.ends[Metrics.End.PARTIAL.ordinal()] / Math.max(1, w.finished()), 100.0 * w.ends[Metrics.End.FAILED.ordinal()] / Math.max(1, w.finished()),
             w.ends[Metrics.End.CANCELLED.ordinal()]));
-        out.add(String.format("Workers: %d threads %.0f%% busy, %d running, %.1f block scans/s, %.1f sections copied/s. %d paths shared, %d backed off, %d stale, %d from others rejected, %d taken over",
+        out.add(String.format("Workers: %d threads %.0f%% busy, %d running, %.1f block scans/s, %.1f sections copied/s (%d live, %d remembered). %d paths shared, %d backed off, %d stale, %d from others rejected, %d taken over",
             thinking.workers(), w.busyNanos / 1e7 / w.seconds() / thinking.workers(), thinking.dispatcher.running(), w.scans / w.seconds(), w.snapshots / w.seconds(),
+            thinking.snapshots.liveSections(), thinking.snapshots.rememberedSections(),
             w.shared, w.backedOff, w.stale, w.rejected, w.fallbacks));
         for (RemoteRunner r : thinking.brains()) {
             out.add(String.format("Brain %s: %d threads, %d running, %d answered, %.1f MB sent, %.1f MB received, %d s of processor time", r.name(), r.threads(),
@@ -445,7 +709,11 @@ public final class BotManager {
     }
 
     public String statsJson() {
-        StringBuilder sb = new StringBuilder(",\"remotes\":[");
+        StringBuilder sb = new StringBuilder(",\"areas\":");
+        sb.append(areas.statsJson());
+        sb.append(",\"liveSections\":").append(thinking.snapshots.liveSections());
+        sb.append(",\"rememberedSections\":").append(thinking.snapshots.rememberedSections());
+        sb.append(",\"remotes\":[");
         for (RemoteRunner r : thinking.brains()) {
             if (sb.charAt(sb.length() - 1) != '[') sb.append(',');
             sb.append(String.format(java.util.Locale.ROOT, "{\"name\":\"%s\",\"threads\":%d,\"in\":%d,\"out\":%d,\"jobs\":%d,\"cpuMs\":%d}",
@@ -456,12 +724,52 @@ public final class BotManager {
 
     // ------------------------------------------------------------------ messages
 
-    /** A line from the bot to its owner (if online), e.g. "[Bob] Inventory full, coming back." */
+    /** Use the recipient's incoming whisper format without dispatching a chat command. */
     public void tell(BotRecord r, Component msg) {
-        LOG.info("[autisnautics_npc] <{}> {}", r.name, msg.getString());
         ServerPlayer owner = onlineOwner(r);
-        if (owner != null) {
-            owner.sendSystemMessage(Component.literal("[" + r.name + "] ").withStyle(ChatFormatting.AQUA).append(msg.copy().withStyle(ChatFormatting.WHITE)));
+        if (owner == null) return;
+        var whisper = ChatType.bind(ChatType.MSG_COMMAND_INCOMING, owner.registryAccess(), Component.literal(r.name));
+        owner.sendSystemMessage(whisper.decorate(msg));
+    }
+
+    /** Search the ring around the owner, up to three blocks away and one block up or down. */
+    public static @Nullable Vec3 findSafeTeleportSpot(ServerLevel level, ServerPlayer owner, net.minecraft.world.phys.AABB box, net.minecraft.util.RandomSource rand) {
+        if (level != owner.serverLevel()) return null;
+        var fields = MachineFields.forRecall(owner);
+        // Crouching, swimming or sleeping bots can stand up immediately after recall.
+        box = box.expandTowards(0, Math.max(0,1.8-box.getYsize()),0);
+        BlockPos origin = owner.blockPosition();
+        double cx = (box.minX + box.maxX) * 0.5;
+        double cy = box.minY;
+        double cz = (box.minZ + box.maxZ) * 0.5;
+        // Start at a random offset, then cover the entire ring before giving up.
+        int start = rand.nextInt(49);
+        for (int layer = 0; layer < 3; layer++) {
+            int dy = layer == 2 ? -1 : layer;
+            for (int i = 0; i < 49; i++) {
+                int index = (start + i) % 49;
+                int dx = index % 7 - 3;
+                int dz = index / 7 - 3;
+                if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
+                BlockPos pos = origin.offset(dx, dy, dz);
+                if (canTeleportTo(level, pos, box, cx, cy, cz, fields)) {
+                    return Vec3.atBottomCenterOf(pos);
+                }
+            }
         }
+        return null;
+    }
+
+    private static boolean canTeleportTo(ServerLevel level, BlockPos pos, net.minecraft.world.phys.AABB box, double cx, double cy, double cz,
+            java.util.List<net.minecraft.world.phys.AABB> fields) {
+        if (!level.isLoaded(pos)) return false;
+        BlockPos below = pos.below();
+        var belowState = level.getBlockState(below);
+        if (!belowState.blocksMotion() && belowState.getFluidState().isEmpty()) return false;
+        double tx = pos.getX() + 0.5;
+        double ty = pos.getY();
+        double tz = pos.getZ() + 0.5;
+        var landing = box.move(tx - cx, ty - cy, tz - cz);
+        return !MachineFields.unsafeRecall(level,landing,fields) && level.noCollision(null,landing);
     }
 }

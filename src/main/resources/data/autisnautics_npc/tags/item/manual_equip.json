@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "values": [
+    { "id": "enigmaticlegacyplus:revival_leaf", "required": false },
+    { "id": "enigmaticlegacyplus:hell_blade_charm", "required": false },
+    { "id": "enigmaticlegacyplus:cursed_ring", "required": false },
+    { "id": "enigmaticlegacyplus:cursed_xp_scroll", "required": false },
+    { "id": "enigmaticlegacyplus:redemption_ring", "required": false }
+  ]
+}

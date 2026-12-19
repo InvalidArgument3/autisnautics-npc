@@ -1,6 +1,9 @@
 {
   "replace": false,
   "values": [
+    "#autisnautics_npc:dangerous_machines",
+    {"id":"fruitsdelight:blueberry_bush","required":false},
+    {"id":"fruitsdelight:cranberry_bush","required":false},
     "#minecraft:beds", "#minecraft:doors", "#minecraft:trapdoors", "#minecraft:fence_gates",
     "#minecraft:rails", "#minecraft:buttons", "#minecraft:pressure_plates",
     "minecraft:glass", "#c:glass_blocks", "#c:glass_panes",

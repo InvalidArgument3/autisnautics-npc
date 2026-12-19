@@ -15,11 +15,15 @@ import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
 import dev.autisnautics.npc.compat.Packs;
+import dev.autisnautics.npc.compat.PatchouliGuide;
+import dev.autisnautics.npc.ai.Formation;
+import dev.autisnautics.npc.ai.Formations;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.compat.Wearables;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.ChatFormatting;
+import dev.autisnautics.npc.item.HireContractItem;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -27,7 +31,11 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
 import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.arguments.ResourceOrTagArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ComponentUtils;
 import net.minecraft.resources.ResourceLocation;
@@ -63,13 +71,26 @@ public final class NpcCommands {
         ServerPlayer p = ctx.getSource().getPlayer();
         boolean op = ctx.getSource().hasPermission(2);
         Stream<String> names = m.registry.all().stream().filter(r -> op || p != null && r.owner.equals(p.getUUID())).map(r -> r.name);
-        return SharedSuggestionProvider.suggest(Stream.concat(Stream.of("all"), names), b);
+        Stream<String> groups = p == null ? Stream.empty() : m.botsOf(p.getUUID()).stream()
+            .map(r -> r.group).filter(g -> g != 0).distinct().map(g -> "g" + g);
+        return SharedSuggestionProvider.suggest(Stream.concat(Stream.of("all"), Stream.concat(groups, names)), b);
     };
 
     private static final SuggestionProvider<CommandSourceStack> BLOCK_IDS = (ctx, b) ->
         SharedSuggestionProvider.suggestResource(BuiltInRegistries.BLOCK.keySet(), b);
 
-    public static void register(CommandDispatcher<CommandSourceStack> d) {
+    private static final SuggestionProvider<CommandSourceStack> RECEIVER_NAMES = (ctx, b) -> {
+        BotManager m = BotManager.getOrNull();
+        if (m == null) return b.buildFuture();
+        ServerPlayer p = ctx.getSource().getPlayer();
+        boolean op = ctx.getSource().hasPermission(2);
+        Stream<String> bots = m.registry.all().stream().filter(r -> op || p != null && r.owner.equals(p.getUUID())).map(r -> r.name);
+        Stream<String> players = ctx.getSource().getServer().getPlayerList().getPlayers().stream()
+            .filter(pl -> !(pl instanceof BotPlayer)).map(pl -> pl.getName().getString());
+        return SharedSuggestionProvider.suggest(Stream.concat(bots, players), b);
+    };
+
+    public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
         d.register(Commands.literal("npc")
             .then(Commands.literal("hire").requires(s -> s.hasPermission(2))
                 .then(Commands.argument("name", StringArgumentType.word())
@@ -84,12 +105,109 @@ public final class NpcCommands {
                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
                             .executes(NpcCommands::spawn)))))
             .then(Commands.literal("list").executes(NpcCommands::list))
-            .then(bots("dismiss", c -> {
-                List<BotRecord> bots = resolve(c, false);
-                for (BotRecord r : bots) BotManager.get().dismiss(r);
-                return reply(c, Component.translatable("autisnautics_npc.cmd.dismissed", bots.size()));
-            }))
+            .then(Commands.literal("guide").executes(NpcCommands::guide))
+            .then(Commands.literal("group").then(botArg()
+                .then(Commands.argument("group", IntegerArgumentType.integer(0, 9)).executes(c -> group(c, IntegerArgumentType.getInteger(c, "group"))))))
+            .then(Commands.literal("limit").requires(s -> s.hasPermission(2))
+                .then(Commands.literal("all")
+                    .then(Commands.argument("max", IntegerArgumentType.integer(0, 256))
+                        .executes(c -> setGlobalLimit(c, IntegerArgumentType.getInteger(c, "max")))))
+                .then(Commands.literal("get")
+                    .executes(c -> getLimit(c, null))
+                    .then(Commands.argument("player", EntityArgument.player())
+                        .executes(c -> getLimit(c, EntityArgument.getPlayer(c, "player")))))
+                .then(Commands.argument("player", EntityArgument.player())
+                    .then(Commands.argument("max", IntegerArgumentType.integer(0, 256))
+                        .executes(c -> setPlayerLimit(c, EntityArgument.getPlayer(c, "player"), IntegerArgumentType.getInteger(c, "max"))))))
+            .then(Commands.literal("dismiss")
+                .then(botArg()
+                    .executes(c -> {
+                        List<BotRecord> bots = resolve(c, false);
+                        String target = StringArgumentType.getString(c, "bot");
+                        return reply(c, Component.translatable("autisnautics_npc.cmd.dismiss_confirm", bots.size(), target));
+                    })
+                    .then(Commands.literal("confirm").executes(c -> {
+                        List<BotRecord> bots = resolve(c, false);
+                        BotManager m = BotManager.get();
+                        for (BotRecord r : bots) {
+                            ServerPlayer owner = m.server.getPlayerList().getPlayer(r.owner);
+                            if (owner != null) {
+                                net.minecraft.world.item.ItemStack filled = HireContractItem.createFilled(m.packageBot(r));
+                                if (!owner.getInventory().add(filled)) owner.drop(filled, false);
+                            } else if (r.entity != null) {
+                                net.minecraft.world.level.Level lvl = r.entity.level();
+                                net.minecraft.world.phys.Vec3 pos = r.entity.position();
+                                net.minecraft.world.item.ItemStack filled = HireContractItem.createFilled(m.packageBot(r));
+                                lvl.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(lvl, pos.x, pos.y, pos.z, filled));
+                            } else {
+                                m.dismiss(r);
+                            }
+                        }
+                        return reply(c, Component.translatable("autisnautics_npc.cmd.dismissed", bots.size()));
+                    }))))
+            .then(Commands.literal("recall")
+                .executes(c -> {
+                    ServerPlayer caller = c.getSource().getPlayerOrException();
+                    List<BotRecord> bots = BotManager.get().registry.all().stream().filter(r -> r.isOwner(caller)).toList();
+                    if (bots.isEmpty()) throw NO_BOT.create();
+                    return reply(c, Component.translatable("autisnautics_npc.cmd.recall_confirm", bots.size(), "all", "all"));
+                })
+                .then(botArg()
+                    .executes(c -> {
+                        List<BotRecord> bots = resolve(c, false);
+                        String target = StringArgumentType.getString(c, "bot");
+                        return reply(c, Component.translatable("autisnautics_npc.cmd.recall_confirm", bots.size(), target, target));
+                    })
+                    .then(Commands.literal("confirm").executes(c -> {
+                        ServerPlayer caller = c.getSource().getPlayerOrException();
+                        List<BotRecord> bots = resolve(c, false);
+                        BotManager m = BotManager.get();
+                        int recalled = 0, skippedDim = 0, skippedDead = 0, skippedSpot = 0;
+                        for (BotRecord r : bots) {
+                            var botDim = r.entity != null ? r.entity.level().dimension() : r.dimension;
+                            if (!botDim.equals(caller.level().dimension())) {
+                                skippedDim++;
+                                continue;
+                            }
+                            if (r.entity != null && !r.entity.isAlive()) {
+                                skippedDead++;
+                                continue;
+                            }
+                            var box = r.entity != null ? r.entity.getBoundingBox() : caller.getBoundingBox();
+                            net.minecraft.world.phys.Vec3 spot = BotManager.findSafeTeleportSpot(caller.serverLevel(), caller, box, caller.getRandom());
+                            if (spot == null) {
+                                skippedSpot++;
+                                continue;
+                            }
+                            if (r.entity != null) {
+                                r.entity.stopRiding();
+                                if (r.entity.isSleeping()) r.entity.stopSleeping();
+                                r.entity.teleportTo(spot.x, spot.y, spot.z);
+                                r.entity.brain.accept(Order.follow());
+                                m.areas.release(r);
+                                recalled++;
+                            } else {
+                                r.order = Order.follow();
+                                BotPlayer woken = m.wake(r, caller.serverLevel(), spot);
+                                if (woken != null) {
+                                    woken.stopRiding();
+                                    if (woken.isSleeping()) woken.stopSleeping();
+                                    woken.brain.accept(Order.follow());
+                                    recalled++;
+                                } else {
+                                    skippedDead++;
+                                }
+                            }
+                        }
+                        if (skippedDim > 0 || skippedDead > 0 || skippedSpot > 0) {
+                            reply(c, Component.translatable("autisnautics_npc.cmd.recall_skipped", skippedDim + skippedDead + skippedSpot, skippedDim, skippedDead, skippedSpot));
+                        }
+                        return reply(c, Component.translatable("autisnautics_npc.cmd.recalled", recalled));
+                    }))))
             .then(bots("info", NpcCommands::info))
+            .then(Commands.literal("debug")
+                .then(Commands.literal("all").executes(c -> debug(c, true)))
+                .then(Commands.literal("off").executes(c -> debug(c, false))))
             .then(bots("inventory", c -> {
                 ServerPlayer p = c.getSource().getPlayerOrException();
                 BotRecord r = resolve(c, true).get(0);
@@ -97,15 +215,37 @@ public final class NpcCommands {
                 r.entity.openInventoryFor(p);
                 return 1;
             }))
-            .then(bots("follow", c -> order(c, b -> Order.follow())))
-            .then(bots("stay", c -> order(c, b -> Order.stay(Ships.nativeBlock(b)))))
+            .then(Commands.literal("mode").then(botArg()
+                .then(Commands.literal("script").executes(c -> mode(c, false)))
+                .then(Commands.literal("llm").executes(c -> mode(c, true)))))
+            .then(Commands.literal("ask").then(botArg()
+                .then(Commands.argument("text", StringArgumentType.string()).executes(NpcCommands::ask))))
+            .then(Commands.literal("give").then(botArg()
+                .then(Commands.argument("to", StringArgumentType.word()).suggests(RECEIVER_NAMES)
+                    .then(Commands.argument("item", ResourceLocationArgument.id())
+                        .executes(c -> give(c, 0))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0, 2304)).executes(c -> give(c, IntegerArgumentType.getInteger(c, "count"))))))))
+            .then(bots("follow", c -> order(c, r -> Order.follow())))
+            .then(bots("stay", c -> order(c, r -> Order.stay(r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos))))
+            .then(bots("stand", c -> order(c, r -> Order.follow())))
+            .then(Commands.literal("sit").then(botArg()
+                .executes(c -> order(c, r -> Order.sit(null)))
+                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                    .executes(c -> {
+                        BlockPos pos = BlockPosArgument.getBlockPos(c, "pos");
+                        if (!net.minecraft.world.level.Level.isInSpawnableBounds(pos)) throw BlockPosArgument.ERROR_OUT_OF_WORLD.create();
+                        return order(c, b -> Order.sit(pos));
+                    }))))
             .then(bots("come", c -> {
                 BlockPos here = here(c);
                 return order(c, b -> Order.goTo(here));
             }))
+            .then(formation())
+            .then(build())
             .then(Commands.literal("goto").then(botArg().then(Commands.argument("pos", BlockPosArgument.blockPos())
                 .executes(c -> {
-                    BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                    BlockPos pos = BlockPosArgument.getBlockPos(c, "pos");
+                    if (!net.minecraft.world.level.Level.isInSpawnableBounds(pos)) throw BlockPosArgument.ERROR_OUT_OF_WORLD.create();
                     return order(c, b -> Order.goTo(pos));
                 }))))
             .then(Commands.literal("guard").then(botArg()
@@ -115,12 +255,14 @@ public final class NpcCommands {
                 })
                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
                     .executes(c -> {
-                        BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                        BlockPos pos = BlockPosArgument.getBlockPos(c, "pos");
+                        if (!net.minecraft.world.level.Level.isInSpawnableBounds(pos)) throw BlockPosArgument.ERROR_OUT_OF_WORLD.create();
                         return order(c, b -> Order.guard(pos, 8));
                     })
                     .then(Commands.argument("radius", IntegerArgumentType.integer(1, 64))
                         .executes(c -> {
-                            BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                            BlockPos pos = BlockPosArgument.getBlockPos(c, "pos");
+                            if (!net.minecraft.world.level.Level.isInSpawnableBounds(pos)) throw BlockPosArgument.ERROR_OUT_OF_WORLD.create();
                             int r = IntegerArgumentType.getInteger(c, "radius");
                             return order(c, b -> Order.guard(pos, r));
                         })))))
@@ -128,29 +270,137 @@ public final class NpcCommands {
                 .executes(c -> {
                     Entity e = EntityArgument.getEntity(c, "target");
                     if (!(e instanceof LivingEntity)) throw NOT_LIVING.create();
-                    return order(c, b -> Order.attack(e.getUUID(), b.record.order));
+                    return order(c, r -> Order.attack(e.getUUID(), r.order));
                 }))))
             .then(Commands.literal("gather").then(botArg()
                 .then(Commands.literal("tag").then(gatherArgs("tag", true)))
                 .then(gatherArgs("block", false))))
-            .then(Commands.literal("craft").then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
-                .executes(c -> craft(c, 1))
-                .then(Commands.argument("count", IntegerArgumentType.integer(1, 2304))
-                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count")))))))
-            .then(haul("deposit", Order::deposit))
-            .then(haul("withdraw", Order::withdraw))
+            .then(acquisition("craft"))
+            .then(acquisition("bake"))
+            .then(acquisition("harvest"))
+            .then(Commands.literal("fish").then(botArg()
+                .then(Commands.argument("count", IntegerArgumentType.integer(1,64)).executes(c ->
+                    order(c, r -> Order.fish(r.entity == null ? r.lastPos : Ships.nativeBlock(r.entity),
+                        IntegerArgumentType.getInteger(c,"count"), r.order.standing()))))))
+            .then(Commands.literal("breed").then(botArg()
+                .then(Commands.argument("species", ResourceLocationArgument.id())
+                    .suggests((c,b) -> SharedSuggestionProvider.suggestResource(BuiltInRegistries.ENTITY_TYPE.keySet(),b))
+                    .executes(c -> order(c, r -> Order.breed(ResourceLocationArgument.getId(c,"species").toString(),
+                        r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, r.order.standing()))))))
+            .then(acquisition("acquire"))
+            .then(storageRules(build, false))
+            .then(storageRules(build, true))
+            .then(Commands.literal("recover").then(botArg().executes(c ->
+                items(c, (bot, unused) -> Component.literal(bot.record.name + " " +
+                    dev.autisnautics.npc.compat.Recovery.collect(bot)), null))))
+            .then(Commands.literal("mefluid").then(botArg()
+                .then(Commands.argument("fluid", ResourceLocationArgument.id())
+                    .then(Commands.argument("amount", IntegerArgumentType.integer(1, 1000000))
+                        .then(Commands.argument("pos", BlockPosArgument.blockPos()).executes(c -> {
+                            var pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                            var id = ResourceLocationArgument.getId(c, "fluid");
+                            var fluid = BuiltInRegistries.FLUID.get(id);
+                            if (fluid == net.minecraft.world.level.material.Fluids.EMPTY || !fluid.defaultFluidState().isSource())
+                                throw new SimpleCommandExceptionType(Component.literal("Choose a registered source fluid.")).create();
+                            int amount = IntegerArgumentType.getInteger(c,"amount");
+                            return order(c, b -> Order.fluidJob(pos, id.toString(), amount, b.order.standing()));
+                        }))))))
+            .then(Commands.literal("autowaystones").then(botArg()
+                .then(Commands.argument("enabled", BoolArgumentType.bool()).executes(c -> {
+                    var bot = resolve(c, true).getFirst();
+                    bot.autoWaystones = BoolArgumentType.getBool(c, "enabled");
+                    return reply(c, Component.literal(bot.name + (bot.autoWaystones
+                        ? " may use activated waystones and spend XP on trips." : " will travel without automatic waystone use.")));
+                }))))
+            .then(Commands.literal("waystone").then(botArg()
+                .then(Commands.argument("source", BlockPosArgument.blockPos())
+                    .executes(c -> waystone(c, null))
+                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                        .executes(c -> waystone(c, BlockPosArgument.getBlockPos(c, "destination")))))))
+            .then(Commands.literal("installpattern").then(botArg()
+                .then(Commands.argument("recipe", ResourceLocationArgument.id())
+                    .then(Commands.argument("pos", BlockPosArgument.blockPos()).executes(c -> {
+                        var pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                        String recipe = ResourceLocationArgument.getId(c, "recipe").toString();
+                        return order(c, b -> Order.installPattern(pos, recipe, b.order.standing()));
+                    }).then(Commands.literal("via").then(Commands.argument("terminal",BlockPosArgument.blockPos())
+                        .then(Commands.argument("side",StringArgumentType.word()).executes(c -> {
+                            var provider=BlockPosArgument.getBlockPos(c,"pos");
+                            var terminal=BlockPosArgument.getLoadedBlockPos(c,"terminal");
+                            var side=net.minecraft.core.Direction.byName(StringArgumentType.getString(c,"side"));
+                            var face=dev.autisnautics.npc.ai.CableFace.find(c.getSource().getLevel(),terminal,side,true);
+                            if (face==null) throw new SimpleCommandExceptionType(Component.literal("Choose a Pattern Access Terminal face.")).create();
+                            String recipe=ResourceLocationArgument.getId(c,"recipe").toString();
+                            return order(c,b -> Order.installVia(terminal,face,provider,recipe,b.order.standing()));
+                        }))))))))
+            .then(Commands.literal("encode").then(botArg()
+                .then(Commands.argument("recipe", ResourceLocationArgument.id())
+                    .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                        .then(Commands.argument("side", StringArgumentType.word()).executes(c -> {
+                            var pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                            var side = net.minecraft.core.Direction.byName(StringArgumentType.getString(c, "side"));
+                            var face = dev.autisnautics.npc.ai.CableFace.find(c.getSource().getLevel(), pos, side);
+                            if (face == null || !face.part().equals("ae2:pattern_encoding_terminal"))
+                                throw new SimpleCommandExceptionType(Component.literal("Choose a Pattern Encoding Terminal face.")).create();
+                            String recipe = ResourceLocationArgument.getId(c, "recipe").toString();
+                            return order(c, b -> Order.encode(pos, recipe, face, b.order.standing()));
+                        }))))))
+            .then(meBuckets("mefill",false))
+            .then(meBuckets("meempty",true))
+            .then(handheld(build, "enderput", true))
+            .then(handheld(build, "endertake", false))
+            .then(handheld(build, "meput", true))
+            .then(handheld(build, "metake", false))
+            .then(Commands.literal("mecraft").then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+                .then(Commands.argument("count", IntegerArgumentType.integer(1, 100000))
+                    .executes(c -> meCraft(c, null))
+                    .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                        .executes(c -> meCraft(c, BlockPosArgument.getLoadedBlockPos(c, "pos"))))))))
+            .then(haul(build, "deposit", Order::deposit))
+            .then(haul(build, "withdraw", Order::withdraw))
+            .then(Commands.literal("autoequip").then(botArg().then(Commands.argument("enabled", BoolArgumentType.bool())
+                .executes(c -> {
+                    var bots = resolve(c, false);
+                    boolean enabled = BoolArgumentType.getBool(c, "enabled");
+                    for (BotRecord r : bots) r.autoEquip = enabled;
+                    c.getSource().sendSuccess(() -> Component.literal("Automatic equipment " + (enabled ? "enabled" : "disabled") + " for " + bots.size() + " bot(s)."), false);
+                    return bots.size();
+                }))))
+            .then(Commands.literal("train").then(botArg().executes(c ->
+                items(c, (bot, unused) -> Component.literal(bot.record.name + " " +
+                    bot.brain.training.start(bot)), null))))
+            .then(Commands.literal("healparty").then(botArg().executes(c ->
+                items(c, (bot, unused) -> Component.literal(bot.record.name + " " +
+                    dev.autisnautics.npc.compat.Cobble.heal(bot)), null))))
+            .then(Commands.literal("pokemon").then(botArg().executes(c ->
+                items(c, (bot, unused) -> Component.literal(bot.record.name + " " +
+                    dev.autisnautics.npc.compat.Cobble.roster(bot)), null))))
+            .then(items("catch", (b, which) -> Component.literal(b.record.name + " " +
+                dev.autisnautics.npc.compat.Cobble.capture(b, which))))
+            .then(Commands.literal("sigils").then(botArg().executes(c -> items(c,
+                (b, unused) -> Component.literal(b.record.name+" "+dev.autisnautics.npc.compat.Sigils.status(b)),null))))
+            .then(scrolls())
+            .then(items("harnessranged", (b, which) -> Component.literal(b.record.name + " " +
+                dev.autisnautics.npc.compat.HarnessRanged.change(b, which, false))))
+            .then(items("harnessunload", (b, which) -> Component.literal(b.record.name + " " +
+                dev.autisnautics.npc.compat.HarnessRanged.change(b, which, true))))
+            .then(items("harnessweapon", (b, which) -> Component.literal(b.record.name + " " +
+                dev.autisnautics.npc.compat.HarnessStorage.weapon(b, which))))
+            .then(items("toggle", (b, which) -> Component.literal(b.record.name + " " +
+                dev.autisnautics.npc.compat.ArtifactActions.toggle(b, which))))
             .then(items("equip", (b, which) -> {
-                List<ItemStack> on = Wearables.equip(b, which != null ? which : s -> true);
+                List<ItemStack> on = Wearables.equip(b, which != null ? which : Wearables::automatic);
                 return Component.translatable(on.isEmpty() ? "autisnautics_npc.cmd.equip_none" : "autisnautics_npc.cmd.equipped", b.getName(), names(on));
             }))
             .then(items("unequip", (b, which) -> {
                 List<ItemStack> off = Wearables.unequip(b, which != null ? which : s -> true);
                 return Component.translatable(off.isEmpty() ? "autisnautics_npc.cmd.unequip_none" : "autisnautics_npc.cmd.unequipped", b.getName(), names(off));
             }))
-            .then(items("stow", (b, which) -> Packs.has(b)
+            .then(items("unpack", (b, which) -> Component.literal(b.getName().getString()+" "+Packs.unpackMedieval(b,which))))
+            .then(storageItems(build, "stow", (b, which) -> Packs.has(b)
                 ? Component.translatable("autisnautics_npc.cmd.stowed", b.getName(), Packs.stow(b, which != null ? which : Packs.goods(b)))
                 : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
-            .then(items("unstow", (b, which) -> Packs.has(b)
+            .then(storageItems(build, "unstow", (b, which) -> Packs.has(b)
                 ? Component.translatable("autisnautics_npc.cmd.unstowed", b.getName(), Packs.fetch(b, which != null ? which : s -> true, Integer.MAX_VALUE))
                 : Component.translatable("autisnautics_npc.cmd.no_pack", b.getName())))
             .then(Commands.literal("party")
@@ -188,10 +438,127 @@ public final class NpcCommands {
     private static final SuggestionProvider<CommandSourceStack> ITEM_IDS = (ctx, b) ->
         SharedSuggestionProvider.suggestResource(BuiltInRegistries.ITEM.keySet(), b);
 
+    private static ArgumentBuilder<CommandSourceStack, ?> acquisition(String verb) {
+        return Commands.literal(verb).then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+                .executes(c -> craft(c, 1))
+                .then(Commands.argument("count", IntegerArgumentType.integer(1, 2304))
+                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count"))))));
+    }
+
+    private static int waystone(CommandContext<CommandSourceStack> c, @Nullable BlockPos destination) throws CommandSyntaxException {
+        var bot = resolve(c, true).getFirst().entity;
+        if (bot == null || !bot.isAlive()) throw NO_BOT.create();
+        var source = BlockPosArgument.getLoadedBlockPos(c, "source");
+        String error = dev.autisnautics.npc.ai.WaystoneTravel.use(bot, source, destination);
+        if (error != null) throw new SimpleCommandExceptionType(Component.literal(error)).create();
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        return reply(c, Component.literal(destination == null ? "Waystone activated." : "Arrived."));
+    }
+
     private static int craft(CommandContext<CommandSourceStack> c, int count) throws CommandSyntaxException {
         ResourceLocation id = ResourceLocationArgument.getId(c, "item");
         if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
-        return order(c, b -> Order.craft(id.toString(), count, Ships.nativeBlock(b), NpcConfig.CRAFT_SEARCH_RADIUS.get(), b.record.order.standing()));
+        return order(c, r -> Order.craft(id.toString(), count, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing()));
+    }
+
+    private static ArgumentBuilder<CommandSourceStack, ?> storageRules(CommandBuildContext build, boolean supply) {
+        var actions = botArg()
+            .then(Commands.literal("list").executes(c -> routes(c, supply, 0, false)))
+            .then(Commands.literal("remove").then(Commands.argument("filter", StringArgumentType.greedyString())
+                .executes(c -> routes(c, supply, -1, false))));
+        actions.then(Commands.literal("ender").then(Commands.argument("filter", ResourceOrTagArgument.resourceOrTag(build, Registries.ITEM))
+            .executes(c -> routes(c,supply,4,false))));
+        for (String mode : new String[]{"set", "wireless", "face"}) {
+            int action = mode.equals("wireless") ? 2 : mode.equals("face") ? 3 : 1;
+            var filter = Commands.argument("filter", ResourceOrTagArgument.resourceOrTag(build, Registries.ITEM))
+                .executes(c -> routes(c, supply, action, false));
+            if (supply) filter.then(Commands.literal("autocraft").executes(c -> routes(c, true, action, true)));
+            var pos = Commands.argument("pos", BlockPosArgument.blockPos());
+            if (!supply && action == 1) {
+                pos.then(Commands.argument("filter", StringArgumentType.greedyString()).executes(c -> routes(c, false, 1, false)));
+            } else if (action == 3) {
+                pos.then(Commands.argument("side", StringArgumentType.word())
+                    .suggests((c,b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                        new String[]{"north","south","east","west","up","down"}, b)).then(filter));
+            } else pos.then(filter);
+            actions.then(Commands.literal(mode).then(pos));
+        }
+        return Commands.literal(supply ? "supply" : "route").then(actions);
+    }
+
+    private static int routes(CommandContext<CommandSourceStack> c, boolean supply, int action, boolean autocraft) throws CommandSyntaxException {
+        var level = c.getSource().getLevel();
+        var dim = level.dimension().location();
+        BlockPos pos = action == 4 ? BlockPos.ZERO : action > 0 ? BlockPosArgument.getLoadedBlockPos(c, "pos") : null;
+        dev.autisnautics.npc.ai.CableFace face = null;
+        if (action == 3) {
+            var side = net.minecraft.core.Direction.byName(StringArgumentType.getString(c, "side"));
+            face = dev.autisnautics.npc.ai.CableFace.find(level, pos, side);
+            if (face == null || autocraft && face.buffer()) throw new SimpleCommandExceptionType(Component.literal(
+                "Choose an ME, crafting or pattern encoding terminal face. Cable interfaces support transfers only.")).create();
+        }
+        String filter = action >= 2 || supply && action == 1 ? ResourceOrTagArgument.getResourceOrTag(c, "filter", Registries.ITEM).asPrintable()
+            : action == 0 ? "" : StringArgumentType.getString(c, "filter").trim();
+        if (action != 0) {
+            boolean tag = filter.startsWith("#");
+            ResourceLocation id = ResourceLocation.tryParse(tag ? filter.substring(1) : filter);
+            if (id == null || (!tag && !BuiltInRegistries.ITEM.containsKey(id))) throw BAD_ITEM.create();
+            filter = (tag ? "#" : "") + id;
+        }
+        int n = 0;
+        for (BotRecord r : resolve(c, false)) {
+            var rules = supply ? r.supplies : r.routes;
+            if (action > 0 && !rules.set(dim, pos, filter, action == 2, autocraft, face, action==4)) throw BAD_ITEM.create();
+            if (action < 0) rules.remove(dim, filter);
+            c.getSource().sendSuccess(() -> Component.literal(r.name + (supply ? " supplies " : " ") + rules.describe()), false);
+            n++;
+        }
+        return n;
+    }
+
+    private static int meCraft(CommandContext<CommandSourceStack> c, @Nullable BlockPos pos) throws CommandSyntaxException {
+        var id = ResourceLocationArgument.getId(c, "item");
+        if (!BuiltInRegistries.ITEM.containsKey(id) || id.equals(ResourceLocation.withDefaultNamespace("air"))) throw BAD_ITEM.create();
+        int count = IntegerArgumentType.getInteger(c, "count");
+        return order(c, b -> Order.meCraft(pos == null ? b.lastPos : pos, id.toString(), count, b.order.standing(), pos == null));
+    }
+
+    private static ArgumentBuilder<CommandSourceStack, ?> scrolls() {
+        var target = botArg();
+        for (String action : new String[]{"store","release","off","status","explore"}) {
+            var sub = Commands.literal(action).executes(c -> items(c,(bot,ignored) ->
+                Component.literal(bot.record.name+" "+dev.autisnautics.npc.compat.EnigmaticScrolls.use(bot,action)),null));
+            if (!action.equals("explore")) for (String variant : new String[]{"normal","cursed"})
+                sub.then(Commands.literal(variant).executes(c -> items(c,(bot,ignored) ->
+                    Component.literal(bot.record.name+" "+dev.autisnautics.npc.compat.EnigmaticScrolls.use(bot,action,variant)),null)));
+            target.then(sub);
+        }
+        return Commands.literal("scroll").then(target);
+    }
+
+    private static ArgumentBuilder<CommandSourceStack, ?> meBuckets(String name,boolean empty) {
+        return Commands.literal(name).then(botArg().then(Commands.argument("item",ResourceLocationArgument.id())
+            .then(Commands.argument("count",IntegerArgumentType.integer(1,100000))
+                .executes(c -> meBuckets(c,empty,null))
+                .then(Commands.argument("pos",BlockPosArgument.blockPos())
+                    .executes(c -> meBuckets(c,empty,BlockPosArgument.getLoadedBlockPos(c,"pos")))))));
+    }
+
+    private static int meBuckets(CommandContext<CommandSourceStack> c,boolean empty,@Nullable BlockPos pos) throws CommandSyntaxException {
+        var id = ResourceLocationArgument.getId(c,"item");
+        if (!dev.autisnautics.npc.compat.MeTerminals.bucket(BuiltInRegistries.ITEM.get(id).getDefaultInstance())) throw BAD_ITEM.create();
+        int count = IntegerArgumentType.getInteger(c,"count");
+        return order(c,b -> Order.meBucket(empty,pos==null ? b.lastPos : pos,id.toString(),count,b.order.standing(),pos==null));
+    }
+
+    private static ArgumentBuilder<CommandSourceStack, ?> handheld(CommandBuildContext build, String name, boolean deposit) {
+        return Commands.literal(name).then(botArg().then(Commands.argument("item", ResourceOrTagArgument.resourceOrTag(build, Registries.ITEM))
+            .then(Commands.argument("count", IntegerArgumentType.integer(1, 100000)).executes(c -> {
+                String filter = ResourceOrTagArgument.getResourceOrTag(c, "item", Registries.ITEM).asPrintable();
+                int count = IntegerArgumentType.getInteger(c, "count");
+                if (name.startsWith("ender")) return order(c,b -> Order.ender(deposit,b.lastPos,filter,count,b.order.standing()));
+                return order(c, b -> Order.handheld(deposit, b.lastPos, filter, count, b.order.standing()));
+            }))));
     }
 
     private interface Haul {
@@ -199,13 +566,13 @@ public final class NpcCommands {
     }
 
     /** name bot pos [item [count]] */
-    private static ArgumentBuilder<CommandSourceStack, ?> haul(String name, Haul make) {
+    private static ArgumentBuilder<CommandSourceStack, ?> haul(CommandBuildContext build, String name, Haul make) {
         return Commands.literal(name).then(botArg().then(Commands.argument("pos", BlockPosArgument.blockPos())
             .executes(c -> {
                 BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
-                return order(c, b -> make.make(pos, null, 0, b.record.order.standing()));
+                return order(c, b -> make.make(pos, null, 0, b.order.standing()));
             })
-            .then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
+            .then(Commands.argument("item", ResourceOrTagArgument.resourceOrTag(build, Registries.ITEM))
                 .executes(c -> haul(c, make, 0))
                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 100000))
                     .executes(c -> haul(c, make, IntegerArgumentType.getInteger(c, "count")))))));
@@ -213,13 +580,22 @@ public final class NpcCommands {
 
     private static int haul(CommandContext<CommandSourceStack> c, Haul make, int count) throws CommandSyntaxException {
         BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
-        ResourceLocation id = ResourceLocationArgument.getId(c, "item");
-        if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
-        return order(c, b -> make.make(pos, id.toString(), count, b.record.order.standing()));
+        String filter = ResourceOrTagArgument.getResourceOrTag(c, "item", Registries.ITEM).asPrintable();
+        return order(c, b -> make.make(pos, filter, count, b.order.standing()));
     }
 
     private interface OnItems {
         Component run(BotPlayer bot, @Nullable Predicate<ItemStack> which);
+    }
+
+    private static ArgumentBuilder<CommandSourceStack, ?> storageItems(CommandBuildContext build, String name, OnItems run) {
+        return Commands.literal(name).then(botArg()
+            .executes(c -> items(c, run, null))
+            .then(Commands.argument("item", ResourceOrTagArgument.resourceOrTag(build, Registries.ITEM))
+                .executes(c -> {
+                    var filter = ResourceOrTagArgument.getResourceOrTag(c, "item", Registries.ITEM);
+                    return items(c, run, stack -> filter.test(stack.getItemHolder()));
+                })));
     }
 
     /** name bot [item]: something done at once with the bot's things. */
@@ -288,7 +664,7 @@ public final class NpcCommands {
     private static int gather(CommandContext<CommandSourceStack> c, String arg, boolean tag, int radius, int count) throws CommandSyntaxException {
         String spec = (tag ? "#" : "") + ResourceLocationArgument.getId(c, arg);
         if (Gatherer.parse(spec) == null) throw BAD_BLOCK.create();
-        return order(c, b -> Order.gather(spec, Ships.nativeBlock(b), radius, count));
+        return order(c, r -> Order.gather(spec, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, radius, count));
     }
 
     private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> botArg() {
@@ -312,6 +688,13 @@ public final class NpcCommands {
         List<BotRecord> out = new ArrayList<>();
         if (name.equalsIgnoreCase("all") && !single) {
             if (p != null) out.addAll(m.botsOf(p.getUUID()));
+        } else if (!single && name.matches("[gG][1-9]")) {
+            int group = name.charAt(1) - '0';
+            if (p != null) {
+                for (BotRecord r : m.botsOf(p.getUUID())) if (r.group == group) out.add(r);
+            }
+            if (out.isEmpty()) throw new SimpleCommandExceptionType(
+                Component.translatable("autisnautics_npc.cmd.empty_group", group)).create();
         } else {
             BotRecord r = m.byName(name);
             if (r != null && (op || p != null && r.owner.equals(p.getUUID()))) out.add(r);
@@ -320,13 +703,144 @@ public final class NpcCommands {
         return out;
     }
 
-    private static int order(CommandContext<CommandSourceStack> c, Function<BotPlayer, Order> make) throws CommandSyntaxException {
+    private static ArgumentBuilder<CommandSourceStack, ?> formation() {
+        var targets = botArg();
+        for (Formation shape : Formation.values()) {
+            targets.then(Commands.literal(shape.name().toLowerCase(java.util.Locale.ROOT))
+                .executes(c -> formation(c, shape, Ships.nativeBlock(c.getSource().getPlayerOrException())))
+                .then(Commands.literal("follow").executes(c -> formation(c, shape, null)))
+                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                    .executes(c -> formation(c, shape, BlockPosArgument.getLoadedBlockPos(c, "pos")))));
+        }
+        return Commands.literal("formation").then(targets);
+    }
+
+    /** /npc build <bot> <name> [pos] [facing]: build a named template from what the bot carries. */
+    private static ArgumentBuilder<CommandSourceStack, ?> build() {
+        var facing = StringArgumentType.word();
+        var withPos = Commands.argument("pos", BlockPosArgument.blockPos())
+            .executes(c -> buildOrder(c, BlockPosArgument.getLoadedBlockPos(c, "pos"), null))
+            .then(Commands.argument("facing", facing).executes(c -> buildOrder(c, BlockPosArgument.getLoadedBlockPos(c, "pos"), StringArgumentType.getString(c, "facing"))));
+        return Commands.literal("build").then(botArg()
+            .then(Commands.argument("name", StringArgumentType.word())
+                .executes(c -> buildOrder(c, null, null))
+                .then(Commands.literal("dry").executes(NpcCommands::buildDry))
+                .then(withPos)));
+    }
+
+    private static int buildOrder(CommandContext<CommandSourceStack> c, @Nullable BlockPos pos, @Nullable String facingName) throws CommandSyntaxException {
+        String name = StringArgumentType.getString(c, "name");
+        if (!dev.autisnautics.npc.build.TemplateStore.validName(name))
+            throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_template_name", name)).create();
+        Direction facing = facingName == null ? null : Direction.byName(facingName.toLowerCase(java.util.Locale.ROOT));
+        if (facingName != null && (facing == null || facing.getAxis() == Direction.Axis.Y))
+            throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_facing", facingName)).create();
+        ServerPlayer player = c.getSource().getPlayerOrException();
+        Direction face = facing != null ? facing : Direction.fromYRot(player.getYRot());
+        return order(c, r -> Order.build(name, pos != null ? pos : (r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos), face.get2DDataValue()));
+    }
+
+    /** /npc give <bot> <to> <item> [count]: hand carried items to a player or a bot of the same owner. */
+    private static int give(CommandContext<CommandSourceStack> c, int count) throws CommandSyntaxException {
+        BotRecord giver = resolve(c, true).get(0);
+        if (giver.entity == null || !giver.entity.isAlive()) throw NO_BOT.create();
+        String toName = StringArgumentType.getString(c, "to");
+        if (toName.equalsIgnoreCase(giver.name))
+            throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.no_receiver", toName)).create();
+        java.util.UUID to;
+        BotRecord receiver = BotManager.get().byName(toName);
+        ServerPlayer player = c.getSource().getServer().getPlayerList().getPlayerByName(toName);
+        if (player != null && !(player instanceof BotPlayer)) {
+            to = player.getUUID();
+        } else if (receiver != null) {
+            boolean op = c.getSource().hasPermission(2);
+            ServerPlayer p = c.getSource().getPlayer();
+            if (!op && (p == null || !receiver.owner.equals(giver.owner)))
+                throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.msg.not_yours", receiver.name, p == null ? "" : p.getName().getString())).create();
+            to = receiver.id;
+        } else {
+            throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.no_receiver", toName)).create();
+        }
+        String item = ResourceLocationArgument.getId(c, "item").toString();
+        BotManager.get().issueOrder(giver, Order.give(to, item, count, null));
+        return reply(c, Component.translatable("autisnautics_npc.msg.give_started", giver.name));
+    }
+
+    private static int mode(CommandContext<CommandSourceStack> c, boolean llm) throws CommandSyntaxException {
+        List<BotRecord> bots = resolve(c, false);
+        for (BotRecord r : bots) r.llmMode = llm;
+        return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
+    }
+
+    /** /npc ask <bot> <text>: the owner's words to a bot in llm mode. */
+    private static int ask(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        ServerPlayer player = c.getSource().getPlayerOrException();
+        BotRecord r = resolve(c, true).get(0);
+        if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
+        String text = StringArgumentType.getString(c, "text");
+        return switch (BotManager.get().ask(r.entity, player, text)) {
+            case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
+            case MODE_OFF -> throw new SimpleCommandExceptionType(
+                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name)).create();
+            case DOWN -> throw new SimpleCommandExceptionType(
+                Component.translatable("autisnautics_npc.msg.llm_down")).create();
+            case NOT_YOURS -> throw new SimpleCommandExceptionType(
+                Component.translatable("autisnautics_npc.msg.not_yours", r.name, player.getName().getString())).create();
+        };
+    }
+
+    /** /npc build <bot> <name> dry: list what the template needs, what the bot carries, and what is missing. */
+    private static int buildDry(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        String name = StringArgumentType.getString(c, "name");
+        if (!dev.autisnautics.npc.build.TemplateStore.validName(name))
+            throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_template_name", name)).create();
+        List<BotRecord> bots = resolve(c, false);
+        var source = c.getSource();
+        dev.autisnautics.npc.build.TemplateStore.load(name).whenComplete((loaded, ex) ->
+            source.getServer().execute(() -> {
+                if (loaded == null || loaded.error() != null || loaded.template() == null) {
+                    source.sendFailure(Component.translatable("autisnautics_npc.msg.build_no_template", name));
+                    return;
+                }
+                var needed = dev.autisnautics.npc.build.BuildPlan.of(loaded.template(), loaded.byRule(), BlockPos.ZERO, Direction.SOUTH).materials();
+                for (BotRecord r : bots) {
+                    if (r.entity == null || !r.entity.isAlive()) {
+                        source.sendSuccess(() -> Component.translatable("autisnautics_npc.msg.build_dry", r.name, "asleep", "-"), false);
+                        continue;
+                    }
+                    StringBuilder carrying = new StringBuilder(), missing = new StringBuilder();
+                    var stock = dev.autisnautics.npc.ai.CarriedSupplies.counts(r.entity);
+                    for (var e : needed.entrySet()) {
+                        int have = stock.getOrDefault(e.getKey(),0);
+                        if (carrying.length() > 0) carrying.append(", ");
+                        carrying.append(have).append("/").append(e.getValue()).append(" ").append(e.getKey().getDescription().getString());
+                        if (have < e.getValue()) {
+                            if (missing.length() > 0) missing.append(", ");
+                            missing.append(e.getValue() - have).append("x ").append(e.getKey().getDescription().getString());
+                        }
+                    }
+                    String missingText = missing.isEmpty() ? "nothing" : missing.toString();
+                    source.sendSuccess(() -> Component.translatable("autisnautics_npc.msg.build_dry", r.name, carrying, missingText), false);
+                }
+            }));
+        return bots.size();
+    }
+
+    private static int formation(CommandContext<CommandSourceStack> c, Formation shape, BlockPos center) throws CommandSyntaxException {
+        ServerPlayer player = c.getSource().getPlayerOrException();
+        List<BotPlayer> bots = resolve(c, false).stream().map(r -> r.entity).filter(b -> b != null && b.isAlive()).toList();
+        if (center == null) return Formations.follow(player, bots, shape);
+        return Formations.issue(player, bots, center, shape, 0);
+    }
+
+    private static int order(CommandContext<CommandSourceStack> c, Function<BotRecord, Order> make) throws CommandSyntaxException {
+        BotManager m = BotManager.get();
         int n = 0;
         Order last = null;
         for (BotRecord r : resolve(c, false)) {
-            if (r.entity == null) continue; // asleep: comes back with its old order
-            last = make.apply(r.entity);
-            r.entity.brain.accept(last);
+            if (r.entity != null && !r.entity.isAlive()) continue;
+            last = make.apply(r);
+            m.issueOrder(r, last);
             n++;
         }
         if (n == 0) throw NO_BOT.create();
@@ -336,15 +850,69 @@ public final class NpcCommands {
         return n;
     }
 
+    private static int group(CommandContext<CommandSourceStack> c, int group) throws CommandSyntaxException {
+        List<BotRecord> bots = resolve(c, false);
+        BotManager m = BotManager.get();
+        if (group != 0) {
+            java.util.Map<java.util.UUID, Integer> addingByOwner = new java.util.HashMap<>();
+            for (BotRecord r : bots) {
+                if (r.group != group) {
+                    addingByOwner.merge(r.owner, 1, Integer::sum);
+                }
+            }
+            for (java.util.Map.Entry<java.util.UUID, Integer> e : addingByOwner.entrySet()) {
+                java.util.UUID owner = e.getKey();
+                int max = m.maxBotsFor(owner);
+                int currentInGroup = 0;
+                for (BotRecord existing : m.botsOf(owner)) {
+                    if (existing.group == group) currentInGroup++;
+                }
+                if (currentInGroup + e.getValue() > max) {
+                    c.getSource().sendFailure(Component.translatable("autisnautics_npc.msg.too_many", max));
+                    return 0;
+                }
+            }
+        }
+        for (BotRecord r : bots) r.group = group;
+        return reply(c, Component.translatable("autisnautics_npc.cmd.grouped", bots.size(), group));
+    }
+
+    private static int setGlobalLimit(CommandContext<CommandSourceStack> c, int max) {
+        BotManager.get().limits.setGlobalLimit(max);
+        return reply(c, Component.literal("Set NPC group size limit for all players to " + max));
+    }
+
+    private static int setPlayerLimit(CommandContext<CommandSourceStack> c, ServerPlayer player, int max) {
+        BotManager.get().limits.setPlayerLimit(player.getUUID(), max);
+        return reply(c, Component.literal("Set NPC group size limit for " + player.getGameProfile().getName() + " to " + max));
+    }
+
+    private static int getLimit(CommandContext<CommandSourceStack> c, @Nullable ServerPlayer player) {
+        BotManager m = BotManager.get();
+        int def = NpcConfig.MAX_BOTS_PER_PLAYER.get();
+        if (player == null) {
+            int limit = m.limits.getEffectiveGlobalLimit(def);
+            return reply(c, Component.literal("Global NPC group size limit: " + limit));
+        }
+        int limit = m.maxBotsFor(player.getUUID());
+        return reply(c, Component.literal("NPC group size limit for " + player.getGameProfile().getName() + ": " + limit));
+    }
+
     private static int hire(CommandContext<CommandSourceStack> c, String skin, boolean alwaysActive) throws CommandSyntaxException {
         ServerPlayer p = c.getSource().getPlayerOrException();
+        BotManager m = BotManager.get();
+        int max = m.maxBotsFor(p.getUUID());
+        if (m.botsOf(p.getUUID()).size() >= max) {
+            c.getSource().sendFailure(Component.translatable("autisnautics_npc.msg.too_many", max));
+            return 0;
+        }
         String name = StringArgumentType.getString(c, "name");
-        Component err = BotManager.get().validateNewName(name);
+        Component err = m.validateNewName(name);
         if (err != null) {
             c.getSource().sendFailure(err);
             return 0;
         }
-        BotManager.get().hire(p.getUUID(), p.getGameProfile().getName(), name, p.serverLevel(), p.position(), skin, alwaysActive);
+        m.hire(p.getUUID(), p.getGameProfile().getName(), name, p.serverLevel(), p.position(), skin, alwaysActive);
         return reply(c, Component.translatable("autisnautics_npc.msg.hired", name));
     }
 
@@ -352,7 +920,8 @@ public final class NpcCommands {
         String ownerName = StringArgumentType.getString(c, "owner");
         String name = StringArgumentType.getString(c, "name");
         BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
-        Component err = BotManager.get().validateNewName(name);
+        BotManager m = BotManager.get();
+        Component err = m.validateNewName(name);
         if (err != null) {
             c.getSource().sendFailure(err);
             return 0;
@@ -363,8 +932,13 @@ public final class NpcCommands {
             : server.usesAuthentication() && server.getProfileCache() != null && server.getProfileCache().get(ownerName).isPresent()
                 ? server.getProfileCache().get(ownerName).get().getId()
                 : net.minecraft.core.UUIDUtil.createOfflinePlayerUUID(ownerName);
+        int max = m.maxBotsFor(owner);
+        if (m.botsOf(owner).size() >= max) {
+            c.getSource().sendFailure(Component.translatable("autisnautics_npc.msg.too_many", max));
+            return 0;
+        }
         // the owner may be offline, so keep the bot awake: this is for admins and headless tests
-        BotManager.get().hire(owner, ownerName, name, c.getSource().getLevel(), net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), null, true);
+        m.hire(owner, ownerName, name, c.getSource().getLevel(), net.minecraft.world.phys.Vec3.atBottomCenterOf(pos), null, true);
         return reply(c, Component.translatable("autisnautics_npc.msg.hired", name));
     }
 
@@ -382,6 +956,23 @@ public final class NpcCommands {
         return n;
     }
 
+    private static int debug(CommandContext<CommandSourceStack> c, boolean enabled) throws CommandSyntaxException {
+        ServerPlayer viewer = c.getSource().getPlayerOrException();
+        BotManager.get().debug.set(viewer, enabled);
+        return reply(c, Component.literal("NPC debug " + (enabled ? "all" : "off")));
+    }
+
+    private static int guide(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        ServerPlayer player = c.getSource().getPlayerOrException();
+        ItemStack book = PatchouliGuide.bookStack();
+        if (book.isEmpty()) {
+            c.getSource().sendFailure(Component.translatable("autisnautics_npc.cmd.guide_no_patchouli"));
+            return 0;
+        }
+        if (!player.getInventory().add(book)) player.drop(book, false);
+        return reply(c, Component.translatable("autisnautics_npc.cmd.guide_given"));
+    }
+
     private static int info(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         for (BotRecord r : resolve(c, false)) c.getSource().sendSuccess(() -> describe(r), false);
         return 1;
@@ -392,10 +983,12 @@ public final class NpcCommands {
         String where = b != null
             ? String.format("%s %d %d %d, %.0f hp, food %d", b.level().dimension().location(), b.getBlockX(), b.getBlockY(), b.getBlockZ(), b.getHealth(), b.getFoodData().getFoodLevel())
             : r.dimension.location() + " " + r.lastPos.toShortString();
+        String state = "[" + r.areaState + (r.planSource != null && !r.planSource.isEmpty() ? ", " + r.planSource : "") + "]";
         return Component.literal(r.name).withStyle(ChatFormatting.AQUA)
             .append(Component.literal(" (" + r.ownerName + ") ").withStyle(ChatFormatting.GRAY))
+            .append(Component.translatable("autisnautics_npc.staff.group", r.group)).append(" ")
             .append(Component.translatable(b != null ? "autisnautics_npc.cmd.awake" : "autisnautics_npc.cmd.asleep"))
-            .append(" " + where + " — ")
+            .append(" " + state + " " + where + " — ")
             .append(r.order.describe());
     }
 

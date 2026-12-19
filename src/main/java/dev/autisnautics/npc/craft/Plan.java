@@ -7,13 +7,23 @@ import java.util.List;
  *
  * @param missing what stands in the way; empty when the plan can be carried out
  */
-public record Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros) {
-    public enum Status { OK, MISSING, TOO_COMPLEX }
+public record Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros, List<Material> materials) {
+    public Plan(Status status,String goal,List<Step> steps,List<Missing> missing,long micros) {
+        this(status,goal,steps,missing,micros,List.of());
+    }
+    public record Material(String item,int count) {}
+    public enum Status { OK, MISSING, TOO_COMPLEX, PREPARING }
 
-    public sealed interface Step permits Gather, Craft, Smelt {}
+    public sealed interface Step permits Gather, Farm, Craft, Smelt, Supply {}
+
+    /** Probe an explicitly enabled storage source, then replan with actual inventory. */
+    public record Supply(String item, int count) implements Step {}
 
     /** Break any of these blocks until {@code count} more of the item are in the inventory. */
     public record Gather(String item, int count, List<String> blocks) implements Step {}
+
+    /** Obtain renewable ingredients through harvesting or animal interactions. */
+    public record Farm(String item, int count) implements Step {}
 
     /** Make the recipe {@code times} times. */
     public record Craft(String recipe, RecipeBook.Station station, int times, String item, int made) implements Step {}

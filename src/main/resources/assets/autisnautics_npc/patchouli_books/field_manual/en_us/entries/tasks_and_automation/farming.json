@@ -1,0 +1,28 @@
+{
+  "name": "Farms and baking",
+  "icon": "minecraft:cake",
+  "category": "autisnautics_npc:tasks_and_automation",
+  "sortnum": 2,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Bake a cake",
+      "text": "At a farm, try $(#006680)/npc bake Cora cake$(). Replace Cora with your bot's name.$(br2)Provide a cow, a chicken or egg, wheat or seeds, and growing sugar cane. The bot can make buckets from nine iron ingots and use a crafting table. Empty buckets come back after crafting."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Plant and harvest",
+      "text": "Try $(#006680)/npc harvest Cora wheat 3$(). Nearby crops are checked first. Bots can till dirt beside water, plant, use bone meal or wait for growth, then harvest and replant. Bring seeds or planting stock for wheat, carrots, potatoes and beetroot. Leave room for cane to grow."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Animals and remote work",
+      "text": "Use $(#006680)/npc breed Cora cow$() for one pair. You can also request sheep, pig or chicken. Keep two adults together within reach.$(br2)Active bots can work in explored terrain while you travel. Stay logged in. Check $(#006680)/npc info Cora$() to see what your bot is doing."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Finding ingredients",
+      "text": "Missing an ingredient? Your bot can search for crops, animals and raw materials, then bring supplies back to the job. Use $(#006680)/npc info Cora$() to check progress.$(br2)Search points reach 96 blocks by default. Scouts can generate new terrain while you are online if the server allows it."
+    }
+  ]
+}

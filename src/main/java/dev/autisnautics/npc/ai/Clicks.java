@@ -25,6 +25,9 @@ final class Clicks {
     static boolean open(BotPlayer bot, BlockPos pos) {
         close(bot);
         BlockState st = bot.level().getBlockState(pos);
+        // This display swaps the held item on use and never opens a storage menu.
+        if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock())
+                .toString().equals("supplementaries:item_shelf")) return false;
         if (!st.hasBlockEntity() && st.getMenuProvider(bot.level(), pos) == null) return false;
         emptyHand(bot); // a click that does not open anything must not place what it holds
         use(bot, pos, Direction.getNearest(Ships.toLocal(Ships.at(bot.level(), pos), bot.getEyePosition()).subtract(Vec3.atCenterOf(pos))));

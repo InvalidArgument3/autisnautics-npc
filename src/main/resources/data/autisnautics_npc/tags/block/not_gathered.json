@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
+    "#autisnautics_npc:dangerous_machines",
     "minecraft:cobblestone",
     "minecraft:cobbled_deepslate",
     "minecraft:farmland",

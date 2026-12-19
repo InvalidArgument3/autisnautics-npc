@@ -23,32 +23,45 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue TRACK_FOR_BOTS;
     public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
     public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
-    public static final ModConfigSpec.IntValue TICKET_RADIUS;
+    public static final ModConfigSpec.IntValue REMOTE_CHUNKS;
+    public static final ModConfigSpec.IntValue IDLE_DORMANCY_TICKS;
     public static final ModConfigSpec.IntValue IDLE_SLEEP_DISTANCE;
     public static final ModConfigSpec.BooleanValue SLEEP_WHEN_OWNER_OFFLINE;
     public static final ModConfigSpec.IntValue RESPAWN_DELAY_TICKS;
     public static final ModConfigSpec.BooleanValue DROP_ITEMS_ON_DEATH;
+    public static final ModConfigSpec.IntValue FOLLOW_LEASH;
+    public static final ModConfigSpec.IntValue FOLLOW_TELEPORT_SLACK;
     public static final ModConfigSpec.BooleanValue USE_GRAPPLES;
+    public static final ModConfigSpec.BooleanValue GENERATE_WHILE_SCOUTING;
+    public static final ModConfigSpec.IntValue EXPLORE_RADIUS;
     public static final ModConfigSpec.IntValue CRAFT_SEARCH_RADIUS;
     public static final ModConfigSpec.BooleanValue MINE_UNSEEN_ORE;
     public static final ModConfigSpec.IntValue MINE_LENGTH;
     public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
+    public static final ModConfigSpec.BooleanValue LLM_ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> LLM_URL;
+    public static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
+    public static final ModConfigSpec.IntValue LLM_MAX_TOKENS_PER_DAY;
+    public static final ModConfigSpec.IntValue LLM_MAX_REQUESTS_PER_MINUTE;
+    public static final ModConfigSpec.IntValue LLM_PER_PLAYER_PER_MINUTE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         b.push("bots");
         MAX_BOTS_PER_PLAYER = b.comment("How many bots one player may own.").defineInRange("maxBotsPerPlayer", 4, 0, 256);
-        TICKET_RADIUS = b.comment("Chunk ticket radius a working bot keeps around itself (3 = the 3x3 chunks around it tick).")
-            .defineInRange("ticketRadius", 3, 2, 8);
+        REMOTE_CHUNKS = b.comment("Global unique remote block-ticking chunks. Zero disables remote areas.").defineInRange("remoteChunks", 81, 0, 4096);
+        IDLE_DORMANCY_TICKS = b.comment("Ticks an idle bot keeps its remote area before going dormant (default 600 = 30s).").defineInRange("idleDormancyTicks", 600, 20, 72000);
         IDLE_SLEEP_DISTANCE = b.comment("A bot with no work (stay, or follow with the owner far away) is saved and removed from the world",
                 "when no real player is within this many blocks, and comes back when one is. 0 disables.")
             .defineInRange("idleSleepDistance", 128, 0, 4096);
-        SLEEP_WHEN_OWNER_OFFLINE = b.comment("Save and remove a player's bots while that player is offline.")
+        SLEEP_WHEN_OWNER_OFFLINE = b.comment("Offline owners' bots always sleep and hold no remote areas (retained for config compatibility).")
             .define("sleepWhenOwnerOffline", true);
-        RESPAWN_DELAY_TICKS = b.comment("Ticks after death before a bot respawns next to its owner.").defineInRange("respawnDelayTicks", 100, 20, 72000);
+        RESPAWN_DELAY_TICKS = b.comment("Ticks after death before a bot respawns at its spawn point (bed, respawn anchor, or world spawn).").defineInRange("respawnDelayTicks", 100, 20, 72000);
         DROP_ITEMS_ON_DEATH = b.comment("true: a dying bot drops its items and experience like a player (the keepInventory gamerule still applies).",
                 "false: it keeps everything, including Curios and other accessory slots, and respawns with it.")
             .define("dropItemsOnDeath", true);
+        FOLLOW_LEASH = b.comment("Follow leash radius in blocks; bots farther than followLeash + followTeleportSlack teleport to their owner.").defineInRange("followLeash", 8, 4, 64);
+        FOLLOW_TELEPORT_SLACK = b.comment("Extra distance beyond followLeash before a following bot teleports to its owner.").defineInRange("followTeleportSlack", 2, 0, 32);
         b.pop();
         b.push("thinking");
         WORKER_THREADS = b.comment("Threads that search paths and look for blocks for the bots. 0: chosen by the number of processors, at most 4.",
@@ -61,7 +74,7 @@ public final class NpcConfig {
         REMOTE_ENABLED = b.comment("Let brain processes on other computers do the thinking above (java -jar <this jar> --server host:port).",
                 "They need the secret in config/autisnautics_npc-brain.secret, which is made when this is first switched on.").worldRestart().define("enabled", false);
         REMOTE_ADDRESS = b.comment("The address of this computer to wait on. 127.0.0.1: only this computer itself, for example through an SSH tunnel.",
-                "Others can connect if it is an address in your network. Do not open it to the internet.").worldRestart().define("bindAddress", "127.0.0.1");
+                "Only numeric loopback addresses are accepted.").worldRestart().define("bindAddress", "127.0.0.1");
         REMOTE_PORT = b.worldRestart().defineInRange("port", 25585, 1, 65535);
         REMOTE_MAX = b.comment("How many may be connected at once.").worldRestart().defineInRange("maxBrains", 8, 1, 64);
         REMOTE_TIMEOUT = b.comment("A question that a brain has not answered after this many milliseconds goes to the server's own threads, and that brain gets a rest.")
@@ -86,6 +99,10 @@ public final class NpcConfig {
                 "they cannot walk to, or that are much quicker to grapple to.").define("useGrapples", true);
         b.pop();
         b.push("crafting");
+        GENERATE_WHILE_SCOUTING = b.comment("Allow active resource searches to generate terrain using remote work tickets.")
+            .define("generateWhileScouting", true);
+        EXPLORE_RADIUS = b.comment("Maximum distance to exploration waypoints from a crafting order. Zero disables excursions.")
+            .defineInRange("exploreRadius", 96, 0, 128);
         CRAFT_SEARCH_RADIUS = b.comment("How far around the place where it was asked a bot looks for material, in blocks (all heights, loaded chunks only).")
             .defineInRange("searchRadius", 48, 8, 128);
         MINE_UNSEEN_ORE = b.comment("false: bots only go for ore they can see, in the open or in a cave they can get to. When a craft order needs ore and",
@@ -95,6 +112,15 @@ public final class NpcConfig {
         MINE_LENGTH = b.comment("How many blocks of tunnel a bot digs for one sort of ore before it gives up.").defineInRange("mineLength", 400, 16, 10000);
         CRAFT_MAX_PLAN_MILLIS = b.comment("Give up planning a craft order after this long. Planning runs on its own thread, so this does not hold up the server.")
             .defineInRange("maxPlanMillis", 5000, 100, 60000);
+        b.pop();
+        b.push("llm");
+        LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")
+            .define("enabled", false);
+        LLM_URL = b.comment("Messages API endpoint.").define("url", "https://api.anthropic.com/v1/messages");
+        LLM_MODEL = b.comment("Model to ask.").define("model", "claude-haiku-5-5");
+        LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
+        LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);
+        LLM_PER_PLAYER_PER_MINUTE = b.comment("llm requests per minute, per player.").defineInRange("perPlayerPerMinute", 4, 0, 10000);
         b.pop();
         SPEC = b.build();
     }

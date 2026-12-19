@@ -40,7 +40,11 @@ public final class Planner {
      * @param cost   effort for one
      * @param tools  index into {@link Request#toolSets} of the tools that work, -1 for bare hands
      */
-    public record Source(int item, List<String> blocks, int supply, double cost, int tools) {}
+    public record Source(int item, List<String> blocks, int supply, double cost, int tools, boolean storage) {
+        public Source(int item, List<String> blocks, int supply, double cost, int tools) {
+            this(item, blocks, supply, cost, tools, false);
+        }
+    }
 
     /**
      * @param goal     make any of these items
@@ -52,7 +56,7 @@ public final class Planner {
     public record Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
                           List<int[]> toolSets, Set<Station> near, Set<String> banned, long maxMicros) {}
 
-    private enum Assume { NOTHING, LEAVES, ANYTHING }
+    private enum Assume { NOTHING, LEAVES, ANYTHING, PREPARE }
     private enum Way { NONE, STOCK, MINE, RECIPE, MISSING }
 
     private final Request q;
@@ -73,7 +77,10 @@ public final class Planner {
     private int[] via, setBest, left;
     private boolean[] settled;
 
-    private Planner(Request q) {
+    private final Set<String> nativeOres;
+
+    private Planner(Request q, Set<String> nativeOres) {
+        this.nativeOres = nativeOres;
         this.q = q;
         this.book = q.book;
         stationBase = book.sets.length;
@@ -82,7 +89,8 @@ public final class Planner {
         setTotal = toolBase + q.toolSets.size();
         extraSets = new int[setTotal - stationBase][];
         for (Station s : Station.values()) {
-            int i = s.item == null ? -1 : book.id(s.item);
+            // A loose pot cannot cook without a prepared heat source.
+            int i = s.item == null || s == Station.COOKING_POT || s == Station.PRESS || s == Station.MILL ? -1 : book.id(s.item);
             extraSets[s.ordinal()] = i < 0 ? new int[0] : new int[]{i};
         }
         IntArrayList fuels = new IntArrayList();
@@ -94,7 +102,51 @@ public final class Planner {
     }
 
     public static Plan plan(Request q) {
-        return new Planner(q).run();
+        return plan(q,Set.of());
+    }
+
+    static Plan plan(Request q, Set<String> nativeOres) {
+        return new Planner(q,nativeOres).run();
+    }
+
+    /** A second pass for blocked orders. Never execute the speculative steps of a MISSING plan. */
+    static Plan withPreparation(Request q, Set<String> nativeOres) {
+        Planner planner = new Planner(q,nativeOres);
+        Plan normal = planner.run();
+        if (normal.status()!=Plan.Status.MISSING || q.goal.length!=1) return normal;
+        if (!normal.missing().isEmpty() && normal.missing().stream().allMatch(m->m.why()==Plan.Why.NOT_NEARBY)
+                && q.book.allRecipes(q.goal[0]).stream().anyMatch(r->!planner.unavailable(r))) return normal;
+        return planner.prepare(normal);
+    }
+
+    private boolean preparing;
+
+    private boolean unavailable(RecipeBook.RecipeInfo r) {
+        Station s=r.station();
+        return s==null || q.banned.contains(r.id())
+            || (s==Station.MILL || s==Station.PRESS || s==Station.COOKING_POT) && !q.near.contains(s);
+    }
+
+    private Plan prepare(Plan normal) {
+        preparing=true;
+        int goal=q.goal[0];
+        noMine.clear();
+        noStock.clear();
+        noStock.add(goal);
+        for (int round=0;round<MAX_ROUNDS;round++) {
+            if (search(Assume.PREPARE)==-2) return normal;
+            Build b=new Build(round==MAX_ROUNDS-1);
+            b.make(goal,q.count,0);
+            if (b.tooBig) return normal;
+            if (b.again) continue;
+            if (b.missing.isEmpty() || b.blocked.isEmpty() && b.missing().stream().allMatch(m->m.why()==Plan.Why.NOT_NEARBY))
+                return normal;
+            if (b.steps.isEmpty() && b.materials.isEmpty()) return normal;
+            var materials=b.materials.entrySet().stream().map(e->new Plan.Material(book.items[e.getKey()],e.getValue())).toList();
+            return new Plan(Plan.Status.PREPARING,book.items[goal],b.steps(),b.missing(),
+                (System.nanoTime()-start)/1000,materials);
+        }
+        return normal;
     }
 
     private Plan run() {
@@ -164,6 +216,7 @@ public final class Planner {
         for (int r = 0; r < left.length; r++) {
             Station st = book.recipes[r].station();
             left[r] = book.recipes[r].sets().length + (st == Station.HAND ? 0 : 1) + (st.smelts() ? 1 : 0);
+            if (st == Station.CUTTING_BOARD && hasBoardTool(book.recipes[r], q.tools)) left[r]--;
             if (!q.banned.isEmpty() && q.banned.contains(book.recipes[r].id())) left[r] = Integer.MAX_VALUE;
         }
         for (Station st : q.near) done.add(stationBase + st.ordinal());
@@ -177,7 +230,13 @@ public final class Planner {
         if (assume != Assume.NOTHING) {
             IntSet asked = new IntOpenHashSet(q.goal); // "you lack the thing itself" explains nothing
             for (int i = 0; i < n; i++) {
-                if (!asked.contains(i) && (assume == Assume.ANYTHING || leaf(i))) offer(queue, i, missingCost(i), Way.MISSING, 0);
+                if (assume==Assume.PREPARE) {
+                    // Prefer expanding a supported parent over an unrelated machine alternative.
+                    if (leaf(i) || book.allRecipes(i).stream().allMatch(Planner.this::unavailable))
+                        offer(queue,i,missingCost(i),Way.MISSING,0);
+                    else if (!book.machines(i).isEmpty())
+                        offer(queue,i,1000*MISSING,Way.MISSING,0);
+                } else if (!asked.contains(i) && (assume == Assume.ANYTHING || leaf(i))) offer(queue, i, missingCost(i), Way.MISSING, 0);
             }
         }
         for (int s : done) settleSet(queue, s, -1, 0);
@@ -188,16 +247,29 @@ public final class Planner {
             Entry e = queue.poll();
             if (settled[e.item]) continue;
             settled[e.item] = true;
-            if (goals.contains(e.item)) return e.item;
+            if (assume!=Assume.PREPARE && goals.contains(e.item)) return e.item;
             if ((++polled & 255) == 0 && (System.nanoTime() - start) / 1000 > q.maxMicros) return -2;
             for (int s : book.setsOf[e.item]) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
             for (int s : extraOf.get(e.item)) if (setBest[s] < 0) settleSet(queue, s, e.item, cost[e.item]);
+        }
+        // No alternative recipe or source. Count the portions we can gather before reporting a shortage.
+        if (assume == Assume.ANYTHING) {
+            for (int i : noMine) {
+                Source src = q.sources.get(i);
+                if (goals.contains(src.item) && (src.tools < 0 || setBest[toolBase + src.tools] >= 0)) {
+                    way[src.item] = Way.MISSING;
+                    return src.item;
+                }
+            }
         }
         return -1;
     }
 
     /** Of the things to be told they lack, people would rather hear one that can be had somehow. */
     private double missingCost(int i) {
+        // A pack can replace raw metal drops with smeltable ore blocks.
+        // Prefer a local stone type only after stock and nearby sources have failed.
+        if (nativeOres.contains(book.items[i]) && !craftedNormally(i)) return 0.9 * MISSING;
         if (!craftedNormally(i)) return MISSING;
         if (!book.machines(i).isEmpty()) return 1.2 * MISSING;
         return !book.dropsOf(i).isEmpty() ? 12 * MISSING // only found as itself: perhaps a natural block, perhaps the storage block of an unknown metal
@@ -211,7 +283,7 @@ public final class Planner {
 
     /** Blocks drop themselves, but a chest is crafted, not dug up. Ores and the like are found under another block. */
     private boolean craftedNormally(int i) {
-        for (RecipeBook.Drop d : book.dropsOf(i)) if (!d.block().equals(book.items[i])) return false;
+        for (RecipeBook.Drop d : book.dropsOf(i)) if (!d.block().equals(book.items[i]) || nativeOres.contains(book.items[i])) return false;
         return true;
     }
 
@@ -234,7 +306,11 @@ public final class Planner {
         setBest[set] = best < 0 ? Integer.MAX_VALUE : best;
         setCost[set] = c;
         if (set < stationBase) {
-            for (int r : book.recipesUsing[set]) ingredientReady(queue, r);
+            for (int r : book.recipesUsing[set]) {
+                Recipe rec = book.recipes[r];
+                if (rec.station() == Station.CUTTING_BOARD && rec.sets()[1] == set && hasBoardTool(rec, q.tools)) continue;
+                ingredientReady(queue, r);
+            }
         } else if (set >= toolBase) {
             for (int i = 0; i < q.sources.size(); i++) if (q.sources.get(i).tools == set - toolBase) offerSource(queue, i);
         } else { // a station or fuel: few of these, so just look through the recipes
@@ -243,6 +319,11 @@ public final class Planner {
                 if (set == fuelSet ? st.smelts() : st.ordinal() == set - stationBase && st != Station.HAND) ingredientReady(queue, r);
             }
         }
+    }
+
+    private boolean hasBoardTool(Recipe recipe, IntSet tools) {
+        for (int option : book.sets[recipe.sets()[1]]) if (tools.contains(option)) return true;
+        return false;
     }
 
     private void ingredientReady(PriorityQueue<Entry> queue, int r) {
@@ -267,6 +348,9 @@ public final class Planner {
         final List<Object> steps = new ArrayList<>();          // Plan.Step, or an index into gathers
         final Map<Integer, int[]> gathers = new LinkedHashMap<>(); // source -> {amount}
         final Map<Integer, Integer> missing = new LinkedHashMap<>();
+        final Map<Integer,String> blocked = new LinkedHashMap<>();
+        final Map<Integer,Integer> materials = new LinkedHashMap<>();
+        int failures, visited;
         boolean again, tooBig;
 
         Build(boolean last) {
@@ -285,7 +369,11 @@ public final class Planner {
                 stock.addTo(item, -have);
                 n -= have;
             }
-            if (n <= 0 || stop()) return;
+            if (n > 0) make(item, n, depth);
+        }
+
+        void make(int item, int n, int depth) {
+            if (stop()) return;
             for (int i = 0; i < supply.length && n > 0 && !noMine.isEmpty(); i++) { // the little there is of it
                 if (q.sources.get(i).item == item && noMine.contains(i) && supply[i] > 0) {
                     int take = Math.min(n, supply[i]);
@@ -293,12 +381,8 @@ public final class Planner {
                     n -= take;
                 }
             }
-            if (n > 0) make(item, n, depth);
-        }
-
-        void make(int item, int n, int depth) {
-            if (stop()) return;
-            if (depth > MAX_DEPTH || steps.size() > MAX_STEPS) {
+            if (n == 0) return;
+            if (depth > MAX_DEPTH || steps.size() > MAX_STEPS || preparing && ++visited>MAX_STEPS*4) {
                 tooBig = true;
                 return;
             }
@@ -322,21 +406,79 @@ public final class Planner {
                         else again = true;
                         return;
                     }
-                    recipe(book.recipes[via[item]], n, depth);
+                    recipe(trimBatch(book.recipes[via[item]], n), n, depth);
                     making.remove(item);
                 }
-                default -> lack(item, n);
+                default -> {
+                    lack(item,n);
+                    if (preparing && making.add(item)) {
+                        expand(item,n,depth);
+                        making.remove(item);
+                    }
+                }
+            }
+        }
+
+        // Per-unit pricing favors large batches even when the last one wastes material.
+        // Compare only presses using the very same selected input, with no extra setup.
+        Recipe trimBatch(Recipe original, int n) {
+            if (!q.near.contains(Station.PRESS) || original.sets().length != 1
+                    || original.station() != Station.TABLE && original.station() != Station.HAND
+                    || n % original.count() == 0) return original;
+            int input = setBest[original.sets()[0]];
+            if (input < 0) return original;
+            long used = Math.ceilDiv((long)n, original.count()) * original.counts()[0];
+            for (int set : book.setsOf[input]) {
+                if (setBest[set] != input) continue;
+                for (int index : book.recipesUsing[set]) {
+                    Recipe alt = book.recipes[index];
+                    if (alt.station() == Station.PRESS && alt.output() == original.output()
+                            && alt.sets().length == 1 && !q.banned.contains(alt.id())
+                            && Math.ceilDiv((long)n, alt.count()) * alt.counts()[0] < used) return alt;
+                }
+            }
+            return original;
+        }
+
+        // Follow one recipe, never the union of several alternatives. Reserve stock
+        // across all branches and keep the machine output unavailable to parents.
+        void expand(int item,int n,int depth) {
+            if (!craftedNormally(item)) return;
+            RecipeBook.RecipeInfo best=null;
+            double score=Double.POSITIVE_INFINITY;
+            for (var r:book.allRecipes(item)) {
+                if (!unavailable(r) || r.count()<=0 || r.sets().length==0) continue;
+                double price=0;
+                for (int i=0;i<r.sets().length;i++) {
+                    int set=r.sets()[i], choice=setBest[set];
+                    if (choice<0 || making.contains(choice)) { price=Double.POSITIVE_INFINITY; break; }
+                    price+=setCost[set]*r.counts()[i];
+                }
+                price*=Math.ceilDiv(n,r.count());
+                if (price<score || best!=null && price==score && r.id().compareTo(best.id())<0) {
+                    score=price;
+                    best=r;
+                }
+            }
+            if (best==null) return;
+            blocked.put(item,best.type());
+            for (int i=0;i<best.sets().length && !stop();i++) {
+                long total=Math.ceilDiv((long)n,best.count())*best.counts()[i];
+                if (total>1_000_000) { tooBig=true; return; }
+                needSet(best.sets()[i],(int)total,depth,true);
             }
         }
 
         void lack(int item, int n) {
+            failures++;
             missing.merge(item, n, Integer::sum);
         }
 
         boolean gather(int s, int n, int depth) {
             Source src = q.sources.get(s);
+            int before=failures;
             if (src.tools >= 0) tool(src.tools, depth);
-            if (stop()) return false;
+            if (stop() || preparing && failures!=before) return false;
             supply[s] -= n;
             int[] g = gathers.get(s);
             if (g == null) {
@@ -352,23 +494,36 @@ public final class Planner {
             for (int t : q.toolSets.get(set)) if (held.contains(t)) return;
             int best = setBest[toolBase + set];
             if (best < 0 || best == Integer.MAX_VALUE) return;
+            int before=failures;
             need(best, 1, depth + 1);
-            held.add(best);
+            if (!preparing || before==failures) held.add(best);
         }
 
         void station(Station st, int depth) {
             if (st == Station.HAND || stations.contains(st)) return;
             int item = book.id(st.item);
+            int before=failures;
             if (!held.contains(item)) need(item, 1, depth + 1);
+            if (preparing && before!=failures) return;
             held.add(item);
             stations.add(st);
         }
 
         void recipe(Recipe r, int n, int depth) {
+            int before=failures;
             int times = (n + r.count() - 1) / r.count();
             station(r.station(), depth);
-            for (int i = 0; i < r.sets().length; i++) needSet(r.sets()[i], r.counts()[i] * times, depth);
-            if (stop()) return;
+            if (r.station() == Station.CUTTING_BOARD) {
+                needSet(r.sets()[0], times, depth);
+                if (!hasBoardTool(r, held)) {
+                    int tool = setBest[r.sets()[1]];
+                    need(tool, 1, depth + 1);
+                    held.add(tool);
+                }
+            } else {
+                for (int i = 0; i < r.sets().length; i++) needSet(r.sets()[i], r.counts()[i] * times, depth);
+            }
+            if (stop() || preparing && failures!=before) return;
             String out = book.items[r.output()];
             if (r.station().smelts()) {
                 int ticks = r.cookTicks() * r.station().burnRate * times;
@@ -376,7 +531,7 @@ public final class Planner {
                 if (f < 0) f = setBest[fuelSet];
                 int count = Math.max(1, (ticks + book.fuel[f] - 1) / book.fuel[f]);
                 need(f, count, depth + 1);
-                if (stop()) return;
+                if (stop() || preparing && failures!=before) return;
                 steps.add(new Plan.Smelt(r.id(), r.station(), times, out, times * r.count(), book.items[f], count));
             } else {
                 steps.add(new Plan.Craft(r.id(), r.station(), times, out, times * r.count()));
@@ -395,15 +550,23 @@ public final class Planner {
         }
 
         void needSet(int set, int n, int depth) {
+            needSet(set,n,depth,false);
+        }
+
+        void needSet(int set,int n,int depth,boolean record) {
             int[] options = book.sets[set];
             for (int i = 0; i < options.length && n > 0; i++) {
                 int have = Math.min(stock.get(options[i]), n);
                 if (have > 0) {
+                    if (record) materials.merge(options[i],have,Integer::sum);
                     stock.addTo(options[i], -have);
                     n -= have;
                 }
             }
-            if (n > 0 && !stop()) need(setBest[set], n, depth + 1);
+            if (n > 0 && !stop()) {
+                if (record) materials.merge(setBest[set],n,Integer::sum);
+                need(setBest[set], n, depth + 1);
+            }
         }
 
         List<Plan.Step> steps() {
@@ -413,7 +576,10 @@ public final class Planner {
                     out.add(s);
                 } else {
                     Source src = q.sources.get((Integer) o);
-                    out.add(new Plan.Gather(book.items[src.item], gathers.get(o)[0], src.blocks));
+                    int count = gathers.get(o)[0];
+                    if (src.storage) out.add(new Plan.Supply(book.items[src.item], count));
+                    else if (src.blocks.isEmpty()) out.add(new Plan.Farm(book.items[src.item], count));
+                    else out.add(new Plan.Gather(book.items[src.item], count, src.blocks));
                 }
             }
             return Collections.unmodifiableList(out);
@@ -421,7 +587,9 @@ public final class Planner {
 
         List<Plan.Missing> missing() {
             List<Plan.Missing> out = new ArrayList<>();
-            missing.forEach((i, n) -> out.add(Planner.this.missing(i, n)));
+            missing.forEach((i,n) -> out.add(blocked.containsKey(i)
+                ? new Plan.Missing(book.items[i],n,Plan.Why.MACHINE,List.of(blocked.get(i)))
+                : Planner.this.missing(i,n)));
             return Collections.unmodifiableList(out);
         }
     }
@@ -433,9 +601,11 @@ public final class Planner {
         List<String> natural = blocks.stream().filter(b -> book.id(b) < 0 || !book.made[book.id(b)]).toList();
         blocks = (natural.isEmpty() ? blocks : natural).stream().limit(4).toList();
         boolean self = blocks.size() == 1 && blocks.get(0).equals(book.items[item]);
-        Set<String> machines = book.machines(item);
-        if (!machines.isEmpty() && (blocks.isEmpty() || self)) {
-            return new Plan.Missing(book.items[item], n, Plan.Why.MACHINE, machines.stream().limit(4).toList());
+        // A supported recipe beats a machine one in the explanation: the build already reported the missing materials.
+        Set<String> machines = book.made[item] ? Set.of() : book.machines(item);
+        // A machine recipe (e.g. Create milling) does not make natural vanilla terrain machine-only.
+        if (!machines.isEmpty() && !nativeOres.contains(book.items[item]) && (blocks.isEmpty() || self && !book.items[item].startsWith("minecraft:"))) {
+            return new Plan.Missing(book.items[item], n, Plan.Why.MACHINE, machines.stream().sorted().toList());
         }
         if (!blocks.isEmpty()) return new Plan.Missing(book.items[item], n, Plan.Why.NOT_NEARBY, blocks);
         return new Plan.Missing(book.items[item], n, Plan.Why.UNKNOWN, List.of());

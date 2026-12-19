@@ -1,5 +1,7 @@
 package dev.autisnautics.npc.ai;
 
+import dev.autisnautics.npc.compat.HarnessDrill;
+
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
@@ -55,8 +57,13 @@ public final class Gatherer {
     @Nullable private BlockPos current;
     @Nullable private BlockPos lastMined;
     private int patience, collectTicks, inTheWay;
+    private boolean generator;
     private int mined;
+    private int detourTicks;
     private int blacklistAge;
+    private boolean mineExhausted;
+
+    boolean mineExhausted() { return mineExhausted; }
 
     Gatherer(BotPlayer bot, Navigator nav, Miner miner, BotBrain brain) {
         this.bot = bot;
@@ -64,11 +71,82 @@ public final class Gatherer {
         this.miner = miner;
         this.brain = brain;
         this.finder = new BlockFinder(bot);
+        finder.allowDrill = true;
         this.mine = new Mine(bot, nav, finder);
     }
 
+    private final HarnessDrill drill = new HarnessDrill();
+    private BlockState drilling;
+    private int drillStart, batchLimit = 1, batchMined;
+
+    private BlockPos cliffBase;
+    private boolean triedCliff;
+
+    void abortCliff() {
+        stopDrill();
+        phase=Phase.FIND;
+        if (current!=null) finder.blacklist.add(current.asLong());
+    }
+
+    private boolean inReach(BlockPos at, double margin) {
+        if (bot.canInteractWithBlock(at,margin)) return true;
+        if (!bot.level().isLoaded(at) || Ships.at(bot.level(),at)!=null) return false;
+        int reach = HarnessDrill.range(bot);
+        return reach>0 && bot.getEyePosition().closerThan(Vec3.atCenterOf(at),reach)
+                && HarnessDrill.supports(bot,bot.level().getBlockState(at)) && inTheWay(bot.serverLevel(),at)==null;
+    }
+
+    // Expand by whole faces. A cuboid containing even one ineligible cell is never submitted.
+    private boolean startDrill(BlockPos target, BlockState state) {
+        if (batchLimit <= 1 || state.hasBlockEntity() || Ships.at(bot.level(),target)!=null
+                || !HarnessDrill.supports(bot,state) || generatorOutput(bot.serverLevel(),target,state))
+            return drill.start(bot,target,state);
+        int side = HarnessDrill.span(bot), reach = HarnessDrill.range(bot);
+        BlockPos lo = target, hi = target;
+        int count = 1;
+        var level = bot.serverLevel();
+        if (!mayClear(level,target) || target.equals(bot.blockPosition().below()))
+            return drill.start(bot,target,state);
+        var directions = java.util.EnumSet.allOf(Direction.class);
+        while (!directions.isEmpty() && count < batchLimit) {
+            for (var it = directions.iterator(); it.hasNext();) {
+                Direction d = it.next();
+                boolean positive = d.getAxisDirection()==Direction.AxisDirection.POSITIVE;
+                BlockPos a = positive ? lo : lo.relative(d), b = positive ? hi.relative(d) : hi;
+                int dx=b.getX()-a.getX()+1, dy=b.getY()-a.getY()+1, dz=b.getZ()-a.getZ()+1;
+                int volume=dx*dy*dz;
+                if (dx>side || dy>side || dz>side || volume>batchLimit) { it.remove(); continue; }
+                boolean ok = true;
+                for (BlockPos p : BlockPos.betweenClosed(a,b)) {
+                    if (p.getX()>=lo.getX() && p.getX()<=hi.getX() && p.getY()>=lo.getY()
+                            && p.getY()<=hi.getY() && p.getZ()>=lo.getZ() && p.getZ()<=hi.getZ()) continue;
+                    if (brain.cliff.working(this) && p.getY()<target.getY()) { ok=false; break; }
+                    if (!level.isLoaded(p) || !bot.getEyePosition().closerThan(Vec3.atCenterOf(p),reach)
+                            || p.equals(bot.blockPosition().below()) || level.getBlockState(p)!=state
+                            || !finder.eligibleNeighbor(p,state) || !mayClear(level,p)) { ok=false; break; }
+                }
+                if (!ok) { it.remove(); continue; }
+                lo=a;
+                hi=b;
+                count=volume;
+            }
+        }
+        return count>1 ? drill.start(bot,lo,hi) : drill.start(bot,target,state);
+    }
+
+    private void stopDrill() {
+        brain.cliff.recall(this);
+        drill.stop(bot);
+        drilling = null;
+    }
+
     public void reset() {
+        stopDrill();
+        mineExhausted = false;
+        deferredScaffolds = 0;
         climbNeed = 0;
+        cliffBase = null;
+        triedCliff = false;
         if (climb != null) climb.reset();
         phase = Phase.FIND;
         current = null;
@@ -88,10 +166,12 @@ public final class Gatherer {
 
     /** Fetches blocks to pillar up with, for what is too high to reach. */
     @Nullable private Gatherer climb;
-    private int climbNeed;
+    private int climbNeed, deferredScaffolds;
     private static final int MAX_DIVES = 2;
     private int divesBefore;
     private boolean forClimbing; // this one is the fetcher: takes only what it can reach
+
+    @Nullable BlockState neededToolFor() { return finder.tooHard(); }
 
     /** Has mined something it has not finished picking up. */
     boolean collecting() {
@@ -121,24 +201,34 @@ public final class Gatherer {
         return spec.indexOf('[') < 0 ? s -> s.is(b) : s -> s.is(b) && CraftPlanning.matches(s, spec);
     }
 
+    String debugAction(Order o) {
+        return phase + " " + o.blocks + " " + o.progress + "/" + o.count + " tools requested " + o.toolAttempts;
+    }
+
     /** The gather order. */
     public void tick(Order o) {
+        batchLimit = o.count>0 ? Math.min(256,o.count-o.progress) : 256;
         int before = mined;
         Result r = work(o.blocks, o.pos, o.radius, BlockFinder.Mode.ORDER, () -> o.count > 0 && o.progress >= o.count);
         o.progress += mined - before;
         switch (r) {
             case DONE -> brain.finish(Component.translatable("autisnautics_npc.msg.gather_done", o.progress, o.blocks));
-            case FULL -> brain.finish(Component.translatable("autisnautics_npc.msg.inventory_full", o.progress, o.blocks));
+            case FULL -> {
+                Order delivery = bot.record.routes.poll(bot, o);
+                if (delivery != null) brain.accept(delivery);
+                else brain.finish(Component.translatable("autisnautics_npc.msg.inventory_full", o.progress, o.blocks), true);
+            }
             case NONE -> brain.finish(Component.translatable(predicate == null ? "autisnautics_npc.msg.unknown_block"
                     : finder.hidden() != null ? "autisnautics_npc.msg.gather_unseen" : "autisnautics_npc.msg.gather_none",
-                o.blocks, o.radius, o.progress));
+                o.blocks, o.radius, o.progress), true);
             case NO_TOOL -> {
+                miner.note(bot, "no suitable harvest tool");
                 BlockState hard = finder.tooHard();
                 Block b = hard == null ? net.minecraft.world.level.block.Blocks.AIR : hard.getBlock();
-                if (o.triedTool || hard == null) {
-                    brain.finish(Component.translatable("autisnautics_npc.msg.no_tool", b.getName()));
+                if (o.toolAttempts >= 3 || hard == null) {
+                    brain.finish(Component.translatable("autisnautics_npc.msg.no_tool", b.getName()), true);
                 } else { // get one first, like a player would
-                    o.triedTool = true;
+                    o.toolAttempts++;
                     brain.say(Component.translatable("autisnautics_npc.msg.need_tool", b.getName()));
                     brain.accept(Order.craft("@" + BuiltInRegistries.BLOCK.getKey(b), 1, o.pos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), o));
                 }
@@ -160,6 +250,7 @@ public final class Gatherer {
             if (finder.blacklist.contains(pos.asLong())) return Result.NONE;
             current = pos;
             phase = Phase.GOTO;
+            detourTicks = 0;
             divesBefore = brain.dives();
         }
         return act();
@@ -171,6 +262,12 @@ public final class Gatherer {
             reset();
             spec = blocks;
             predicate = parse(blocks);
+            if (predicate != null && !forClimbing && mode != BlockFinder.Mode.SURFACE)
+                dev.autisnautics.npc.compat.Wearables.prepareMagnet(bot);
+            if (predicate != null && mode == BlockFinder.Mode.MATERIAL) {
+                predicate = predicate.and(s -> !s.is(dev.autisnautics.npc.NpcTags.NEVER_BREAK)
+                    && !s.is(dev.autisnautics.npc.NpcTags.NOT_GATHERED) && !s.hasBlockEntity());
+            }
         }
         if (predicate == null) return Result.NONE;
         if (climbNeed > 0) {
@@ -197,6 +294,7 @@ public final class Gatherer {
                 if (s == Mine.State.DIGGING) return Result.RUNNING;
                 if (s == Mine.State.NO_TOOL) return Result.NO_TOOL;
                 if (s == Mine.State.EXHAUSTED) {
+                    mineExhausted = true;
                     brain.say(Component.translatable("autisnautics_npc.msg.mine_empty", mine.length(), mine.ore().getBlock().getName()));
                     return Result.NONE;
                 }
@@ -205,6 +303,9 @@ public final class Gatherer {
                 if (!finder.running()) finder.start(predicate, anchor, radius, mode);
                 if (!finder.step()) return Result.RUNNING;
                 current = finder.result();
+                if (current == null && Packs.retrieveTool(bot, finder.tooHard())) return Result.RUNNING;
+                if (current == null && mode == BlockFinder.Mode.MATERIAL && bot.record.order.scouting())
+                    current = finder.nearbySurface();
                 if (current == null) {
                     if (mode == BlockFinder.Mode.MATERIAL && finder.hidden() != null && NpcConfig.ALLOW_BREAKING.get()) {
                         BlockState ore = finder.hidden();
@@ -216,16 +317,24 @@ public final class Gatherer {
                 }
             }
             phase = Phase.GOTO;
+            cliffBase = null;
+            triedCliff = false;
+            detourTicks = 0;
             divesBefore = brain.dives();
+            deferredScaffolds = 0;
             if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
-                if (InventoryHelper.scaffolds(bot) < need) climbNeed = need;
+                if (InventoryHelper.scaffolds(bot) < need) {
+                    if (nav.hasHarness()) deferredScaffolds = need;
+                    else climbNeed = need;
+                }
             }
         }
         return act();
     }
 
     private void giveUpOn(BlockPos pos) {
+        stopDrill();
         finder.blacklist.add(pos.asLong());
         nav.stop();
         phase = Phase.FIND;
@@ -240,17 +349,60 @@ public final class Gatherer {
         }
         switch (phase) {
             case GOTO -> {
-                if (!predicate.test(level.getBlockState(current))) {
+                if (!level.isLoaded(current) || !predicate.test(level.getBlockState(current))) {
                     phase = Phase.FIND;
                     break;
                 }
-                if (bot.canInteractWithBlock(current, -0.5) && bot.onGround()) {
+                // A waystone or machine can hide a reachable block after travel.
+                // Walk around it without digging through the installation.
+                if (detourTicks > 0 || bot.canInteractWithBlock(current, -0.5) && bot.onGround()) {
+                    BlockPos obstruction = inTheWay(level, current);
+                    if (obstruction != null && level.getBlockState(obstruction).hasBlockEntity()) {
+                        var state = nav.scoutTo(Target.near(Vec3.atCenterOf(current), 2.0), ~current.asLong());
+                        if (++detourTicks > 100 || state == Navigator.State.FAILED || state == Navigator.State.ARRIVED)
+                            giveUpOn(current);
+                        return Result.RUNNING;
+                    }
+                    if (detourTicks > 0) nav.stop();
+                    detourTicks = 0;
+                }
+                if (bot.onGround() && inReach(current,-0.5)) {
                     nav.stop();
                     startMining();
                     break;
                 }
+                if (!triedCliff && current.getY()-bot.getBlockY()>=4 && nav.hasHarness()
+                        && HarnessDrill.supports(bot,level.getBlockState(current))) {
+                    if (cliffBase==null) cliffBase=CliffWork.approach(bot,current);
+                    if (cliffBase!=null) {
+                        Vec3 base=Vec3.atBottomCenterOf(cliffBase);
+                        if (bot.onGround() && bot.position().distanceTo(base)<0.8) {
+                            nav.stop();
+                            triedCliff=true;
+                            if (brain.cliff.start(bot,this,cliffBase,current)) {
+                                startMining();
+                                break;
+                            }
+                        } else {
+                            var state=nav.scoutTo(Target.feet(base,0.5),current.asLong() ^ 0x43524946L);
+                            if (state!=Navigator.State.FAILED && state!=Navigator.State.ARRIVED) {
+                                nav.tick();
+                                break;
+                            }
+                            nav.stop();
+                        }
+                    }
+                    triedCliff=true;
+                }
+                if (nav.shortcut(current)) return Result.RUNNING;
                 Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(current), 3.5), current.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(current, 0.5)) {
+                    if (deferredScaffolds > 0) {
+                        nav.stop();
+                        climbNeed = deferredScaffolds;
+                        deferredScaffolds = 0;
+                        break;
+                    }
                     if (current.getY() > bot.getEyeY() + 2) finder.giveUpAround(current);
                     giveUpOn(current);
                     break;
@@ -262,12 +414,49 @@ public final class Gatherer {
                 nav.tick();
             }
             case MINE -> {
+                // The harness breaks blocks on its own player tick, between brain updates.
+                if (drilling != null) {
+                    BlockState original = drilling;
+                    int completed = drill.completed(bot);
+                    if (completed>0) {
+                        mined += completed;
+                        batchMined += completed;
+                        drillStart = bot.tickCount;
+                    }
+                    if (drill.size()>0 && level.isLoaded(current) && bot.tickCount-drillStart < 640
+                            && drill.running(bot) && !InventoryHelper.isFull(bot) && drill.refuel(bot)) break;
+                    stopDrill();
+                    if (batchMined>0) collect(level,original);
+                    else if (!bot.canInteractWithBlock(current,0.5)) phase = Phase.GOTO;
+                    else giveUpOn(current);
+                    break;
+                }
+                if (brain.cliff.working(this) && (!level.isLoaded(current) || !predicate.test(level.getBlockState(current))
+                        || !HarnessDrill.supports(bot,level.getBlockState(current)) || !inReach(current,0.5))) {
+                    abortCliff();
+                    break;
+                }
+                if (!level.isLoaded(current) || !Protection.canBreak(bot, current)) {
+                    miner.reset(bot);
+                    giveUpOn(current);
+                    break;
+                }
                 BlockState st = level.getBlockState(current);
                 if (!predicate.test(st)) {
                     phase = Phase.FIND;
                     break;
                 }
-                if (!InventoryHelper.canHarvest(bot, st)) { // the tool broke
+                // Combat can move a worker away between mining ticks. A distant
+                // block is still a valid target and must not be blacklisted.
+                if (!inReach(current,0.5)) {
+                    miner.reset(bot);
+                    clearing = null;
+                    phase = Phase.GOTO;
+                    break;
+                }
+                if (!finder.harvestable(st)) { // the tool broke
+                    miner.reset(bot);
+                    miner.note(bot, "lost harvest tool");
                     phase = Phase.FIND;
                     break;
                 }
@@ -280,16 +469,23 @@ public final class Gatherer {
                     clearing = first;
                 }
                 BlockPos target = clearing != null ? clearing : current;
+                if (clearing == null && !miner.busy() && startDrill(target,st)) {
+                    batchMined = 0;
+                    drilling = st;
+                    drillStart = bot.tickCount;
+                    break;
+                }
+                if (brain.cliff.working(this)) {
+                    abortCliff();
+                    break;
+                }
                 if (miner.tick(bot, target)) {
                     if (target == clearing) {
                         clearing = null;
                         break;
                     }
                     mined++;
-                    patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS; // worth digging after
-                    lastMined = current;
-                    collectTicks = 0;
-                    phase = Phase.COLLECT;
+                    collect(level, st);
                 } else if (miner.failed()) {
                     miner.reset(bot);
                     clearing = null;
@@ -303,6 +499,15 @@ public final class Gatherer {
                     break;
                 }
                 if (collectTicks < 8) break; // let the drop settle
+                if (generator) {
+                    // Stay at the mining position. Chasing a drop into the channel exposes
+                    // the bot to lava and can lead to breaking the generator's casing.
+                    nav.stop();
+                    if (level.isLoaded(lastMined) && (predicate.test(level.getBlockState(lastMined))
+                            || !level.getBlockState(lastMined).getCollisionShape(level,lastMined).isEmpty()))
+                        phase = Phase.FIND;
+                    break;
+                }
                 ItemEntity item = nearestDrop(level, lastMined);
                 if (item == null) {
                     nav.stop();
@@ -321,6 +526,14 @@ public final class Gatherer {
             default -> { }
         }
         return Result.RUNNING;
+    }
+
+    private void collect(ServerLevel level, BlockState st) {
+        generator = generatorOutput(level,current,st);
+        patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS;
+        lastMined = current;
+        collectTicks = 0;
+        phase = Phase.COLLECT;
     }
 
     @Nullable private BlockPos clearing; // a block between the eyes and the one to mine
@@ -344,6 +557,27 @@ public final class Gatherer {
             if (level.clip(new ClipContext(eye, f, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bot)).getBlockPos().equals(target)) return null;
         }
         return hit.getBlockPos();
+    }
+
+    private static boolean generatorOutput(ServerLevel level, BlockPos pos, BlockState state) {
+        boolean basalt = state.is(net.minecraft.world.level.block.Blocks.BASALT)
+            && level.getBlockState(pos.below()).is(net.minecraft.world.level.block.Blocks.SOUL_SOIL);
+        if (!(basalt || state.is(net.minecraft.world.level.block.Blocks.COBBLESTONE)
+                || state.is(net.minecraft.world.level.block.Blocks.ANDESITE)
+                || state.is(net.minecraft.world.level.block.Blocks.DIORITE)
+                || state.is(net.minecraft.world.level.block.Blocks.GRANITE)
+                || state.is(net.minecraft.world.level.block.Blocks.STONE)
+                || state.is(net.minecraft.world.level.block.Blocks.DEEPSLATE))) return false;
+        boolean lava = false, catalyst = false;
+        for (Direction d : Direction.values()) {
+            var side = pos.relative(d);
+            if (!level.isLoaded(side)) continue;
+            var fluid = level.getFluidState(side);
+            lava |= fluid.is(FluidTags.LAVA);
+            catalyst |= basalt ? level.getBlockState(side).is(net.minecraft.world.level.block.Blocks.BLUE_ICE)
+                : fluid.is(FluidTags.WATER);
+        }
+        return lava && catalyst;
     }
 
     private boolean mayClear(ServerLevel level, BlockPos pos) {

@@ -1,0 +1,18 @@
+{
+  "replace": false,
+  "values": [
+    "#autisnautics_npc:dangerous_machines",
+    "minecraft:campfire",
+    "minecraft:soul_campfire",
+    "minecraft:magma_block",
+    "minecraft:cactus",
+    "minecraft:sweet_berry_bush",
+    "minecraft:powder_snow",
+    "minecraft:fire",
+    "minecraft:soul_fire",
+    "minecraft:lava",
+    "minecraft:spawner",
+    "minecraft:wither_rose",
+    "minecraft:pointed_dripstone"
+  ]
+}

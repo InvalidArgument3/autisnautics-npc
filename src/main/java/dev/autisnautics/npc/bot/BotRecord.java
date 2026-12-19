@@ -2,6 +2,7 @@ package dev.autisnautics.npc.bot;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
+import dev.autisnautics.npc.ai.Formation;
 import dev.autisnautics.npc.ai.Order;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -24,20 +25,32 @@ public final class BotRecord {
     public UUID owner;
     public String ownerName;
     @Nullable public String skinValue, skinSignature;
+    public final dev.autisnautics.npc.ai.StorageRoutes supplies = new dev.autisnautics.npc.ai.StorageRoutes();
+    public final dev.autisnautics.npc.ai.StorageRoutes routes = new dev.autisnautics.npc.ai.StorageRoutes();
     public Order order = Order.follow();
     public ResourceKey<Level> dimension = Level.OVERWORLD;
     public BlockPos lastPos = BlockPos.ZERO;
+    @Nullable public Formation formation;
+    public int place, formationRight, formationBack;
+    public int group; // 0 = ungrouped
+    public boolean autoEquip;
+    public boolean autoWaystones;
+    public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
     /** Never put to sleep (tests and admin-spawned bots). */
     public boolean alwaysActive;
+    /** Bot died and still needs to respawn at its spawn point (persisted across logout/restart). */
+    public boolean pendingRespawn;
 
     // runtime only
     @Nullable public transient BotPlayer entity;
     public transient boolean sleeping = true;
     public transient int deadTicks;
     public transient boolean pendingSpawn;
-    @Nullable public transient net.minecraft.server.level.ServerLevel ticketLevel;
-    @Nullable public transient net.minecraft.world.level.ChunkPos ticketPos;
-    public transient int ticketRadius;
+    public transient String areaState = "dormant";
+    public transient boolean lookaheadBlocked;
+    public transient String planSource = "";
+    transient int areaAge, idleTicks, retryArea;
+    transient net.minecraft.world.level.ChunkPos checkedArea;
 
     public BotRecord(UUID id, String name, UUID owner, String ownerName) {
         this.id = id;
@@ -50,8 +63,11 @@ public final class BotRecord {
         return p.getUUID().equals(owner);
     }
 
+    public static final String BOT_PROPERTY = "autisnautics_npc:bot";
+
     public GameProfile profile() {
         GameProfile p = new GameProfile(id, name);
+        p.getProperties().put(BOT_PROPERTY, new Property(BOT_PROPERTY, "true"));
         if (skinValue != null) p.getProperties().put("textures", new Property("textures", skinValue, skinSignature));
         return p;
     }
@@ -66,10 +82,23 @@ public final class BotRecord {
             t.putString("skin", skinValue);
             if (skinSignature != null) t.putString("skinSig", skinSignature);
         }
+        t.putBoolean("autoEquip", autoEquip);
+        t.putBoolean("autoWaystones", autoWaystones);
+        t.put("routes", routes.save());
+        t.put("supplies", supplies.save());
         t.put("order", order.save());
         t.putString("dim", dimension.location().toString());
         t.putLong("pos", lastPos.asLong());
+        if (formation != null) {
+            t.putString("formation", formation.name());
+            t.putInt("place", place);
+            t.putInt("right", formationRight);
+            t.putInt("back", formationBack);
+        }
+        if (group != 0) t.putInt("group", group);
+        if (llmMode) t.putBoolean("llmMode", true);
         if (alwaysActive) t.putBoolean("alwaysActive", true);
+        if (pendingRespawn) t.putBoolean("pendingRespawn", true);
         return t;
     }
 
@@ -79,11 +108,27 @@ public final class BotRecord {
             r.skinValue = t.getString("skin");
             r.skinSignature = t.contains("skinSig") ? t.getString("skinSig") : null;
         }
+        r.autoEquip = t.getBoolean("autoEquip");
+        r.autoWaystones = t.getBoolean("autoWaystones");
+        r.routes.load(t);
+        r.supplies.load(t.getList("supplies", net.minecraft.nbt.Tag.TAG_COMPOUND));
         r.order = Order.load(t.getCompound("order"));
         ResourceLocation dim = ResourceLocation.tryParse(t.getString("dim"));
         if (dim != null) r.dimension = ResourceKey.create(Registries.DIMENSION, dim);
         r.lastPos = BlockPos.of(t.getLong("pos"));
+        if (t.contains("formation") && t.getInt("place") >= 0 && t.getInt("back") >= 3) {
+            try {
+                r.formation = Formation.valueOf(t.getString("formation"));
+                r.place = t.getInt("place");
+                r.formationRight = t.getInt("right");
+                r.formationBack = t.getInt("back");
+            } catch (IllegalArgumentException ignored) { /* unknown shape: ordinary follow */ }
+        }
+        int group = t.getInt("group");
+        if (group >= 1 && group <= 9) r.group = group;
+        r.llmMode = t.getBoolean("llmMode");
         r.alwaysActive = t.getBoolean("alwaysActive");
+        r.pendingRespawn = t.getBoolean("pendingRespawn");
         return r;
     }
 }

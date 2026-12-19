@@ -97,6 +97,11 @@ final class LootReader {
 
     private static Chance condition(JsonObject k) {
         switch (str(k, "condition")) {
+            // An empty decoded predicate accepts every tool. Modded tables can
+            // put this before a fallback drop in an alternatives entry.
+            case "match_tool" -> {
+                return k.get("predicate") instanceof JsonObject p && p.isEmpty() ? new Chance(1, "") : null;
+            }
             case "survives_explosion" -> { return new Chance(1, ""); }
             case "random_chance" -> { return new Chance(number(k.has("chance") ? k.get("chance") : null), ""); }
             case "table_bonus" -> {
@@ -122,7 +127,7 @@ final class LootReader {
 
     private static boolean onlyTools(JsonObject t) {
         String type = str(t, "condition");
-        if (type.equals("match_tool")) return true;
+        if (type.equals("match_tool")) return t.get("predicate") instanceof JsonObject p && !p.isEmpty();
         if (!type.equals("any_of") && !type.equals("all_of") || !(t.get("terms") instanceof JsonArray a)) return false;
         for (JsonElement e : a) if (!(e instanceof JsonObject o) || !onlyTools(o)) return false;
         return true;

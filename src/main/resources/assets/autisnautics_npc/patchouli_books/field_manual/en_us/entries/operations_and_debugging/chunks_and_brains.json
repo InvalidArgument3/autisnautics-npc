@@ -1,0 +1,18 @@
+{
+  "name": "Chunk Budgets & Remote Brains",
+  "icon": "minecraft:ender_pearl",
+  "category": "autisnautics_npc:operations_and_debugging",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Chunk Budgets & Dormancy",
+      "text": "To keep server tick time bounded, NPCs respect remote chunk budgets.$(br2)Bots outside active player range or over the chunk budget enter dormancy until a player approaches or budget frees up."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Distributed Planning",
+      "text": "Heavy planning and LLM/scripted decision-making can be offloaded to a distributed remote brain worker ($(o)BrainMain$()).$(br2)The game server streams state snapshots and receives action decisions asynchronously without stalling the main tick."
+    }
+  ]
+}

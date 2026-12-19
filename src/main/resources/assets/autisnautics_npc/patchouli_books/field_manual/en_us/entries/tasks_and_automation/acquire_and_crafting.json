@@ -1,0 +1,18 @@
+{
+  "name": "Survival Acquisition (/npc acquire)",
+  "icon": "minecraft:crafting_table",
+  "category": "autisnautics_npc:tasks_and_automation",
+  "sortnum": 0,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Autonomous Acquisition",
+      "text": "Run $(#006680)/npc acquire <bot> <item> [count]$() (alias $(#006680)/npc craft$()) to have an NPC obtain an item using survival rules.$(br2)The planner checks what the bot already carries, then walks crafting recipes, smelting, and raw resource gathering until the target count is reached."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Recipes & Inspection",
+      "text": "$(li)$(#006680)/npc recipes$() lists the recipes known to the survival planner.$(li)If a step requires a crafting table, furnace, or raw block, the bot locates or gathers what it needs nearby.$(li)Use $(#006680)/npc info <bot>$() to watch the current acquisition step."
+    }
+  ]
+}

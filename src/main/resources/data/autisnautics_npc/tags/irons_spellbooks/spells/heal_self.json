@@ -1,0 +1,6 @@
+{
+  "values": [
+    {"id": "irons_spellbooks:heal", "required": false},
+    {"id": "irons_spellbooks:greater_heal", "required": false}
+  ]
+}

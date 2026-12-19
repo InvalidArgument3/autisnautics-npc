@@ -1,36 +1,70 @@
-# Letting other computers think for the bots
+# Remote Brains and Distributed Planning
 
-A **brain** is a small program that does the path searches and block scans of the bots on another computer. It needs Java 21 and the mod's jar: no Minecraft, no game account, no world files. The server sends it copies of the blocks around the bots and gets paths back. The bots' bodies (moving, fighting, digging) stay on the server.
+A **brain** is a standalone Java 21 worker process that executes immutable NPC path searches (`Job.Route`) and block scans (`Job.Scan`) on another machine using the mod's jar — no Minecraft installation, game account, or world files required. The server streams compressed 16x16x16 terrain snapshots (`Section`s) and receives candidate answers back. All authoritative simulation, live block/claim validation, chunk admission, and bot bodies remain on the server.
 
-Try without it first. The server's own worker threads (`workerThreads`) do the same work, and `/npc stats` shows how busy they are. A brain helps when the server has no processor cores to spare for them. It does not make the bodies cheaper, and those are most of what hundreds of bots cost the server thread.
+## When to use it
 
-## Setup
+Try the server's local worker pool (`thinking.workerThreads`, bounded by default to at most 4 threads) first. `/npc stats` and `/npc stats json` show queue depth, search latency, local worker busy percentage, and chunk-area saturation. Add remote brains when the game server host has no spare CPU cores for pathfinding and resource scanning. Remote brains do not offload entity body ticks on the main thread.
 
-1. On the server, in `config/autisnautics_npc-server.toml` (or the world's `serverconfig` folder), set `enabled = true` under `[remote]` and restart. The log says where the new secret is: `config/autisnautics_npc-brain.secret`.
-2. Copy that file and the mod's jar to the other computer. Treat the file like a password.
-3. Connect, in one of two ways:
-   - **SSH tunnel**, nothing to open on the server: leave `bindAddress = "127.0.0.1"`, and on the other computer run `ssh -N -L 25585:127.0.0.1:25585 user@server`. The brain then connects to `127.0.0.1:25585`.
-   - **Directly in your own network**: set `bindAddress` to the server's address in that network, and let the port (`port`, 25585) through its firewall for the other computer only.
-4. On the other computer: `java -Xmx1g -jar autisnautics-npc-<version>.jar --server <address>:25585 --secret-file autisnautics_npc-brain.secret`
+## Setup (opt-in, private loopback / SSH tunnel only)
 
-`/npc stats` then lists the brain. Start as many as you like on as many computers (`maxBrains`, 8); the work is shared by how much each has to do. `--threads` limits how many processor cores one uses, `--name` sets the name in the log. The secret can also come from the environment variable `NPC_BRAIN_SECRET`.
+Remote brains are **disabled by default** (`remote.enabled = false`). The server listener **only accepts loopback addresses** (`127.0.0.1` or `::1`); non-loopback `bindAddress` values are refused in both `RemoteBrains` and `BrainServer`. Never expose the brain port directly to a public network.
 
-A brain connects again by itself when the connection is lost. It ends with an error if the secret or the mod version is not the same: use the same jar on both sides.
+1. On the server, in `world/serverconfig/autisnautics_npc-server.toml`, set:
+   ```toml
+   [remote]
+   enabled = true
+   bindAddress = "127.0.0.1"
+   port = 25585
+   maxBrains = 8
+   timeoutMillis = 1000
+   ```
+   Restart the server. On first enable, it generates a 256-bit shared secret at `config/autisnautics_npc-brain.secret` (POSIX `0600` on Linux, minimum 32 characters enforced).
+2. Copy `config/autisnautics_npc-brain.secret` and the exact same `autisnautics-npc-<version>.jar` to the worker host. Keep the secret private.
+3. Forward the loopback port over SSH (no firewall port opened on the server):
+   - **Forward tunnel from worker to server**:
+     ```sh
+     ssh -N -L 127.0.0.1:25585:127.0.0.1:25585 user@server
+     ```
+   - **Or reverse tunnel from server to worker**:
+     ```sh
+     ssh -N -R 127.0.0.1:25585:127.0.0.1:25585 user@worker
+     ```
+4. On the worker host (Java 21):
+   ```sh
+   java -Xmx1g -jar autisnautics-npc-<version>.jar \
+     --server 127.0.0.1:25585 \
+     --secret-file autisnautics_npc-brain.secret \
+     --threads 4 \
+     --name worker-1
+   ```
+   The secret may also be supplied through the `NPC_BRAIN_SECRET` environment variable (never via command-line flags).
 
-## When one is slow or gone
+`/npc stats` lists each connected brain (`threads`, `running`, `answered`, `MB sent/received`, `CPU seconds`) alongside local worker fallback/rejection/stale counters. A brain automatically reconnects with exponential backoff after transient disconnects and exits if the secret or mod/protocol version mismatches.
 
-The server never waits for a brain. Questions not answered within `timeoutMillis` (1000) go to the server's own threads, and that brain gets a rest of five times as long. If the connection breaks, all its questions go there at once. The bots carry on either way.
+## Security and server-authoritative validation
 
-## What is safe and what is not
+- **Loopback-only listener**: non-loopback binds are refused; cross-host traffic must use an SSH tunnel or equivalent private loopback forwarder.
+- **Mutual authentication & encryption**: both sides prove knowledge of the shared secret via HMAC-SHA256 over both nonces without sending the secret, then encrypt and authenticate all frames with per-connection AES-256-GCM. Tampered, replayed, malformed, or oversized frames (>1 MB compressed / >4 MB unpacked) terminate the connection. At most 8 unauthenticated handshakes may run concurrently with a strict 5s/10s deadline.
+- **Untrusted candidate answers**:
+  - Every remote path (`Answer.Routed`) is converted into a local `Job.Check` on the server's trusted worker pool against authoritative server snapshots, verifying start, goal, every step transition, and step cost. Invalid paths increment `rejected` and are recomputed locally.
+  - Stale results (sections changed since planning, or remembered terrain refreshed upon live chunk load) are rechecked locally or replanned.
+  - Block scan results (`Answer.Found`) are treated only as hints and validated in the live world for loaded chunk state, block match, visibility, harvest eligibility, and land-claim protection.
+  - Each movement step is validated live by `Navigator` before execution.
 
-- Off by default, and only reachable from the same computer until `bindAddress` is changed.
-- Both sides prove that they know the secret without sending it (HMAC-SHA256 over random numbers of both). After that everything is encrypted and signed (AES-256-GCM) with keys made for that connection; changed, repeated or missing messages end it. The secret is never logged.
-- Keys are derived from the secret alone. Whoever recorded the traffic and gets hold of the secret later can read it. Delete the file and restart to get a new secret. This is made for your own network or a tunnel, not for an open port on the internet.
-- Messages are a fixed binary format with limits on every length (1 MB on the line, 4 MB unpacked), not Java serialization. Strangers get 8 places and 10 seconds at most to say who they are.
-- The server believes nothing. Every path is walked through the server's own copy of the world before a bot gets it, with the bot's rights and tools; what cannot be walked is thrown away and searched for again locally, and so is what got dearer since. Blocks from scans are looked at in the live world, claims included. Each step is checked again when the bot takes it. The worst that a hostile brain with the secret can do is to make bots take poor routes, say that there is no way or no block, and cost some processor time. It also learns what the blocks around the bots are (not which: only whether they are solid, dangerous and so on, and which of them are asked for).
+## Timeout, disconnect, and bounded local fallback
 
-## What is sent
+The server never blocks on a remote brain.
+- If a remote brain does not answer a job within `timeoutMillis` (default `1000` ms), `Dispatcher` takes the job back, increments `fallbacks`, puts that brain in cooldown for `5 * timeoutMillis`, and runs the job on the bounded local `LocalPool`. Late answers from the timed-out remote are ignored.
+- If a remote brain disconnects or crashes, all of its in-flight jobs immediately fall back to `LocalPool`.
+- When the remote brain reconnects, it seamlessly resumes receiving work.
 
-Copies of 16x16x16 sections the first time a brain needs them and when they have changed, packed; the questions; the answers. A new brain gets a burst of sections, later only changes and new ground.
+## Remote chunk areas and strategic routing
 
-Stays on the server: anything near ships and contraptions, land where the bot has only some rights, craft planning, the choice of whom to fight, and everything the bodies do.
+- Active remote orders reuse naturally ticking chunks first (0 remote tickets near players, spawn chunks, or `/forceload`).
+- When outside naturally ticking chunks, active remote orders share moving 3x3 block-ticking areas (`radius = 2`: 1 entity-ticking center at level 31, 9 block-ticking chunks at <=32, 25 FULL border chunks at <=33) keyed by dimension, with bounded 1-chunk lookahead and prompt release behind.
+- Global unique remote block-ticking chunks are capped by `bots.remoteChunks` (default `81`, `0` disables remote areas), with fair FIFO queued admission when saturated.
+- Idle bots keep an existing remote area for `bots.idleDormancyTicks` (default `600` = 30s) before going dormant; offline owners' bots immediately sleep and hold zero remote areas.
+- Before adding any ticket, `WorkAreas` asynchronously reads saved region NBT (`ChunkMap.read`) across the entire ticket propagation fringe (`2 + ChunkLevel.RADIUS_AROUND_FULL_CHUNK`) and fails closed if any required chunk is missing or below its required `ChunkStatus`, preventing terrain generation including indirect loads.
+- Previously loaded snapshot sections are retained as non-live remembered sections (within `thinking.snapshotSections`) when chunks unload, enabling strategic routing over previously known terrain across both local and remote workers, with live refresh and validation as chunks load.
+- Debug visibility: `/npc debug all`, `/npc info <bot>`, `/npc list`, `/npc stats`, and `/npc stats json` display area state (`natural`, `remote`, `remote+la`, `queued #N`, `checking terrain`, `loading`, `blocked: ungenerated`, `dormant`), requested vs actual ticking/full counts, live/remembered section counts, and last planner source.

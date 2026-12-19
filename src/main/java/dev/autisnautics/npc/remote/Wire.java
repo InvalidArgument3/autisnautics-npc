@@ -18,7 +18,7 @@ import java.util.Arrays;
  */
 final class Wire {
     /** Raised whenever anything here changes. Both sides must have the same. */
-    static final int PROTOCOL = 1;
+    static final int PROTOCOL = 2;
 
     // server to brain
     static final byte KINDS = 1, TOOLS = 2, TERRAIN = 3, SECTIONS = 4, FORGET = 5, JOB = 6, PING = 7;
@@ -209,7 +209,7 @@ final class Wire {
             return;
         }
         Section.Cells c = s.cells();
-        o.var(c.palette().length);
+        o.var(c.palette().length).bool(s.live);
         for (char k : c.palette()) o.var(k);
         if (c.small() != null) o.raw(c.small());
         else if (c.wide() != null) for (char i : c.wide()) o.u8(i >> 8).u8(i);
@@ -220,20 +220,21 @@ final class Wire {
         long stamp = in.i64();
         int n = in.count(4096, 1);
         if (n == 0) return Section.UNLOADED;
+        boolean live = in.bool();
         char[] palette = new char[n];
         for (int i = 0; i < n; i++) palette[i] = (char) in.index(kinds);
-        if (n == 1) return new Section(stamp, new Section.Cells(palette, null, null));
+        if (n == 1) return new Section(stamp, new Section.Cells(palette, null, null), live);
         if (n <= 256) {
             byte[] small = in.raw(4096);
             for (byte i : small) if ((i & 255) >= n) throw new Malformed("no such kind");
-            return new Section(stamp, new Section.Cells(palette, small, null));
+            return new Section(stamp, new Section.Cells(palette, small, null), live);
         }
         char[] wide = new char[4096];
         for (int i = 0; i < 4096; i++) {
             wide[i] = (char) (in.u8() << 8 | in.u8());
             if (wide[i] >= n) throw new Malformed("no such kind");
         }
-        return new Section(stamp, new Section.Cells(palette, null, wide));
+        return new Section(stamp, new Section.Cells(palette, null, wide), live);
     }
 
     // ------------------------------------------------------------------ jobs

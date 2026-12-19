@@ -3,8 +3,10 @@
   "minVersion": "0.8",
   "package": "dev.autisnautics.npc.mixin",
   "compatibilityLevel": "JAVA_21",
+  "client": ["SpectatorMenuMixin"],
   "mixins": [
     "ChunkMapMixin",
+    "FishingBite",
     "LevelChunkMixin",
     "ListPlayersCommandMixin",
     "MinecraftServerMixin",
@@ -14,6 +16,7 @@
     "PlayerMixin",
     "ServerPlayerMixin",
     "SleepStatusMixin",
+    "SmithingInputs",
     "TemptGoalMixin",
     "TrackedEntityMixin"
   ],

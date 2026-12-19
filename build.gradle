@@ -3,6 +3,8 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.141'
 }
 
+if (project.hasProperty("fullPack")) layout.buildDirectory = layout.projectDirectory.dir("build-fullpack")
+
 version = mod_version
 group = 'dev.autisnautics.npc'
 base { archivesName = 'autisnautics-npc' }
@@ -26,6 +28,13 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
+            systemProperty "autisnautics_npc.equipmentAudit", "true"
+            if (project.hasProperty("fullPack")) {
+                gameDirectory = project.file("run-fullpack")
+                systemProperty "autisnautics_npc.fullPackTest", "true"
+                jvmArgument "-Xmx12G"
+                jvmArgument "-Djava.awt.headless=true"
+            }
             systemProperty 'autisnautics_npc.debug', 'true'
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
         }
@@ -60,6 +69,15 @@ dependencies {
     implementation "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${sable_companion_version}"
     jarJar "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:[${sable_companion_version},1.7)"
     // optional mods: only their public entry points, only at compile time
+    compileOnly("maven.modrinth:simply-swords:nS0Yahr5") { transitive = false }
+    compileOnly("maven.modrinth:architectury-api:xGfBrBzj") { transitive = false }
+    compileOnly("maven.modrinth:fzzy-config:jRuOkBAG") { transitive = false }
+    compileOnly("maven.modrinth:better-combat:VhIOvcXP") { transitive = false }
+    compileOnly("maven.modrinth:playeranimator:HJZB6bmA") { transitive = false }
+    compileOnly("maven.modrinth:irons-spells-n-spellbooks:slKLosTb") { transitive = false }
+    compileOnly("maven.modrinth:irons-artifice:ttABG4v0") { transitive = false }
+    compileOnly("maven.modrinth:irons-lib:dgH7P81J") { transitive = false }
+    compileOnly("maven.modrinth:geckolib:k7D9pAsm") { transitive = false }
     compileOnly("dev.ryanhcode.sable:sable-neoforge-1.21.1:${sable_version}") { transitive = false }
     compileOnly "maven.modrinth:open-parties-and-claims:neoforge-1.21.1-${opac_version}"
     compileOnly "maven.modrinth:curios:${curios_version}"
@@ -71,6 +89,7 @@ dependencies {
     testImplementation 'it.unimi.dsi:fastutil:8.5.12'
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
 }
 
 test {

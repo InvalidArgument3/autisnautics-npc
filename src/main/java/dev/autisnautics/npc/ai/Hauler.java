@@ -1,7 +1,9 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.MeTerminals;
 import dev.autisnautics.npc.compat.Packs;
+import dev.autisnautics.npc.compat.Wearables;
 import dev.autisnautics.npc.compat.Protection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -29,7 +31,14 @@ final class Hauler {
     private final Navigator nav;
     private final BotBrain brain;
     private boolean open;
-    private int wait, tries;
+    private ItemStack borrowed = ItemStack.EMPTY;
+    private Wearables.Slot worn;
+    private AbstractContainerMenu handheldMenu;
+    private ItemStack openedDevice = ItemStack.EMPTY;
+    private final dev.autisnautics.npc.compat.MeCrafting crafting = new dev.autisnautics.npc.compat.MeCrafting();
+    private int wait, tries, dockChecks;
+    @Nullable private Object dock;
+    @Nullable private Target drawerApproach;
 
     Hauler(BotPlayer bot, Navigator nav, BotBrain brain) {
         this.bot = bot;
@@ -38,10 +47,14 @@ final class Hauler {
     }
 
     void reset() {
+        crafting.reset();
         if (open) Clicks.close(bot);
+        returnDevice();
         open = false;
         wait = 0;
-        tries = 0;
+        tries = dockChecks = 0;
+        dock = null;
+        drawerApproach = null;
     }
 
     /** "minecraft:iron_ingot" or "#c:ingots"; null for a bad id. */
@@ -60,21 +73,54 @@ final class Hauler {
 
     void tick(Order o) {
         boolean in = o.type == Order.Type.DEPOSIT;
-        Predicate<ItemStack> which = o.blocks != null ? parse(o.blocks) : in ? Packs::isGoods : s -> true;
+        Predicate<ItemStack> which = o.blocks != null ? parse(o.blocks) : in ? s -> Packs.isGoods(bot, s) : s -> true;
+        if (o.automatic) which = stack -> bot.record.routes.matches(bot, o, stack);
+        boolean install = o.type == Order.Type.INSTALL_PATTERN;
+        if (o.type == Order.Type.ENCODE || o.type == Order.Type.ME_FLUID || install) which = s -> false;
         if (which == null) {
-            brain.finish(Component.translatable("autisnautics_npc.msg.unknown_block", o.blocks));
+            brain.finish(Component.translatable("autisnautics_npc.msg.unknown_block", o.blocks), true);
+            return;
+        }
+        if (o.supply) which = which.and(s -> RecipeSupplies.plain(s) && !device(s)
+            && bot.record.supplies.permitsSupply(bot, o, s));
+        if (o.ender) {
+            ender(o,which,in);
+            return;
+        }
+        if (o.handheld) {
+            handheld(o, which, in);
             return;
         }
         if (!Protection.canUse(bot, o.pos)) {
-            brain.finish(Component.translatable("autisnautics_npc.msg.container_claimed", o.pos.toShortString()));
+            brain.finish(Component.translatable("autisnautics_npc.msg.container_claimed", o.pos.toShortString()), true);
+            return;
+        }
+        if (o.face != null && bot.level().isLoaded(o.pos)
+                && !o.face.equals(CableFace.find(bot.level(), o.pos, o.face.side(),o.remoteProvider!=null))) {
+            brain.finish(Component.literal("The selected ME cable part is missing or changed."), true);
             return;
         }
         if (open && bot.containerMenu == bot.inventoryMenu) open = false; // closed by walking off, a fight, the block breaking
         if (!open) {
-            if (!bot.canInteractWithBlock(o.pos, -0.5)) {
+            if (nav.shortcut(o.pos)) return;
+            if (in && o.progress == 0 && drawerApproach == null && bot.level().isLoaded(o.pos))
+                drawerApproach = StoragePort.drawerFront(bot, o.pos);
+            if (drawerApproach != null) {
+                Navigator.State state = nav.moveTo(drawerApproach, o.pos.asLong());
+                if (state == Navigator.State.FAILED) {
+                    brain.finish(Component.translatable("autisnautics_npc.msg.cant_reach", o.pos.toShortString()), true);
+                    return;
+                }
+                if (state != Navigator.State.ARRIVED) {
+                    nav.tick();
+                    return;
+                }
+                drawerApproach = null;
+            }
+            if (o.face == null && !bot.canInteractWithBlock(o.pos, -0.5)) {
                 Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(o.pos), 3.5), o.pos.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(o.pos, 0.5)) {
-                    brain.finish(Component.translatable("autisnautics_npc.msg.cant_reach", o.pos.toShortString()));
+                    brain.finish(Component.translatable("autisnautics_npc.msg.cant_reach", o.pos.toShortString()), true);
                     return;
                 }
                 if (s != Navigator.State.ARRIVED) {
@@ -82,68 +128,444 @@ final class Hauler {
                     return;
                 }
             }
-            nav.stop();
-            if (--wait > 0) return;
-            if (tries++ > 3 || bot.level().getBlockState(o.pos).isAir()) {
-                brain.finish(Component.translatable("autisnautics_npc.msg.cant_open", bot.level().getBlockState(o.pos).getBlock().getName()));
+            if (o.face != null && (!bot.canInteractWithBlock(o.pos, -0.5) || StoragePort.side(bot, o.pos) != o.face.side())) {
+                var side = o.face.side();
+                var feet = o.pos.relative(side, 2);
+                if (side.getAxis().isVertical()) feet = feet.below();
+                var state = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(feet), 0.6), feet.asLong());
+                if (state == Navigator.State.FAILED || state == Navigator.State.ARRIVED) {
+                    brain.finish(Component.literal("I can't reach the selected ME cable face."), true);
+                    return;
+                }
+                nav.tick();
                 return;
             }
-            open = Clicks.open(bot, o.pos) && hasStorage(bot.containerMenu);
+            nav.stop();
+            if (--wait > 0) return;
+            if (install && o.remoteProvider==null && (!bot.level().isLoaded(o.pos) || !BuiltInRegistries.BLOCK.getKey(
+                    bot.level().getBlockState(o.pos).getBlock()).toString().equals("ae2:pattern_provider"))) {
+                finishCraft("I need an ME Pattern Provider block.", true);
+                return;
+            }
+            if (!install && !o.meBucket && o.type != Order.Type.ME_FLUID && !o.meCraft && bot.level().isLoaded(o.pos) && StoragePort.supports(bot, o.pos)) {
+                int left = o.count > 0 ? o.count - o.progress : Integer.MAX_VALUE;
+                if (left>0 && !readyAtDock(o)) return;
+                int moved = StoragePort.transfer(bot, o.pos, which, in, left);
+                o.progress += moved;
+                if (moved > 0) { wait = CLICK_EVERY; return; }
+                if (o.supply && left>0) {
+                    var buckets = BucketPort.missingBuckets(bot,o,which,left);
+                    if (buckets!=null) { brain.accept(buckets); return; }
+                }
+                String key = in ? "deposited" : "withdrew";
+                if (o.progress == 0) key = in ? "container_full" : "withdrew_none";
+                brain.finish(Component.translatable("autisnautics_npc.msg." + key, o.progress, o.pos.toShortString()), o.progress == 0);
+                return;
+            }
+            if (tries++ > 3 || !bot.level().isLoaded(o.pos) || bot.level().getBlockState(o.pos).isAir()) {
+                Component name = bot.level().isLoaded(o.pos) ? bot.level().getBlockState(o.pos).getBlock().getName() : Component.literal("unloaded");
+                brain.finish(Component.translatable("autisnautics_npc.msg.cant_open", name), true);
+                return;
+            }
+            open = Clicks.open(bot, o.pos) && (install ? PatternEncoder.provider(bot.containerMenu,o.remoteProvider!=null) : hasStorage(bot.containerMenu));
             if (!open) Clicks.close(bot);
             wait = open ? 4 : 10;
             return;
         }
         if (--wait > 0) return;
         wait = CLICK_EVERY;
+        if (o.type == Order.Type.ME_FLUID) {
+            var fluid = BuiltInRegistries.FLUID.get(ResourceLocation.parse(o.blocks));
+            if (fluid == net.minecraft.world.level.material.Fluids.EMPTY || !MeTerminals.supports(bot.containerMenu)) {
+                finishCraft("I need a valid fluid and an active ME terminal.", true);
+                return;
+            }
+            submission(o, crafting.requestFluid(bot, fluid, o.count));
+            return;
+        }
+        if (install) {
+            String error = PatternEncoder.install(bot, o.blocks,o.remoteProvider);
+            finishCraft(error == null ? "Installed " + o.blocks + "." : error, error != null);
+            return;
+        }
+        if (o.type == Order.Type.ENCODE) {
+            String error = PatternEncoder.encode(bot, o.blocks);
+            finishCraft(error == null ? "Encoded " + o.blocks + "." : error, error != null);
+            return;
+        }
         int left = o.count > 0 ? o.count - o.progress : Integer.MAX_VALUE;
-        int moved = left <= 0 ? 0 : in ? putOne(which, left) : takeOne(which, left);
+        if (o.meCraft) {
+            craft(o, left);
+            return;
+        }
+        if (o.meBucket && !MeTerminals.supports(bot.containerMenu)) {
+            finishCraft("I need an ME terminal for fluid transfers.",true);
+            return;
+        }
+        int moved = left <= 0 ? 0 : MeTerminals.supports(bot.containerMenu)
+            ? terminalTransfer(o,in,which,left) : in ? putOne(which, left) : takeOne(which, left);
+        if (moved==0 && requestBuckets(o,which,left)) return;
         o.progress += moved;
         if (moved > 0) return;
-        boolean done = left <= 0 || in && Clicks.find(bot, bot.containerMenu, which) == null;
+        boolean done = left <= 0 || in && Clicks.find(bot, bot.containerMenu, which) == null
+            && Packs.contents(bot).stream().noneMatch(which);
         Clicks.close(bot);
         open = false;
         String key = in ? done ? "deposited" : "container_full" : o.progress > 0 || done ? "withdrew" : "withdrew_none";
-        brain.finish(Component.translatable("autisnautics_npc.msg." + key, o.progress, o.pos.toShortString()));
+        brain.finish(Component.translatable("autisnautics_npc.msg." + key, o.progress, o.pos.toShortString()),
+            key.equals("container_full") || key.equals("withdrew_none"));
+    }
+
+    private boolean readyAtDock(Order o) {
+        String id = BuiltInRegistries.BLOCK.getKey(bot.level().getBlockState(o.pos).getBlock()).toString();
+        boolean fluid = id.equals("create:portable_fluid_interface");
+        if (!fluid && !id.equals("create:portable_storage_interface")) return true;
+        // Create publishes a new handler per connection. Do not finish a partial transfer
+        // on another vehicle, including after an interrupted order loses its handler.
+        Object port = null;
+        if (dev.autisnautics.npc.compat.Contraptions.docked(bot.level(),o.pos)) {
+            port = fluid ? BucketPort.accessibleTank(bot,o.pos)
+                    : bot.level().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+                            o.pos,StoragePort.side(bot,o.pos));
+        }
+        if (o.progress>0 && (dock==null || port!=dock)) {
+            String unit = fluid ? "bucket" : "item";
+            brain.finish(Component.literal("Dock changed after transferring "+o.progress+" "+unit+(o.progress==1 ? "." : "s.")),true);
+            return false;
+        }
+        if (port==null) {
+            if (++dockChecks <= 25) wait = 4;
+            else brain.finish(Component.literal("No storage docked at "+o.pos.toShortString()+"."),true);
+            return false;
+        }
+        dock = port;
+        return true;
+    }
+
+    private boolean requestBuckets(Order o,Predicate<ItemStack> filter,int left) {
+        if (!o.supply || !MeTerminals.supports(bot.containerMenu)) return false;
+        var buckets = BucketPort.missingBuckets(bot,o,filter,left);
+        if (buckets==null) return false;
+        brain.accept(buckets);
+        return true;
+    }
+
+    private void ender(Order o,Predicate<ItemStack> filter,boolean deposit) {
+        nav.stop();
+        if (!open) {
+            // Curios may publish a newly equipped ring on the next equipment tick.
+            if (!dev.autisnautics.npc.compat.EnderRing.available(bot) && tries++<5) return;
+            if (!dev.autisnautics.npc.compat.EnderRing.open(bot)) {
+                brain.finish(Component.literal("I need Ender Ring access to my Ender Chest."),true);
+                return;
+            }
+            handheldMenu = bot.containerMenu;
+            open = true;
+            wait = CLICK_EVERY;
+            return;
+        }
+        if (bot.containerMenu!=handheldMenu || !handheldMenu.stillValid(bot)
+                || !dev.autisnautics.npc.compat.EnderRing.available(bot)) {
+            finishCraft("Ender Chest access changed. Transfer stopped.",true);
+            return;
+        }
+        if (--wait>0) return;
+        wait = CLICK_EVERY;
+        int left = o.automatic ? Integer.MAX_VALUE : o.count-o.progress;
+        int moved = left<=0 ? 0 : deposit ? putOne(filter,left) : takeOne(filter,left);
+        o.progress += moved;
+        if (moved>0 && (o.automatic || o.progress<o.count)) return;
+        finishCraft((deposit ? "Stored " : "Retrieved ")+o.progress+" "+o.blocks+" via my Ender Chest.",
+            o.automatic ? o.progress==0 : o.progress<o.count);
+    }
+
+    private int terminalTransfer(Order o,boolean deposit,Predicate<ItemStack> filter,int left) {
+        int moved = o.meBucket ? 0 : MeTerminals.transfer(bot,deposit,filter,left);
+        if (moved!=0 || !(o.meBucket || o.supply) || o.blocks==null || o.blocks.startsWith("#")) return moved;
+        var filled = BuiltInRegistries.ITEM.get(ResourceLocation.parse(o.blocks)).getDefaultInstance();
+        return filter.test(filled) ? MeTerminals.exchange(bot,deposit,filled) : 0;
+    }
+
+    private static boolean device(ItemStack stack) {
+        var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return id.getNamespace().equals("ae2") && (id.getPath().equals("wireless_terminal")
+            || id.getPath().equals("wireless_crafting_terminal") || id.getPath().startsWith("portable_item_cell_")
+            || id.getPath().startsWith("portable_fluid_cell_"));
+    }
+
+    private static boolean wireless(ItemStack stack) {
+        return device(stack) && BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().startsWith("wireless");
+    }
+
+    private boolean eligible(ItemStack stack, Order order) {
+        if (order.automatic || order.supply) return wireless(stack) && MeTerminals.linkedTo(bot, stack, order.pos);
+        var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        boolean fluidCell = id.getNamespace().equals("ae2") && id.getPath().startsWith("portable_fluid_cell_");
+        if (order.meBucket) return wireless(stack) || fluidCell;
+        return order.meCraft ? wireless(stack) : device(stack) && !fluidCell;
+    }
+
+    private int carried(Order order) {
+        var inv = bot.getInventory();
+        int cell = -1;
+        for (int i = 0; i < inv.items.size(); i++) {
+            var stack = inv.getItem(i);
+            if (!eligible(stack, order)) continue;
+            if (wireless(stack)) return i;
+            cell = i;
+        }
+        return cell;
+    }
+
+    /** Do not switch networks after a failed open. Only borrow when no carried device fits. */
+    private int locateDevice(Order order) {
+        int slot = carried(order);
+        if (slot >= 0) return slot;
+        var inv = bot.getInventory();
+        if (!net.neoforged.fml.ModList.get().isLoaded("ae2")) return -1;
+        var accessories = Wearables.slots(bot);
+        var packed = Packs.contents(bot);
+        for (boolean network : new boolean[]{true, false}) {
+            if (!network && (order.meCraft || order.automatic || order.supply)) break;
+            for (var source : accessories) {
+                var s = source.get();
+                if (!eligible(s, order) || wireless(s) != network || !source.removable()) continue;
+                if (!Packs.freeOneSlot(bot)) return -1;
+                var copy = s.copy();
+                source.set(ItemStack.EMPTY);
+                if (!source.get().isEmpty()) return -1;
+                worn = source;
+                borrowed = copy;
+                int free = inv.getFreeSlot();
+                inv.setItem(free, copy);
+                inv.setChanged();
+                return free;
+            }
+            for (var s : packed) {
+                if (!eligible(s, order) || wireless(s) != network) continue;
+                if (Packs.retrieve(bot, s, 1) != 1) return -1;
+                slot = carried(order);
+                if (slot >= 0) borrowed = inv.getItem(slot);
+                return slot;
+            }
+        }
+        return -1;
+    }
+
+    /** Only return the very stack borrowed. A replaced or moved device stays with the player. */
+    private void returnDevice() {
+        handheldMenu = null;
+        openedDevice = ItemStack.EMPTY;
+        var device = borrowed;
+        var source = worn;
+        borrowed = ItemStack.EMPTY;
+        worn = null;
+        if (device.isEmpty()) return;
+        var inv = bot.getInventory();
+        for (int i = 0; i < inv.items.size(); i++) {
+            if (inv.getItem(i) != device) continue;
+            if (source == null) Packs.stow(bot, s -> s == device);
+            else if (source.get().isEmpty() && source.fits(device)) {
+                source.set(device.copy());
+                if (!source.get().isEmpty()) inv.setItem(i, ItemStack.EMPTY);
+            }
+            inv.setChanged();
+            return;
+        }
+    }
+
+    private void handheld(Order o, Predicate<ItemStack> filter, boolean deposit) {
+        if (--wait > 0) return;
+        if (!open) {
+            nav.stop();
+            Clicks.close(bot);
+            int slot = locateDevice(o);
+            if (slot >= 0) {
+                InventoryHelper.select(bot, slot);
+                bot.gameMode.useItem(bot, bot.serverLevel(), bot.getMainHandItem(), net.minecraft.world.InteractionHand.MAIN_HAND);
+                if (MeTerminals.supports(bot.containerMenu)) {
+                    handheldMenu = bot.containerMenu;
+                    openedDevice = bot.getMainHandItem();
+                    open = true;
+                    wait = 5;
+                    return;
+                }
+                Clicks.close(bot);
+            }
+            returnDevice();
+            if (o.automatic) {
+                brain.finish(Component.literal("No usable wireless terminal linked to " + o.pos.toShortString() + "."), true);
+                return;
+            }
+            brain.finish(Component.literal(o.meBucket ? "I need a charged wireless terminal or portable fluid cell."
+                : o.meCraft ? "I need a charged, connected wireless terminal."
+                : "I need a charged, connected wireless terminal or portable item cell."), true);
+            return;
+        }
+        if (bot.containerMenu != handheldMenu || bot.getMainHandItem() != openedDevice || !eligible(openedDevice, o)) {
+            finishCraft("The handheld terminal changed. Transfer stopped.", true);
+            return;
+        }
+        int left = o.automatic ? Integer.MAX_VALUE : o.count - o.progress;
+        if (o.meCraft) {
+            craft(o, left);
+            return;
+        }
+        int moved = left > 0 && device(bot.getMainHandItem())
+            ? terminalTransfer(o,deposit,filter.and(s -> !device(s)),left) : 0;
+        if (moved==0 && requestBuckets(o,filter,left)) return;
+        o.progress += moved;
+        if (moved > 0 && (o.automatic || o.progress < o.count)) { wait = CLICK_EVERY; return; }
+        Clicks.close(bot);
+        open = false;
+        returnDevice();
+        if (o.automatic) {
+            brain.finish(Component.literal("Deposited " + o.progress + " " + o.blocks + " via wireless terminal."), o.progress == 0);
+            return;
+        }
+        brain.finish(Component.literal("Transferred " + o.progress + " of " + o.count + " " + o.blocks + "."), o.progress < o.count);
+    }
+
+    private void craft(Order o, int left) {
+        wait = CLICK_EVERY;
+        ItemStack product = BuiltInRegistries.ITEM.get(ResourceLocation.parse(o.blocks)).getDefaultInstance();
+        if (o.supply && (!bot.record.supplies.permitsSupply(bot, o, product) || device(product) || !RecipeSupplies.plain(product))) {
+            finishCraft("The crafting supply rule changed or the item is not a plain ingredient.", true);
+            return;
+        }
+        if (!MeTerminals.supports(bot.containerMenu) || !bot.containerMenu.stillValid(bot)
+                || product.isEmpty() || o.handheld && !device(bot.getMainHandItem())) {
+            finishCraft("I need an active ME terminal.", true);
+            return;
+        }
+        if (left <= 0) {
+            finishCraft("Collected " + o.progress + " " + o.blocks + ".", false);
+            return;
+        }
+        var inv = bot.getInventory();
+        if (inv.getFreeSlot() < 0 && inv.getSlotWithRemainingSpace(product) < 0 && !Packs.freeOneSlot(bot)) {
+            finishCraft("I need inventory space for " + o.blocks + ".", true);
+            return;
+        }
+        int moved = MeTerminals.transfer(bot, false, s -> ItemStack.isSameItemSameComponents(s, product), left);
+        if (moved > 0) {
+            crafting.reset();
+            o.progress += moved;
+            return;
+        }
+        if (o.meSubmitted) {
+            if (bot.level().getGameTime() >= o.meTimeout)
+                finishCraft("Still waiting on AE2. Check the crafting monitor. I won't resubmit.", true);
+            else wait = 10;
+            return;
+        }
+        submission(o, crafting.request(bot, product, left));
+    }
+
+    private void submission(Order o, dev.autisnautics.npc.compat.MeCrafting.State state) {
+        switch (state) {
+            case PLANNING -> { }
+            case SUBMITTED -> {
+                if (o.type == Order.Type.ME_FLUID) {
+                    finishCraft("AE2 accepted the job for " + o.count + " mB of " + o.blocks + ". Check the crafting monitor.", false);
+                    return;
+                }
+                crafting.reset();
+                o.meSubmitted = true;
+                o.meTimeout = bot.level().getGameTime() + 6000;
+            }
+            case DISCONNECTED -> finishCraft("The terminal has no active crafting network.", true);
+            case NO_PATTERN -> finishCraft("No AE2 pattern for " + o.blocks + ".", true);
+            case MISSING -> finishCraft("AE2 is missing ingredients for " + o.blocks + ".", true);
+            case BUSY -> finishCraft("AE2 rejected the job. Check the crafting CPUs and ingredients.", true);
+            case FAILED -> finishCraft("The AE2 crafting calculation failed or timed out.", true);
+        }
+    }
+
+    private void finishCraft(String message, boolean failed) {
+        reset();
+        brain.finish(Component.literal(message), failed);
     }
 
     private boolean hasStorage(AbstractContainerMenu menu) {
+        if (Tackle.angling(menu)) return false;
+        if (MeTerminals.supports(menu)) return true;
+        if (menu.getClass().getName().startsWith("appeng.")) return false; // configuration/ghost slots
         for (Slot s : menu.slots) if (!Clicks.own(bot, s)) return true;
         return false;
     }
 
+    // Aquaculture puts the rod and its four editing slots before the 4x4 grid.
+    // Its quick-move boundary is 16, so the last five grid slots are misclassified.
+    private boolean cargoSlot(AbstractContainerMenu menu, Slot slot) {
+        if (Clicks.own(bot,slot)) return false;
+        return !Tackle.menu(menu) || slot.index==0 || slot.index>=5 && slot.index<21;
+    }
+
     private int putOne(Predicate<ItemStack> which, int left) {
+        int moved = putCarried(which, left);
+        if (moved > 0) return moved;
+        // Check the destination before unpacking. Never recursively unpack rejected cargo.
+        for (var packed : Packs.contents(bot)) {
+            if (!which.test(packed) || Packs.isPack(packed)) continue;
+            var sample = packed.copyWithCount(1);
+            for (Slot to : bot.containerMenu.slots) {
+                if (!cargoSlot(bot.containerMenu,to) || !to.mayPlace(sample)) continue;
+                if (to.hasItem() && !ItemStack.isSameItemSameComponents(to.getItem(), sample)) continue;
+                int space = to.getMaxStackSize(sample) - to.getItem().getCount();
+                if (space <= 0) continue;
+                int fetched = Packs.retrieve(bot, sample, Math.min(space, left));
+                if (fetched > 0) return putCarried(s -> ItemStack.isSameItemSameComponents(s, sample), fetched);
+                break;
+            }
+        }
+        return 0;
+    }
+
+    private int putCarried(Predicate<ItemStack> which, int left) {
         AbstractContainerMenu menu = bot.containerMenu;
         for (Slot s : menu.slots) {
             if (!Clicks.own(bot, s) || !s.hasItem() || !which.test(s.getItem())) continue;
             int moved;
-            if (s.getItem().getCount() <= left) {
+            if (!Tackle.menu(menu) && s.getItem().getCount() <= left) {
                 moved = Clicks.shift(bot, menu, s);
             } else {
                 moved = 0;
                 for (Slot to : menu.slots) {
-                    if (Clicks.own(bot, to) || !to.mayPlace(s.getItem())) continue;
-                    if (to.hasItem() && (!ItemStack.isSameItemSameComponents(to.getItem(), s.getItem()) || to.getItem().getCount() + left > to.getMaxStackSize(to.getItem()))) continue;
-                    moved = Clicks.move(bot, menu, s, to, left);
+                    if (!cargoSlot(menu,to) || !to.mayPlace(s.getItem())) continue;
+                    if (to.hasItem() && !ItemStack.isSameItemSameComponents(to.getItem(), s.getItem())) continue;
+                    int space = to.getMaxStackSize(s.getItem()) - to.getItem().getCount();
+                    if (space <= 0) continue;
+                    moved = Clicks.move(bot, menu, s, to, Math.min(space, left));
                     if (moved > 0) break;
                 }
             }
             if (moved > 0) return moved;
         }
-        return Packs.fetch(bot, which, Math.min(left, 64)) > 0 ? putOne(which, left) : 0;
+        return 0;
     }
 
     private int takeOne(Predicate<ItemStack> which, int left) {
         AbstractContainerMenu menu = bot.containerMenu;
+        // Create refills a compartment's visible slot during quick-move. Bound each pickup
+        // to one stack so a second stack cannot follow it past the order limit.
+        boolean toolbox = menu.getClass().getName().equals("com.simibubi.create.content.equipment.toolbox.ToolboxMenu");
         for (Slot s : menu.slots) {
-            if (Clicks.own(bot, s) || !s.hasItem() || !which.test(s.getItem()) || !s.mayPickup(bot)) continue;
-            if (bot.getInventory().getFreeSlot() < 0 && !Packs.stowExtra(bot)) return 0;
+            if (!cargoSlot(menu,s) || !s.hasItem() || !which.test(s.getItem()) || !s.mayPickup(bot)) continue;
+            if (Packs.room(bot.getInventory(), s.getItem()) == 0 && !Packs.freeOneSlot(bot)) continue;
             int moved;
-            if (s.getItem().getCount() <= left) {
+            if (!toolbox && !Tackle.menu(menu) && s.getItem().getCount() <= left) {
                 moved = Clicks.shift(bot, menu, s);
             } else {
-                Slot to = null;
-                for (Slot t : menu.slots) if (Clicks.own(bot, t) && !t.hasItem() && t.mayPlace(s.getItem())) to = t;
-                moved = to == null ? 0 : Clicks.move(bot, menu, s, to, left);
+                moved = 0;
+                for (Slot to : menu.slots) {
+                    if (!Clicks.own(bot, to) || !to.mayPlace(s.getItem())) continue;
+                    if (to.hasItem() && !ItemStack.isSameItemSameComponents(to.getItem(), s.getItem())) continue;
+                    int space = to.getMaxStackSize(s.getItem()) - to.getItem().getCount();
+                    if (space <= 0) continue;
+                    moved = Clicks.move(bot, menu, s, to, Math.min(space, left));
+                    if (moved > 0) break;
+                }
             }
             if (moved > 0) return moved;
         }

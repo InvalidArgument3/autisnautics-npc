@@ -1,0 +1,18 @@
+{
+  "name": "Frames, Claims & Parties",
+  "icon": "minecraft:name_tag",
+  "category": "autisnautics_npc:mod_compatibility",
+  "sortnum": 1,
+  "pages": [
+    {
+      "type": "patchouli:text",
+      "title": "Moving Frames",
+      "text": "$(li)$(l)Sable$(): ship frames - pathing in plot coordinates, boarding moving ships, and server-side ship collision.$(br2)$(li)$(l)Create$(): stand on, ride, and board contraptions such as lifts and gantries.$(br2)$(li)$(l)Create Aeronautics$(): works through Sable - airships and sublevels are treated as moving frames, with no tilt kick."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Claims & Parties",
+      "text": "$(li)$(l)Open Parties and Claims$(): bots have exactly their owner's claim rights and never bypass claims.$(br2)$(li)$(l)FTB Teams$(): parties - create, invite, join, and leave; bots defend party members and never attack party members or allies."
+    }
+  ]
+}
