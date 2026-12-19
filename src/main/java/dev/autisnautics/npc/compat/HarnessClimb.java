@@ -41,6 +41,10 @@ public final class HarnessClimb {
         create = solver.getConstructor();
     }
 
+    public static boolean equipped(BotPlayer bot) {
+        return wearing != null && Compat.attempt("Harness climbing", false, () -> (boolean)wearing.invoke(null,bot));
+    }
+
     public boolean active() { return legs != null; }
 
     public boolean start(BotPlayer bot, Vec3 landing) {
@@ -62,11 +66,14 @@ public final class HarnessClimb {
         boolean ok = Compat.attempt("Harness climbing", false, () -> {
             Object current = session.invoke(null, bot);
             if (--remaining <= 0 || !(boolean)on.invoke(null, current) || (boolean)paused.invoke(null, bot)
-                    || !(boolean)wearing.invoke(null, bot) || bot.position().distanceTo(goal) < 0.6) return false;
+                    || !(boolean)wearing.invoke(null, bot) || bot.position().distanceTo(goal) < 0.35) return false;
             int n = (int)count.invoke(null, current);
             if (n < 1 || !HarnessFuel.prepare(bot, (int)climbingCost.get(), true)) return false;
             Vec3 delta = goal.subtract(bot.position());
-            Vec3 wish = delta.y > 0.1 ? new Vec3(delta.x * 0.12, 1, delta.z * 0.12).normalize() : delta.normalize();
+            // Clear the lip before moving across it. A diagonal step just below
+            // the top collides with the wall and loses its horizontal component.
+            Vec3 wish = delta.y > 0 ? new Vec3(delta.x * 0.12, 1, delta.z * 0.12).normalize()
+                    : new Vec3(delta.x, 0, delta.z).normalize();
             boolean held = (boolean)update.invoke(legs, bot.level(), bot, origin.invoke(null, bot, bot.position()), wish, n, reach.invoke(null));
             report.invoke(null, bot, feet.invoke(legs));
             if (!held) return remaining > 192;

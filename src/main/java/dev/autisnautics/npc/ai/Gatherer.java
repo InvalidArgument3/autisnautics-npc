@@ -87,6 +87,7 @@ public final class Gatherer {
     public void reset() {
         stopDrill();
         mineExhausted = false;
+        deferredScaffolds = 0;
         climbNeed = 0;
         if (climb != null) climb.reset();
         phase = Phase.FIND;
@@ -107,7 +108,7 @@ public final class Gatherer {
 
     /** Fetches blocks to pillar up with, for what is too high to reach. */
     @Nullable private Gatherer climb;
-    private int climbNeed;
+    private int climbNeed, deferredScaffolds;
     private static final int MAX_DIVES = 2;
     private int divesBefore;
     private boolean forClimbing; // this one is the fetcher: takes only what it can reach
@@ -259,9 +260,13 @@ public final class Gatherer {
             phase = Phase.GOTO;
             detourTicks = 0;
             divesBefore = brain.dives();
+            deferredScaffolds = 0;
             if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
-                if (InventoryHelper.scaffolds(bot) < need) climbNeed = need;
+                if (InventoryHelper.scaffolds(bot) < need) {
+                    if (nav.hasHarness()) deferredScaffolds = need;
+                    else climbNeed = need;
+                }
             }
         }
         return act();
@@ -308,6 +313,12 @@ public final class Gatherer {
                 if (nav.shortcut(current)) return Result.RUNNING;
                 Navigator.State s = nav.moveTo(Target.near(Vec3.atCenterOf(current), 3.5), current.asLong());
                 if (s == Navigator.State.FAILED || s == Navigator.State.ARRIVED && !bot.canInteractWithBlock(current, 0.5)) {
+                    if (deferredScaffolds > 0) {
+                        nav.stop();
+                        climbNeed = deferredScaffolds;
+                        deferredScaffolds = 0;
+                        break;
+                    }
                     if (current.getY() > bot.getEyeY() + 2) finder.giveUpAround(current);
                     giveUpOn(current);
                     break;

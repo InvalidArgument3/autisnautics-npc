@@ -1040,14 +1040,24 @@ public final class IntegrationTests {
         swingGap(h,cancel,distance,false);
     }
 
+    @GameTest(template="arena",batch="npc_harness_bridge",timeoutTicks=360)
+    public static void prefersSwingToBridge(GameTestHelper h) throws Exception {
+        swingGap(h,false,8,false,4);
+    }
+
     private static void swingGap(GameTestHelper h, boolean cancel, int distance, boolean coil) throws Exception {
+        swingGap(h,cancel,distance,coil,0);
+    }
+
+    private static void swingGap(GameTestHelper h, boolean cancel, int distance, boolean coil, int walkAfter) throws Exception {
         var bot = harness(h,false);
         if (bot==null) return;
+        if (!cancel && !coil) bot.getInventory().add(new ItemStack(Items.COBBLESTONE,16));
         for (int x=2;x<=distance+9;x++) for (int z=3;z<=7;z++)
             if (x<=4 || x>=distance+4) h.setBlock(x,5,z,net.minecraft.world.level.block.Blocks.STONE);
         h.setBlock(4+distance/2,13,5,net.minecraft.world.level.block.Blocks.STONE);
         var from = h.absolutePos(new net.minecraft.core.BlockPos(4,6,5));
-        var to = from.offset(distance,0,0);
+        var to = from.offset(distance+walkAfter,0,0);
         if (coil) h.setBlock(10,9,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("createaddition:tesla_coil"))
                 .defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,
                         net.minecraft.core.Direction.DOWN));
@@ -1075,6 +1085,7 @@ public final class IntegrationTests {
                     return;
                 }
                 if (!active && held[0]>=4 && !bot.onGround()) released[0]=true;
+                h.assertTrue(bot.getInventory().countItem(Items.COBBLESTONE)==16,"placed bridge before swing");
                 h.assertTrue(released[0] && bot.onGround() && !active && bot.getX()>=to.getX()
                         && bot.getY()>=to.getY() && bot.getX()<to.getX()+2.5 && bot.getHealth()==bot.getMaxHealth(),"swing held "+held[0]+" ticks, ended "+bot.blockPosition().subtract(from));
                 NpcGameTests.done(bot);
@@ -1155,6 +1166,31 @@ public final class IntegrationTests {
 
     @GameTest(template = "arena", batch = "npc_fuel_climbtest", timeoutTicks = 200)
     public static void refuelHarnessClimb(GameTestHelper h) throws Exception { climbTest(h,true); }
+
+    @GameTest(template = "arena", batch = "npc_prefer_climb", timeoutTicks = 450)
+    public static void prefersHarnessToTower(GameTestHelper h) throws Exception { towerChoice(h,false); }
+
+    @GameTest(template = "arena", batch = "npc_unpowered_tower", timeoutTicks = 600)
+    public static void emptyHarnessTowers(GameTestHelper h) throws Exception { towerChoice(h,true); }
+
+    private static void towerChoice(GameTestHelper h, boolean empty) throws Exception {
+        var bot = harness(h,empty);
+        if (bot == null) return;
+        for (int y=1; y<=4; y++) for (int z=3; z<=7; z++)
+            h.setBlock(5,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
+        var goal = h.absolutePos(new net.minecraft.core.BlockPos(5,5,5));
+        bot.getInventory().add(new ItemStack(Items.DIRT,16));
+        boolean[] used = {false};
+        h.runAfterDelay(8, () -> bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(goal)));
+        h.succeedWhen(() -> {
+            used[0] |= bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.GRAPPLING;
+            int left = bot.getInventory().countItem(Items.DIRT);
+            h.assertTrue(bot.onGround() && bot.getY()>=goal.getY() && bot.position().distanceTo(
+                net.minecraft.world.phys.Vec3.atBottomCenterOf(goal))<1.2 && (empty ? left<16 : used[0] && left==16),
+                "tower choice "+bot.blockPosition().subtract(goal)+" dirt "+left+" used "+used[0]);
+            NpcGameTests.done(bot);
+        });
+    }
 
     private static void climbTest(GameTestHelper h, boolean refuel) throws Exception {
         var bot = harness(h,refuel);

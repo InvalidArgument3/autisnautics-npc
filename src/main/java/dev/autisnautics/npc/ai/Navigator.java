@@ -65,6 +65,7 @@ public final class Navigator {
     private final GrappleTravel grapple;
     private final PoweredFlight flight;
     private boolean attemptedFlight;
+    @Nullable private BlockPos lastHarnessLanding;
     private State state = State.IDLE;
     @Nullable private Target target;
     /** The goal as last searched for, and its position, in {@link #frame} coordinates. */
@@ -253,6 +254,7 @@ public final class Navigator {
             boolean walking = state == State.MOVING && path != null;
             goalKey = key;
             attemptedFlight = false;
+            lastHarnessLanding = null;
             failures = 0;
             partials = 0;
             backedOff = false;
@@ -434,6 +436,32 @@ public final class Navigator {
         if (overMovingShip && sinceSearch >= 2 * REFRESH_TICKS || target.in(bot.level(), frame).distanceToSqr(goalPos) > 1) submit(target);
     }
 
+    boolean hasHarness() {
+        return NpcConfig.USE_GRAPPLES.get() && dev.autisnautics.npc.compat.HarnessClimb.equipped(bot);
+    }
+
+    // A short, complete walking path may still spend blocks. Aim at the first
+    // real foothold after the scaffold, even when the final goal is far away.
+    private boolean bypassScaffold(Path p) {
+        if (frame != null || backingOff || !bot.onGround() || miner.busy() || !hasHarness()) return false;
+        for (int k = idx + 1; k < Math.min(p.length(), idx + 25); k++) {
+            BlockPos feet = new BlockPos(p.x[k], p.y[k], p.z[k]);
+            if (!bot.level().isLoaded(feet)) return false;
+            if (!hasCollision(feet.getX(), feet.getY()-1, feet.getZ())) continue;
+            if (feet.equals(lastHarnessLanding) || MachineFields.unsafeStep(bot, feet.getX(), feet.getY(), feet.getZ())
+                    || !bot.level().noCollision(bot, bot.getBoundingBox().move(Vec3.atBottomCenterOf(feet).subtract(bot.position()))))
+                return false;
+            if (!grapple.start(Vec3.atBottomCenterOf(feet))) return false;
+            lastHarnessLanding = feet;
+            if (request != null) BotManager.get().paths.cancel(bot);
+            request = null;
+            path = null;
+            state = State.GRAPPLING;
+            return true;
+        }
+        return false;
+    }
+
     private boolean tryPoweredTravel() {
         if (!attemptedFlight && target != null && flight.start(target)) {
             attemptedFlight = true;
@@ -550,6 +578,7 @@ public final class Navigator {
             return;
         }
 
+        if ((m == Move.PILLAR || m == Move.BRIDGE) && stepTicks == 1 && bypassScaffold(p)) return;
         if (clearObstacles(m, px, py, pz, tx, ty, tz)) return;
 
         switch (m) {
