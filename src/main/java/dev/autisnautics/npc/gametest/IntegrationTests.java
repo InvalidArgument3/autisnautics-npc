@@ -15,6 +15,1047 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder(NpcMod.MODID)
 @PrefixGameTestTemplate(false)
 public final class IntegrationTests {
+    @GameTest(template="arena",batch="npc_mixer",timeoutTicks=900)
+    public static void mixBrass(GameTestHelper h) throws Exception { brass(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_saw",timeoutTicks=1200)
+    public static void sawMaple(GameTestHelper h) throws Exception { saw(h,0); }
+
+    @GameTest(template="arena",batch="npc_saw_wrong",timeoutTicks=1200)
+    public static void wrongSawFilter(GameTestHelper h) throws Exception { saw(h,1); }
+
+    @GameTest(template="arena",batch="npc_saw_busy",timeoutTicks=1200)
+    public static void occupiedSawDepot(GameTestHelper h) throws Exception { saw(h,2); }
+
+    private static void saw(GameTestHelper h,int mode) throws Exception {
+        var mods=net.neoforged.fml.ModList.get();
+        if(!mods.isLoaded("create") || !mods.isLoaded("regions_unexplored")) { h.succeed(); return; }
+        for(int x=1;x<=12;x++) for(int z=1;z<=10;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var pos=new net.minecraft.core.BlockPos(7,1,5);
+        var facing=net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING;
+        var block=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_saw"));
+        var state=block.defaultBlockState().setValue(facing,net.minecraft.core.Direction.UP);
+        var axis=block.getClass().getMethod("getRotationAxis",state.getClass()).invoke(block,state);
+        var side=axis==net.minecraft.core.Direction.Axis.X?net.minecraft.core.Direction.EAST:net.minecraft.core.Direction.SOUTH;
+        h.setBlock(pos.relative(side),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+            .setValue(facing,side.getOpposite()));
+        h.setBlock(pos,state);
+        var saw=h.getBlockEntity(pos);
+        var input=stack("regions_unexplored:maple_log").getItem();
+        String id="regions_unexplored:stripped_maple_log";
+        var output=stack(id).getItem();
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(input,3));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var job=dev.autisnautics.npc.ai.Order.craft(id,2,bot.blockPosition(),8,home);
+        h.runAfterDelay(30,()->{
+            try {
+                h.assertTrue((float)saw.getClass().getMethod("getSpeed").invoke(saw)!=0,"stationary test saw");
+                var type=Class.forName("com.simibubi.create.foundation.blockEntity.behaviour.filtering.FilteringBehaviour").getField("TYPE");
+                var filter=saw.getClass().getMethod("getBehaviour",type.getType()).invoke(saw,type.get(null));
+                filter.getClass().getMethod("setFilter",ItemStack.class).invoke(filter,new ItemStack(mode==1?Items.DIRT:output));
+                var vec=(net.minecraft.world.phys.Vec3)saw.getClass().getMethod("getItemMovementVec").invoke(saw);
+                var dest=pos.relative(net.minecraft.core.Direction.getNearest(vec));
+                h.setBlock(dest,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+                var port=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,h.absolutePos(dest),net.minecraft.core.Direction.UP);
+                if(mode==2) h.assertTrue(port.insertItem(0,new ItemStack(Items.DIAMOND),false).isEmpty(),"seed depot");
+                bot.brain.accept(job);
+                int expected=mode==0?2:0;
+                h.succeedWhen(()->{
+                    h.assertTrue(bot.record.order==home && inv.countItem(input)==3-expected && inv.countItem(output)==expected
+                        && bot.getHealth()==bot.getMaxHealth() && (mode!=2 || port.getStackInSlot(0).is(Items.DIAMOND)),
+                        "saw "+bot.brain.debugAction()+" logs "+inv.countItem(input)+" stripped "+inv.countItem(output)+" depot "+port.getStackInSlot(0));
+                    NpcGameTests.done(bot);
+                });
+            } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_cold_mixer",timeoutTicks=900)
+    public static void refuseColdMixer(GameTestHelper h) throws Exception { brass(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_busy_mixer",timeoutTicks=900)
+    public static void refuseBusyMixer(GameTestHelper h) throws Exception { brass(h,true,true); }
+
+    @GameTest(template="arena",batch="npc_burner",timeoutTicks=1000)
+    public static void fuelMixer(GameTestHelper h) throws Exception { brass(h,false,false,1); }
+
+    @GameTest(template="arena",batch="npc_burner_pack",timeoutTicks=1000)
+    public static void fuelMixerFromPack(GameTestHelper h) throws Exception { brass(h,false,false,2); }
+
+    @GameTest(template="arena",batch="npc_burner_busy",timeoutTicks=1000)
+    public static void conserveMixerFuel(GameTestHelper h) throws Exception { brass(h,false,true,1); }
+
+    @GameTest(template="arena",batch="npc_burner_empty",timeoutTicks=1000)
+    public static void refuseUnfueledBurner(GameTestHelper h) throws Exception { brass(h,false,false,3); }
+
+    @GameTest(template="arena",batch="npc_superheat",timeoutTicks=1000)
+    public static void mixShadowSteel(GameTestHelper h) throws Exception { mixer(h,false,false,1,true); }
+
+    @GameTest(template="arena",batch="npc_no_cake",timeoutTicks=1000)
+    public static void refuseCoalSuperheat(GameTestHelper h) throws Exception { mixer(h,false,false,3,true); }
+
+    @GameTest(template="arena",batch="npc_supply_burner",timeoutTicks=1400)
+    public static void fetchMixerCharcoal(GameTestHelper h) throws Exception { brass(h,false,false,4); }
+
+    @GameTest(template="arena",batch="npc_supply_cake",timeoutTicks=1400)
+    public static void fetchMixerBlazeCake(GameTestHelper h) throws Exception { mixer(h,false,false,4,true); }
+
+    @GameTest(template="arena",batch="npc_skip_burner",timeoutTicks=1200)
+    public static void skipStoredFuelWhenHot(GameTestHelper h) throws Exception { brass(h,true,false,4); }
+
+    @GameTest(template="arena",batch="npc_skip_busy_burner",timeoutTicks=1200)
+    public static void skipStoredFuelWhenBusy(GameTestHelper h) throws Exception { brass(h,false,true,4); }
+
+    private static void brass(GameTestHelper h,boolean hot,boolean busy) throws Exception {
+        brass(h,hot,busy,0);
+    }
+
+    private static void brass(GameTestHelper h,boolean hot,boolean busy,int fuel) throws Exception {
+        mixer(h,hot,busy,fuel,false);
+    }
+
+    @GameTest(template="arena",batch="npc_fluix",timeoutTicks=1200)
+    public static void mixFluixFromPack(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,1); }
+
+    @GameTest(template="arena",batch="npc_fluix_filled",timeoutTicks=1200)
+    public static void mixFluixPrefilled(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,2); }
+
+    @GameTest(template="arena",batch="npc_fluix_wrong",timeoutTicks=1200)
+    public static void refuseWrongMixerFluid(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,3); }
+
+    @GameTest(template="arena",batch="npc_fluix_partial",timeoutTicks=1200)
+    public static void topUpFluixMixer(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,4); }
+
+    @GameTest(template="arena",batch="npc_fluix_no_room",timeoutTicks=1200)
+    public static void preservePartialMixer(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,5); }
+
+    @GameTest(template="arena",batch="npc_mixer_water",timeoutTicks=1800)
+    public static void supplyMixerFromBarrel(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,6); }
+
+    @GameTest(template="arena",batch="npc_mixer_refill",timeoutTicks=2400)
+    public static void refillMixerFromTank(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,7); }
+
+    @GameTest(template="arena",batch="npc_mixer_empty",timeoutTicks=1200)
+    public static void emptyMixerSupply(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,8); }
+
+    @GameTest(template="arena",batch="npc_mixer_craft_bucket",timeoutTicks=2400)
+    public static void craftMixerBucket(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,9); }
+
+    @GameTest(template="arena",batch="npc_mixer_meter",timeoutTicks=2400)
+    public static void meterMixerFromTank(GameTestHelper h) throws Exception { mixer(h,false,false,0,false,10); }
+
+    private static void mixer(GameTestHelper h,boolean hot,boolean busy,int fuel,boolean shadow) throws Exception {
+        mixer(h,hot,busy,fuel,shadow,0);
+    }
+
+    private static void mixer(GameTestHelper h,boolean hot,boolean busy,int fuel,boolean shadow,int fluidMode) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for(int x=1;x<=12;x++) for(int z=1;z<=10;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var vessel=new net.minecraft.core.BlockPos(7,2,5);
+        h.setBlock(vessel,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:basin")));
+        h.setBlock(vessel.above(2),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_mixer")));
+        h.setBlock(vessel.above(2).east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:cogwheel")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, net.minecraft.core.Direction.Axis.Y));
+        h.setBlock(vessel.above().east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,net.minecraft.core.Direction.UP));
+        var motorEntity=h.getBlockEntity(vessel.above().east());
+        var speed=motorEntity.getClass().getField("generatedSpeed").get(motorEntity);
+        speed.getClass().getMethod("setValue",int.class).invoke(speed,64);
+        if(hot || fuel>0) {
+            var burner=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:blaze_burner"));
+            h.setBlock(vessel.below(),burner.getStateDefinition().getPossibleStates().stream()
+                .filter(s -> s.toString().contains(hot?"=kindled":"=smouldering")).findFirst().orElseThrow());
+            var heater=h.getBlockEntity(vessel.below());
+            if(hot) heater.getClass().getField("isCreative").setBoolean(heater,true);
+        }
+        var port=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,h.absolutePos(vessel),net.minecraft.core.Direction.UP);
+        if(busy) h.assertTrue(port.insertItem(0,new ItemStack(Items.DIAMOND),false).isEmpty(),"busy fixture");
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        if(fluidMode!=0) {
+            var tank=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,h.absolutePos(vessel),net.minecraft.core.Direction.WEST);
+            var fluid=fluidMode==3?net.minecraft.world.level.material.Fluids.LAVA:net.minecraft.world.level.material.Fluids.WATER;
+            int prefill=fluidMode==10?125:fluidMode>=6?0:fluidMode>=4?125:fluidMode==1?0:500;
+            if(prefill>0) h.assertTrue(tank.fill(new net.neoforged.neoforge.fluids.FluidStack(fluid,prefill),
+                net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==prefill,"fill test basin");
+            var inputs=java.util.List.of(Items.QUARTZ,Items.REDSTONE,stack("ae2:charged_certus_quartz_crystal").getItem());
+            boolean fromTank=fluidMode==7 || fluidMode==9 || fluidMode==10;
+            int stock=fromTank?6:3;
+            inputs.forEach(item->inv.add(new ItemStack(item,stock)));
+            var sourcePos=new net.minecraft.core.BlockPos(3,1,9);
+            if(fluidMode>=6) {
+                if(fromTank) {
+                    h.setBlock(sourcePos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:fluid_tank")));
+                    var source=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                        h.absolutePos(sourcePos),net.minecraft.core.Direction.NORTH);
+                    h.assertTrue(source.fill(new net.neoforged.neoforge.fluids.FluidStack(fluid,3000),
+                        net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==3000,"tank setup");
+                    if(fluidMode==9) {
+                        inv.add(new ItemStack(Items.IRON_INGOT,3));
+                        h.setBlock(2,1,5,net.minecraft.world.level.block.Blocks.CRAFTING_TABLE);
+                    } else inv.add(new ItemStack(Items.BUCKET));
+                } else {
+                    h.setBlock(sourcePos,net.minecraft.world.level.block.Blocks.BARREL);
+                    net.minecraft.world.Container barrel=h.getBlockEntity(sourcePos);
+                    if(fluidMode==6) barrel.setItem(0,new ItemStack(Items.WATER_BUCKET));
+                }
+                h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(sourcePos),"minecraft:water_bucket"),"water supply");
+            } else {
+                inv.add(stack("sophisticatedbackpacks:backpack"));
+                inv.add(new ItemStack(Items.WATER_BUCKET));
+                h.assertTrue(Packs.stow(bot,s->s.is(Items.WATER_BUCKET))==1,"pack water");
+            }
+            var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+            bot.brain.accept(home);
+            var job=dev.autisnautics.npc.ai.Order.craft("ae2:fluix_crystal",fromTank?10:4,bot.blockPosition(),7,home);
+            var can=stack("immersiveengineering:jerrycan");
+            var container=can.getItem();
+            if(fluidMode==10) inv.add(can);
+            if(fluidMode==4) {
+                var source=net.neoforged.neoforge.fluids.FluidUtil.getFluidHandler(can).orElseThrow();
+                h.assertTrue(source.fill(new net.neoforged.neoforge.fluids.FluidStack(fluid,1000),
+                    net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==1000,"fill can");
+                inv.add(source.getContainer());
+                h.assertTrue(Packs.stow(bot,s->s.is(container))==1,"pack can");
+            }
+            int expected=fluidMode==3 || fluidMode==5 || fluidMode==8?0:fromTank?10:4;
+            boolean bucket=fluidMode==1 || fluidMode==6 || fromTank;
+            h.startSequence().thenExecuteAfter(40,()->bot.brain.accept(job)).thenWaitUntil(()->{
+                if(fromTank) {
+                    var source=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                        h.absolutePos(sourcePos),net.minecraft.core.Direction.NORTH);
+                    h.assertTrue(source.getFluidInTank(0).getAmount()==1000,"tank "+source.getFluidInTank(0)+" "+bot.brain.debugAction());
+                }
+                int left=0;
+                for(int i=0;i<tank.getTanks();i++) {
+                    var f=tank.getFluidInTank(i);
+                    h.assertTrue(f.isEmpty() || f.getFluid()==fluid,"unexpected fluid");
+                    left+=f.getAmount();
+                }
+                h.assertTrue(bot.record.order==home && inv.countItem(stack("ae2:fluix_crystal").getItem())==expected
+                    && inputs.stream().allMatch(item->inv.countItem(item)==stock-expected/2)
+                    && inv.countItem(Items.BUCKET)==(bucket?1:0) && inv.countItem(Items.IRON_INGOT)==0 && left==prefill+(fluidMode==10?1125:fromTank?2000:bucket?1000:fluidMode==4?375:0)-expected*125
+                    && (fluidMode!=4 && fluidMode!=10 || inv.items.stream().filter(s->s.is(container)).anyMatch(s->
+                        net.neoforged.neoforge.fluids.FluidUtil.getFluidContained(s.copy()).orElseThrow().getAmount()==(fluidMode==10?875:625)))
+                    && Packs.contents(bot).stream().anyMatch(s->s.is(Items.WATER_BUCKET))==(fluidMode<6 && !bucket),
+                    "fluix "+bot.brain.debugAction()+" fluid "+left+" inventory "+inv.items.stream().filter(s->!s.isEmpty()).toList());
+            }).thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
+        var barrelPos=new net.minecraft.core.BlockPos(3,1,9);
+        var storedFuel=shadow?stack("create:blaze_cake").getItem():Items.CHARCOAL;
+        if(fuel==4) {
+            h.setBlock(barrelPos,net.minecraft.world.level.block.Blocks.BARREL);
+            net.minecraft.world.Container barrel=h.getBlockEntity(barrelPos);
+            barrel.setItem(0,new ItemStack(storedFuel,3));
+            h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(barrelPos),
+                BuiltInRegistries.ITEM.getKey(storedFuel).toString()),"burner supply");
+        }
+        if(shadow) {
+            var compound=stack("create:chromatic_compound").getItem();
+            var cake=stack("create:blaze_cake").getItem();
+            var inputs=java.util.List.of(compound,Items.CRYING_OBSIDIAN,Items.OBSIDIAN,Items.ECHO_SHARD);
+            inputs.forEach(item->inv.add(new ItemStack(item,2)));
+            inv.add(new ItemStack(Items.COAL,2));
+            boolean supplied=fuel==1;
+            if(supplied) inv.add(new ItemStack(cake,2));
+            var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+            bot.brain.accept(home);
+            var job=dev.autisnautics.npc.ai.Order.craft("create:shadow_steel",2,bot.blockPosition(),7,home);
+            int expected=supplied || fuel==4?2:0;
+            h.startSequence().thenExecuteAfter(40,()->bot.brain.accept(job)).thenWaitUntil(()->{
+                h.assertTrue(bot.record.order==home && job.progress==expected
+                    && inv.countItem(stack("create:shadow_steel").getItem())==expected
+                    && inputs.stream().allMatch(item->inv.countItem(item)==2-expected)
+                    && inv.countItem(Items.COAL)==2 && inv.countItem(cake)==(supplied?1:0)
+                    && (fuel!=4 || ((net.minecraft.world.Container)h.getBlockEntity(barrelPos)).countItem(cake)==2),
+                    "shadow steel "+bot.brain.debugAction()+" inventory "+inv.items.stream().filter(s->!s.isEmpty()).toList());
+            }).thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
+        var zinc=stack("create:zinc_ingot").getItem();
+        inv.add(new ItemStack(zinc,3));
+        inv.add(new ItemStack(Items.COPPER_INGOT,3));
+        var coal=fuel==2?Items.CHARCOAL:Items.COAL;
+        boolean supplied=fuel==1 || fuel==2;
+        if(supplied) inv.add(new ItemStack(coal,2));
+        if(fuel==2) {
+            inv.add(stack("sophisticatedbackpacks:backpack"));
+            h.assertTrue(Packs.stow(bot,s->s.is(coal))==2,"pack charcoal");
+        }
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var job=dev.autisnautics.npc.ai.Order.craft("create:brass_ingot",4,bot.blockPosition(),7,home);
+        int expected=(hot || supplied || fuel==4) && !busy ? 4 : 0;
+        h.startSequence().thenExecuteAfter(40,()->bot.brain.accept(job)).thenWaitUntil(()->{
+            h.assertTrue(bot.record.order==home && job.progress==expected && inv.countItem(stack("create:brass_ingot").getItem())==expected
+                && inv.countItem(zinc)==3-expected/2 && inv.countItem(Items.COPPER_INGOT)==3-expected/2
+                && (!supplied || inv.countItem(coal)+Packs.contents(bot).stream().filter(s->s.is(coal)).mapToInt(ItemStack::getCount).sum()==(busy?2:1))
+                && (fuel!=4 || inv.countItem(storedFuel)==0 && ((net.minecraft.world.Container)h.getBlockEntity(barrelPos))
+                    .countItem(storedFuel)==(hot || busy?3:2))
+                && (!busy || port.getStackInSlot(0).is(Items.DIAMOND)),
+                "brass "+bot.brain.debugAction()+" inventory "+inv.items.stream().filter(s->!s.isEmpty()).toList()+" basin "+port.getStackInSlot(0));
+        }).thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_hatch",timeoutTicks=500)
+    public static void hatchPackedEgg(GameTestHelper h) throws Exception { incubate(h,false); }
+
+    @GameTest(template="arena",batch="npc_hatch_full",timeoutTicks=500)
+    public static void keepEggWhenPartyFull(GameTestHelper h) throws Exception { incubate(h,true); }
+
+    @GameTest(template="arena",batch="npc_pasture",timeoutTicks=500)
+    public static void collectPastureEgg(GameTestHelper h) throws Exception { incubate(h,false,true); }
+
+    private static void incubate(GameTestHelper h,boolean full) throws Exception { incubate(h,full,false); }
+
+    private static void incubate(GameTestHelper h,boolean full,boolean pasture) throws Exception {
+        var mods=net.neoforged.fml.ModList.get();
+        if(!mods.isLoaded("cobbreeding") || !mods.isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"charmander level=1");
+        var party=Cobble.team(bot);
+        if(full) for(int i=0;i<6;i++) {
+            var mon=cls.getMethod("create").invoke(spec);
+            party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        }
+        var egg=(ItemStack)Class.forName("ludichat.cobbreeding.EggUtilities")
+            .getMethod("getEggFromPokemonProperties",cls,Integer.class).invoke(null,spec,2);
+        var inv=bot.getInventory();
+        if(pasture) {
+            var pos=new net.minecraft.core.BlockPos(7,1,4);
+            h.setBlock(7,0,4,net.minecraft.world.level.block.Blocks.STONE);
+            var block=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("cobblemon:pasture"));
+            var base=block.defaultBlockState();
+            h.setBlock(pos,base);
+            block.setPlacedBy(h.getLevel(),h.absolutePos(pos),base,bot,new ItemStack(block));
+            var entity=h.getBlockEntity(pos);
+            var owner=entity.getClass().getMethod("setOwnerId",java.util.UUID.class);
+            owner.invoke(entity,java.util.UUID.randomUUID());
+            var eggs=(net.minecraft.world.Container)entity;
+            eggs.setItem(0,egg);
+            inv.setItem(inv.selected,new ItemStack(Items.IRON_SHOVEL));
+            command(h,"npc team "+bot.record.name+" collect");
+            h.assertTrue(!eggs.isEmpty() && inv.items.stream().noneMatch(Trainer::breedingEgg),"took a stranger's egg");
+            owner.invoke(entity,bot.record.owner);
+            command(h,"npc team "+bot.record.name+" collect");
+            h.assertTrue(eggs.isEmpty() && bot.getMainHandItem().is(Items.IRON_SHOVEL),"pasture collection or hand restoration");
+        } else {
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        inv.add(egg);
+        h.assertTrue(Packs.stow(bot,Trainer::breedingEgg)==1,"pack egg");
+        command(h,"npc team "+bot.record.name+" hatch");
+        if(full) {
+            h.assertTrue(Packs.contents(bot).stream().anyMatch(Trainer::breedingEgg)
+                && inv.items.stream().noneMatch(Trainer::breedingEgg),"egg unpacked with full party");
+            NpcGameTests.done(bot);
+            h.succeed();
+            return;
+        }
+        }
+        h.assertTrue(inv.items.stream().anyMatch(s->Trainer.breedingEgg(s) && !Packs.isGoods(bot,s)),"incubating egg");
+        h.succeedWhen(()->{
+            h.assertTrue(Cobble.roster(bot).contains("Charmander") && inv.items.stream().noneMatch(Trainer::breedingEgg)
+                && Packs.contents(bot).stream().noneMatch(Trainer::breedingEgg),"waiting for hatch "+Cobble.roster(bot));
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_flyer_evolution",timeoutTicks=600)
+    public static void raiseFlyer(GameTestHelper h) throws Exception { raiseFlyer(h,false); }
+
+    @GameTest(template="arena",batch="npc_stored_evolution",timeoutTicks=600)
+    public static void raiseStoredFlyer(GameTestHelper h) throws Exception { raiseFlyer(h,true); }
+
+    @GameTest(template="arena",batch="npc_full_party_flyer",timeoutTicks=600)
+    public static void swapStoredFlyer(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var party=Cobble.team(b);
+        var pc=(Iterable<?>)party.getClass().getMethod("getOverflowPC",net.minecraft.core.RegistryAccess.class)
+            .invoke(party,b.level().registryAccess());
+        var expected=new java.util.ArrayList<Object>();
+        for(int i=0;i<7;i++) {
+            var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,i==6?"charizard level=60":"wooloo level=5");
+            var mon=cls.getMethod("create").invoke(spec);
+            var dest=i==6?pc:party;
+            dest.getClass().getMethod("add",mon.getClass()).invoke(dest,mon);
+            expected.add(mon);
+        }
+        String cmd="npc train "+b.record.name+" flyer";
+        command(h,cmd);
+        h.assertTrue(pc.iterator().next()==expected.get(6),"default command displaced teammate");
+        command(h,cmd+" swap 4");
+        java.util.Collections.swap(expected,3,6);
+        var actual=new java.util.ArrayList<Object>();
+        party.forEach(actual::add);
+        pc.forEach(actual::add);
+        h.assertTrue(actual.equals(expected),"wrong flyer or displaced party slot");
+        NpcGameTests.done(b);
+        h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_cap_evolution",timeoutTicks=600)
+    public static void evolveCappedFlyer(GameTestHelper h) throws Exception { raiseFlyer(h,false,100); }
+
+    @GameTest(template="arena",batch="npc_cap_pc_evolution",timeoutTicks=600)
+    public static void evolveStoredCappedFlyer(GameTestHelper h) throws Exception { raiseFlyer(h,true,100); }
+
+    private static void raiseFlyer(GameTestHelper h,boolean stored) throws Exception { raiseFlyer(h,stored,40); }
+
+    private static void raiseFlyer(GameTestHelper h,boolean stored,int level) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var party=Cobble.team(b);
+        for(String spec:java.util.List.of("wooloo level=5","charmeleon level="+level)) {
+            var mon=cls.getMethod("create").invoke(parser.getClass().getMethod("parse",String.class).invoke(parser,spec));
+            party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        }
+        if(stored) command(h,"npc team "+b.record.name+" deposit 2");
+        if(stored) h.assertTrue(!Cobble.roster(b).contains("Charmeleon"),"PC deposit failed");
+        command(h,"npc train "+b.record.name+" flyer");
+        h.succeedWhen(()->{
+            h.assertTrue(Cobble.roster(b).startsWith("has Charizard"),Cobble.roster(b));
+            NpcGameTests.done(b);
+        });
+    }
+
+    @GameTest(template="islands",batch="npc_island",timeoutTicks=500)
+    public static void flyToIsland(GameTestHelper h) throws Exception { island(h,false,0); }
+
+    @GameTest(template="islands",batch="npc_blocked_island",timeoutTicks=500)
+    public static void returnFromBlockedIsland(GameTestHelper h) throws Exception { island(h,true,0); }
+
+    @GameTest(template="islands",batch="npc_island_lost_pads",timeoutTicks=600)
+    public static void divertFromMagmaIsland(GameTestHelper h) throws Exception { island(h,true,7); }
+
+    @GameTest(template="islands",batch="npc_island_ridge",timeoutTicks=600)
+    public static void flyAboveRidge(GameTestHelper h) throws Exception { island(h,false,1); }
+
+    @GameTest(template="islands",batch="npc_island_spire",timeoutTicks=600)
+    public static void flyAroundSpire(GameTestHelper h) throws Exception { island(h,false,2); }
+
+    @GameTest(template="islands",batch="npc_island_canopy",timeoutTicks=600)
+    public static void landBesideCanopy(GameTestHelper h) throws Exception { island(h,false,3); }
+
+    @GameTest(template="islands",batch="npc_island_mine",timeoutTicks=700)
+    public static void flyToGatherClay(GameTestHelper h) throws Exception { island(h,false,4); }
+
+    @GameTest(template="islands",batch="npc_island_glass",timeoutTicks=1400)
+    public static void flySandHomeForGlass(GameTestHelper h) throws Exception { island(h,false,5); }
+
+    @GameTest(template="islands",batch="npc_jet_glass",timeoutTicks=1800)
+    public static void jetSandHomeForGlass(GameTestHelper h) throws Exception { jetGlass(h,0); }
+
+    @GameTest(template="islands",batch="npc_jet_glass_north",timeoutTicks=1800)
+    public static void jetDetourNorth(GameTestHelper h) throws Exception { jetGlass(h,-1); }
+
+    @GameTest(template="islands",batch="npc_jet_glass_south",timeoutTicks=1800)
+    public static void jetDetourSouth(GameTestHelper h) throws Exception { jetGlass(h,1); }
+
+    @SuppressWarnings("unchecked")
+    private static void jetGlass(GameTestHelper h,int side) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create_jetpack")) { h.succeed(); return; }
+        for (int x=1;x<=22;x++) for (int z=2;z<=10;z++)
+            if (x<=7 || x>=16) h.setBlock(x,x<=7?6:10,z,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(4,7,6,net.minecraft.world.level.block.Blocks.SAND);
+        h.setBlock(20,11,8,net.minecraft.world.level.block.Blocks.FURNACE);
+        if (side!=0) for (int y=1;y<=24;y++) for (int z=0;z<=17;z++)
+            if ((z-6)*side<=1) h.setBlock(12,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
+        var bot=NpcGameTests.spawn(h,19,11,6);
+        var origin=bot.blockPosition();
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(Items.IRON_SHOVEL));
+        inv.add(new ItemStack(Items.COAL));
+        var jet=stack("create_jetpack:jetpack");
+        var air=(net.minecraft.core.component.DataComponentType<Integer>)Class.forName("com.simibubi.create.AllDataComponents")
+            .getField("BACKTANK_AIR").get(null);
+        jet.set(air,600);
+        bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,jet);
+        setHover(bot,false);
+        var home=dev.autisnautics.npc.ai.Order.stay(origin);
+        var job=dev.autisnautics.npc.ai.Order.craft("minecraft:glass",1,origin,20,home);
+        var thrust=thrustMonitor(bot);
+        boolean[] crossed=new boolean[2];
+        h.runAfterDelay(15,()->bot.brain.accept(job));
+        h.succeedWhen(()->{
+            int x=bot.getBlockX()-origin.getX();
+            if (!bot.onGround() && x>=-10 && x<=-5 && (side==0 || x==-7 && (bot.getBlockZ()-origin.getZ())*side>=2)
+                    && bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.FLYING)
+                crossed[inv.countItem(Items.SAND)>0?1:0]=true;
+            h.assertTrue(thrust.getAsBoolean() && crossed[0] && crossed[1] && bot.onGround() && bot.getHealth()==bot.getMaxHealth()
+                && bot.blockPosition().closerThan(origin,5) && inv.countItem(Items.GLASS)==1 && bot.record.order==home
+                && validReserve(bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).getOrDefault(air,0)),"jet glass "+crossed[0]+" "+crossed[1]+" "+bot.position()+" "+bot.brain.debugAction()
+                +" health="+bot.getHealth()+" glass="+inv.countItem(Items.GLASS)+" home="+(bot.record.order==home)+" air="+jet.get(air));
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="islands",batch="npc_stored_flight",timeoutTicks=600)
+    public static void rideStoredFlyer(GameTestHelper h) throws Exception { island(h,false,6); }
+
+    @GameTest(template="islands",batch="npc_primal_landing",timeoutTicks=600)
+    public static void divertFromPrimalMagma(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("alexscaves")) { h.succeed(); return; }
+        island(h,true,8);
+    }
+
+    @GameTest(template="arena",batch="npc_stove_walk",timeoutTicks=500)
+    public static void walkAroundLitStove(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("farmersdelight")) { h.succeed(); return; }
+        var lit=net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+        var stove=BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("farmersdelight:stove")).orElseThrow().defaultBlockState();
+        for(int x=1;x<=14;x++) for(int z=2;z<=8;z++)
+            h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        for(int x=7;x<=9;x++) h.setBlock(x,0,5,stove.setValue(lit,false));
+        var bot=NpcGameTests.spawn(h,2,1,5);
+        var end=h.absolutePos(new net.minecraft.core.BlockPos(13,1,5));
+        boolean[] changed={false}, detoured={false}, hurt={false};
+        h.runAfterDelay(8,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(end)));
+        h.succeedWhen(()->{
+            int x=bot.getBlockX()-end.getX()+13;
+            if(!changed[0] && x>=4 && x<=5) {
+                for(int i=7;i<=9;i++) h.setBlock(i,0,5,stove.setValue(lit,true));
+                changed[0]=true;
+            }
+            if(x==8 && bot.getBlockZ()!=end.getZ()) detoured[0]=true;
+            hurt[0]|=bot.getHealth()<bot.getMaxHealth() || bot.isOnFire();
+            h.assertTrue(changed[0] && detoured[0] && !hurt[0] && bot.blockPosition().closerThan(end,1.5),
+                "stove walk "+changed[0]+" "+detoured[0]+" "+hurt[0]+" "+bot.blockPosition().subtract(end)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="islands",batch="npc_stove_landing",timeoutTicks=600)
+    public static void divertFromLitStove(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("farmersdelight")) { h.succeed(); return; }
+        island(h,true,9);
+    }
+
+    @GameTest(template="arena",batch="npc_dry_tier",timeoutTicks=120)
+    public static void dryHarnessTier(GameTestHelper h) throws Exception {
+        var bot=harness(h,true);
+        if(bot==null) return;
+        var obsidian=net.minecraft.world.level.block.Blocks.OBSIDIAN.defaultBlockState();
+        var iron=stack("adventurers_harness:iron_harness");
+        h.assertTrue(!iron.isEmpty() && HarnessDrill.supportsAfterRefuel(bot,obsidian)
+            && !HarnessDrill.supports(bot,obsidian),"empty diamond harness eligibility");
+        bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,iron);
+        h.assertTrue(!HarnessDrill.supportsAfterRefuel(bot,obsidian)
+            && HarnessDrill.supportsAfterRefuel(bot,net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()),
+            "iron harness tier");
+        NpcGameTests.done(bot);
+        h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_partial_route_backoff",timeoutTicks=340)
+    public static void partialRouteBackoff(GameTestHelper h) {
+        var pos=new net.minecraft.core.BlockPos(4,1,5);
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(pos,net.minecraft.world.level.block.Blocks.BARREL);
+        var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+        for(int i=1;i<barrel.getContainerSize();i++) barrel.setItem(i,new ItemStack(Items.STONE,64));
+        barrel.setItem(0,new ItemStack(Items.OBSIDIAN,62));
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        var stay=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(stay);
+        bot.getInventory().add(new ItemStack(Items.OBSIDIAN,5));
+        command(h,"npc route "+bot.record.name+" set "+h.absolutePos(pos).toShortString().replace(",","")+" minecraft:obsidian");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==stay && barrel.countItem(Items.OBSIDIAN)==64
+                && bot.getInventory().countItem(Items.OBSIDIAN)==3,"partial delivery"))
+            .thenExecute(()->barrel.setItem(1,ItemStack.EMPTY)).thenIdle(105)
+            .thenExecute(()->{
+                h.assertTrue(barrel.countItem(Items.OBSIDIAN)==64 && bot.getInventory().countItem(Items.OBSIDIAN)==3,
+                    "retried partial route too soon");
+                NpcGameTests.done(bot);
+            }).thenSucceed();
+    }
+
+    @GameTest(template="islands",batch="npc_ore_pack",timeoutTicks=800)
+    public static void packIslandMining(GameTestHelper h) throws Exception { island(h,false,14); }
+
+    @GameTest(template="islands",batch="npc_ore_shuttle",timeoutTicks=1100)
+    public static void resumeIslandMining(GameTestHelper h) throws Exception { island(h,false,13); }
+
+    @GameTest(template="islands",batch="npc_ore_roundtrip",timeoutTicks=580)
+    public static void flyDrilledOreHome(GameTestHelper h) throws Exception { island(h,false,12); }
+
+    @GameTest(template="islands",batch="npc_flight_dry",timeoutTicks=900)
+    public static void flyToDrillFuel(GameTestHelper h) throws Exception { island(h,false,10); }
+
+    @GameTest(template="islands",batch="npc_flight_topup",timeoutTicks=900)
+    public static void fuelAfterFlight(GameTestHelper h) throws Exception { island(h,false,11); }
+
+    private static void island(GameTestHelper h,boolean obstruct,int obstacle) throws Exception {
+        if(obstacle==3) h.setBlock(19,14,6,net.minecraft.world.level.block.Blocks.STONE);
+        if(obstacle==1) for(int z=0;z<24;z++) for(int y=7;y<=16;y++)
+            h.setBlock(12,y,z,net.minecraft.world.level.block.Blocks.STONE);
+        if(obstacle==2) for(int y=7;y<=26;y++)
+            h.setBlock(12,y,6,net.minecraft.world.level.block.Blocks.STONE);
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for(int x=1;x<=22;x++) for(int z=2;z<=10;z++)
+            if(x<=7 || x>=16) h.setBlock(x,x<=7?6:10,z,net.minecraft.world.level.block.Blocks.STONE);
+        var b=obstacle==5?NpcGameTests.spawn(h,19,11,6):NpcGameTests.spawn(h,4,7,6);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"charizard level=60");
+        var mon=cls.getMethod("create").invoke(spec);
+        var party=Cobble.team(b);
+        if(obstacle==6) {
+            var pc=(Iterable<?>)party.getClass().getMethod("getOverflowPC",net.minecraft.core.RegistryAccess.class)
+                .invoke(party,b.level().registryAccess());
+            var young=cls.getMethod("create").invoke(parser.getClass().getMethod("parse",String.class).invoke(parser,"charmander level=5"));
+            var add=pc.getClass().getMethod("add",mon.getClass());
+            add.invoke(pc,young);
+            add.invoke(pc,mon);
+            command(h,"npc train "+b.record.name+" flyer");
+            h.assertTrue(party.iterator().next()==mon && pc.iterator().next()==young
+                && java.util.stream.StreamSupport.stream(pc.spliterator(),false).count()==1,"wrong PC transfer");
+        } else party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        var end=h.absolutePos(new net.minecraft.core.BlockPos(19,11,6));
+        if(obstacle>=10 && obstacle<=14) {
+            boolean hard=obstacle!=11;
+            var depot=new net.minecraft.core.BlockPos(18,10,7);
+            h.setBlock(depot,net.minecraft.world.level.block.Blocks.BARREL);
+            var barrel=(net.minecraft.world.Container)h.getBlockEntity(depot);
+            barrel.setItem(0,new ItemStack(Items.COAL,3));
+            command(h,"npc supply "+b.record.name+" set "+h.absolutePos(depot).toShortString().replace(",","")+" minecraft:coal");
+            b.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,stack("adventurers_harness:diamond_harness"));
+            h.setBlock(19,11,6,hard?net.minecraft.world.level.block.Blocks.OBSIDIAN:net.minecraft.world.level.block.Blocks.CLAY);
+            boolean[] flew={false}, drilled={false};
+            if(obstacle==13 || obstacle==14) {
+                var storage=new net.minecraft.core.BlockPos(4,6,7);
+                h.setBlock(storage,net.minecraft.world.level.block.Blocks.BARREL);
+                var home=(net.minecraft.world.Container)h.getBlockEntity(storage);
+                var bag=b.getInventory();
+                bag.clearContent();
+                b.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,stack("adventurers_harness:diamond_harness"));
+                for(int i=0;i<35;i++) bag.setItem(i,new ItemStack(Items.OAK_SAPLING,64));
+                if(obstacle==14) bag.setItem(35,new ItemStack(Items.OAK_SAPLING,64));
+                int packed=obstacle==13 ? Packs.stow(b,s->s.is(Items.OAK_SAPLING)) : 0;
+                if(obstacle==13) {
+                    h.assertTrue(packed>0,"missing harness block storage");
+                    for(int i=0;i<35;i++) bag.setItem(i,new ItemStack(Items.OAK_SAPLING,64));
+                }
+                h.setBlock(21,11,6,net.minecraft.world.level.block.Blocks.OBSIDIAN);
+                command(h,"npc route "+b.record.name+" set "+h.absolutePos(storage).toShortString().replace(",","")+" minecraft:obsidian");
+                var job=dev.autisnautics.npc.ai.Order.gather("minecraft:obsidian",end,4,2);
+                boolean[] legs=new boolean[4];
+                h.runAfterDelay(15,()->b.brain.accept(job));
+                h.succeedWhen(()->{
+                    int delivered=home.countItem(Items.OBSIDIAN);
+                    int carried=bag.countItem(Items.OBSIDIAN);
+                    if(b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity") && delivered<2)
+                        legs[delivered*2+(carried>0?1:0)]=true;
+                    int stored=Packs.contents(b).stream().filter(s->s.is(Items.OAK_SAPLING)).mapToInt(ItemStack::getCount).sum();
+                    boolean trips=obstacle==13 ? legs[0] && legs[1] && legs[2] && legs[3] : legs[0] && legs[1] && !legs[2] && !legs[3];
+                    h.assertTrue(trips && delivered==2 && carried==0
+                        && job.progress==2 && !b.isPassenger() && b.onGround() && b.getHealth()==b.getMaxHealth()
+                        && bag.countItem(Items.OAK_SAPLING)+stored==(obstacle==14?36:35)*64+packed && barrel.countItem(Items.COAL)==2
+                        && h.getLevel().isEmptyBlock(end) && h.getLevel().isEmptyBlock(end.east(2)),
+                        "shuttle "+java.util.Arrays.toString(legs)+" delivered="+delivered+" carried="+carried
+                        +" progress="+job.progress+" "+b.position()+" "+b.brain.debugAction());
+                    NpcGameTests.done(b);
+                });
+                return;
+            }
+            if(obstacle==12) {
+                var storage=new net.minecraft.core.BlockPos(4,6,7);
+                h.setBlock(storage,net.minecraft.world.level.block.Blocks.BARREL);
+                var home=(net.minecraft.world.Container)h.getBlockEntity(storage);
+                var bag=b.getInventory();
+                bag.add(new ItemStack(Items.OBSIDIAN));
+                bag.add(new ItemStack(Items.OAK_SAPLING,3));
+                var stay=dev.autisnautics.npc.ai.Order.stay(b.blockPosition());
+                b.brain.accept(stay);
+                command(h,"npc route "+b.record.name+" set "+h.absolutePos(storage).toShortString().replace(",","")+" minecraft:obsidian");
+                boolean[] returning={false};
+                h.startSequence().thenWaitUntil(()->h.assertTrue(b.record.order==stay && home.countItem(Items.OBSIDIAN)==1,"first delivery"))
+                    .thenExecute(()->b.brain.accept(dev.autisnautics.npc.ai.Order.gather("minecraft:obsidian",end,4,1)))
+                    .thenWaitUntil(()->{
+                        boolean riding=b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity");
+                        flew[0]|=riding && !drilled[0];
+                        drilled[0]|=b.brain.activeDrill!=null;
+                        returning[0]|=riding && drilled[0] && bag.countItem(Items.OBSIDIAN)==1;
+                        h.assertTrue(flew[0] && drilled[0] && returning[0] && !b.isPassenger() && b.onGround()
+                            && home.countItem(Items.OBSIDIAN)==2 && bag.countItem(Items.OBSIDIAN)==0
+                            && bag.countItem(Items.OAK_SAPLING)==3 && barrel.countItem(Items.COAL)==2
+                            && h.getLevel().isEmptyBlock(end) && b.getHealth()==b.getMaxHealth(),
+                            "ore route "+flew[0]+" "+drilled[0]+" "+returning[0]+" "+home.countItem(Items.OBSIDIAN)+" "+b.position()+" "+b.brain.debugAction());
+                    }).thenExecute(()->NpcGameTests.done(b)).thenSucceed();
+                return;
+            }
+            h.runAfterDelay(15,()->b.brain.accept(dev.autisnautics.npc.ai.Order.gather(hard?"minecraft:obsidian":"minecraft:clay",end,4,1)));
+            h.succeedWhen(()->{
+                flew[0]|=b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity");
+                drilled[0]|=b.brain.activeDrill!=null;
+                h.assertTrue(flew[0] && drilled[0] && !b.isPassenger() && b.onGround()
+                    && b.getInventory().countItem(hard?Items.OBSIDIAN:Items.CLAY_BALL)>0 && h.getLevel().isEmptyBlock(end)
+                    && barrel.countItem(Items.COAL)==2 && b.getHealth()==b.getMaxHealth(),
+                    "island drill "+flew[0]+" "+drilled[0]+" fuel "+barrel.countItem(Items.COAL)+" "+b.position()+" "+b.brain.debugAction());
+                NpcGameTests.done(b);
+            });
+            return;
+        }
+        if(obstacle==5) {
+            h.setBlock(4,7,6,net.minecraft.world.level.block.Blocks.SAND);
+            h.setBlock(20,11,8,net.minecraft.world.level.block.Blocks.FURNACE);
+            b.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
+            b.getInventory().add(new ItemStack(Items.COAL));
+            var home=dev.autisnautics.npc.ai.Order.stay(end);
+            var job=dev.autisnautics.npc.ai.Order.craft("minecraft:glass",1,end,20,home);
+            boolean[] outbound={false}, inbound={false};
+            h.runAfterDelay(15,()->b.brain.accept(job));
+            h.succeedWhen(()->{
+                if(b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity")) {
+                    if(b.getInventory().countItem(Items.SAND)>0) inbound[0]=true;
+                    else outbound[0]=true;
+                }
+                h.assertTrue(outbound[0] && inbound[0] && !b.isPassenger() && b.onGround()
+                    && b.getHealth()==b.getMaxHealth() && b.blockPosition().closerThan(end,5)
+                    && b.getInventory().countItem(Items.GLASS)==1 && b.record.order==home,
+                    "glass trip "+outbound[0]+" "+inbound[0]+" "+b.position()+" "+b.brain.debugAction());
+                NpcGameTests.done(b);
+            });
+            return;
+        }
+        if(obstacle==4) {
+            h.setBlock(19,11,6,net.minecraft.world.level.block.Blocks.CLAY);
+            b.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
+            boolean[] flew={false};
+            h.runAfterDelay(15,()->b.brain.accept(dev.autisnautics.npc.ai.Order.gather("minecraft:clay",end,4,1)));
+            h.succeedWhen(()->{
+                if(b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity")) flew[0]=true;
+                h.assertTrue(flew[0] && !b.isPassenger() && b.onGround() && b.getHealth()==b.getMaxHealth()
+                    && b.getInventory().countItem(Items.CLAY_BALL)>0 && h.getLevel().isEmptyBlock(end),
+                    "flew="+flew[0]+" "+b.position()+" "+b.brain.debugAction());
+                NpcGameTests.done(b);
+            });
+            return;
+        }
+        var hazard=net.minecraft.world.level.block.Blocks.MAGMA_BLOCK.defaultBlockState();
+        if(obstacle==8 || obstacle==9) {
+            var id=ResourceLocation.parse(obstacle==8?"alexscaves:primal_magma":"farmersdelight:stove");
+            hazard=BuiltInRegistries.BLOCK.getOptional(id).orElseThrow().defaultBlockState();
+            if(obstacle==9) {
+                var lit=net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+                var cold=hazard.setValue(lit,false);
+                h.assertTrue(!dev.autisnautics.npc.ai.Snapshots.isDanger(cold),"cold stove rejected");
+                hazard=cold.setValue(lit,true);
+            }
+            h.assertTrue(dev.autisnautics.npc.ai.Snapshots.isDanger(hazard),"unrecognized hazard "+id);
+            System.out.println("NPC_LANDING_TEST "+id);
+        }
+        var unsafeFloor=hazard;
+        var origin=b.blockPosition();
+        boolean[] rode={false},blocked={false},detour={obstacle==0 || obstacle==3 || obstacle==6 || obstacle>=7};
+        h.runAfterDelay(15,()->b.brain.accept(dev.autisnautics.npc.ai.Order.goTo(end)));
+        h.succeedWhen(()->{
+            if(b.isPassenger() && b.getVehicle().getClass().getName().endsWith("PokemonEntity")) rode[0]=true;
+            if(b.isPassenger() && Math.abs(b.getX()-origin.getX()-8.5)<1) {
+                if(obstacle==1 && b.getVehicle().getY()>=origin.getY()+10) detour[0]=true;
+                if(obstacle==2 && Math.abs(b.getZ()-origin.getZ()-0.5)>2) detour[0]=true;
+            }
+            if(obstruct && rode[0] && !blocked[0] && b.getX()>origin.getX()+5) {
+                blocked[0]=true;
+                if(obstacle>=7) {
+                    h.setBlock(19,10,6,unsafeFloor);
+                    h.setBlock(4,6,6,net.minecraft.world.level.block.Blocks.AIR);
+                } else for(int y=7;y<21;y++) h.setBlock(14,y,6,net.minecraft.world.level.block.Blocks.STONE);
+            }
+            h.assertTrue(detour[0] && rode[0] && (!obstruct || blocked[0]) && !b.isPassenger() && b.onGround()
+                    && (obstacle>=7 ? b.blockPosition().getY()==origin.getY()
+                        && Math.abs(b.getBlockX()-origin.getX())<=3 && Math.abs(b.getBlockZ()-origin.getZ())<=3
+                        && b.level().getBlockState(b.blockPosition().below()).is(net.minecraft.world.level.block.Blocks.STONE)
+                        : b.blockPosition().closerThan(obstruct?origin:end,obstacle==3?1:2))
+                    && b.getHealth()==b.getMaxHealth(),
+                "ride="+rode[0]+" "+b.position()+" "+b.brain.debugAction()+" "+b.getVehicle());
+            NpcGameTests.done(b);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_trainer_evolve",timeoutTicks=600)
+    public static void trainerEvolve(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"caterpie level=10");
+        var mon=cls.getMethod("create").invoke(spec);
+        var party=Cobble.team(b);
+        party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        String msg=b.brain.training.trainer.command(b,"team","evolve 1");
+        h.succeedWhen(()->{
+            h.assertTrue(Cobble.roster(b).contains("Metapod"),msg+Cobble.roster(b));
+            NpcGameTests.done(b);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_trainer_player",timeoutTicks=500)
+    public static void trainerPlayerChallenge(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for(int x=1;x<14;x++) for(int z=1;z<10;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var player=NpcGameTests.owner(h,9,1,4,true);
+        var mod=Class.forName("com.cobblemon.mod.common.Cobblemon").getField("INSTANCE").get(null);
+        var store=mod.getClass().getMethod("getStorage").invoke(mod);
+        var party=store.getClass().getMethod("getParty",net.minecraft.server.level.ServerPlayer.class).invoke(store,player);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"pikachu level=20");
+        var mon=cls.getMethod("create").invoke(spec);
+        party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        command(h,"npc starter "+b.record.name+" squirtle");
+        Trainer.challenge(player,b.record.name);
+        h.assertTrue(!b.brain.training.active(),"challenges should default off");
+        command(h,"npc battle "+b.record.name+" "+player.getGameProfile().getName());
+        h.assertTrue(!b.brain.training.active(),"started before consent");
+        String msg=Trainer.accept(player,b.record.name);
+        h.assertTrue(b.brain.training.active(),msg);
+        var registry=Class.forName("com.cobblemon.mod.common.battles.BattleRegistry");
+        var match=registry.getMethod("getBattleByParticipatingPlayer",net.minecraft.server.level.ServerPlayer.class).invoke(null,player);
+        match.getClass().getMethod("stop").invoke(match);
+        player.server.getPlayerList().remove(player);
+        NpcGameTests.done(b); h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_target_species",timeoutTicks=600)
+    public static void trainerSpecies(GameTestHelper h) throws Exception { trainerCapture(h,false); }
+
+    @GameTest(template="arena",batch="npc_build_team",timeoutTicks=600)
+    public static void trainerBuildTeam(GameTestHelper h) throws Exception { trainerCapture(h,true); }
+
+    @GameTest(template="arena",batch="npc_prefer_flyer",timeoutTicks=600)
+    public static void recruitFlyer(GameTestHelper h) throws Exception { trainerCapture(h,true,true); }
+
+    private static void trainerCapture(GameTestHelper h, boolean build) throws Exception { trainerCapture(h,build,false); }
+
+    private static void trainerCapture(GameTestHelper h, boolean build, boolean choose) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for (int x=2; x<=10; x++) for (int z=2; z<=6; z++)
+            h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var bot = NpcGameTests.spawn(h,4,1,4);
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+        var cls = Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser = cls.getField("Companion").get(null);
+        var spec = parser.getClass().getMethod("parse", String.class).invoke(parser, "wooloo level=5");
+        var wild = (net.minecraft.world.entity.Mob)cls.getMethod("createEntity", net.minecraft.world.level.Level.class)
+            .invoke(spec, h.getLevel());
+        wild.setNoAi(true);
+        wild.setPos(bot.position().add(3,0,0));
+        h.getLevel().addFreshEntity(wild);
+        if(choose) {
+            var future=parser.getClass().getMethod("parse",String.class).invoke(parser,"charmeleon level=24");
+            var candidate=(net.minecraft.world.entity.Mob)cls.getMethod("createEntity",net.minecraft.world.level.Level.class)
+                .invoke(future,h.getLevel());
+            candidate.setNoAi(true);
+            candidate.setPos(bot.position().add(4,0,0));
+            wild.setPos(bot.position().add(0,0,2));
+            h.getLevel().addFreshEntity(candidate);
+        }
+        var master = stack("cobblemon:master_ball");
+        bot.getInventory().clearContent();
+        bot.getInventory().add(master.copy());
+        h.runAfterDelay(12, () -> command(h,build?"npc buildteam "+bot.record.name+" balanced cobblemon:master_ball":
+            "npc catch "+bot.record.name+" cobblemon:wooloo cobblemon:master_ball"));
+        h.succeedWhen(()->{
+            h.assertTrue(Cobble.roster(bot).contains(choose?"Charmeleon":"Wooloo"),Cobble.roster(bot));
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template = "arena", batch = "npc_auto_train", timeoutTicks = 3000)
+    public static void trainerTargetXP(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for (int x=1; x<=16; x++) for (int z=1; z<=12; z++)
+            h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var bot = NpcGameTests.spawn(h,5,1,5);
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+        var cls = Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser = cls.getField("Companion").get(null);
+        var parse = parser.getClass().getMethod("parse", String.class);
+        var spec = parse.invoke(parser, "pikachu level=25 moves=thunderbolt");
+        var member = cls.getMethod("create").invoke(spec);
+        var party = Cobble.team(bot);
+        h.assertTrue((boolean)party.getClass().getMethod("add", member.getClass()).invoke(party, member), "party setup");
+        var experience = member.getClass().getMethod("getExperience");
+        int before = (int)experience.invoke(member);
+        var fish = parse.invoke(parser, "magikarp level=10");
+        var wild = (net.minecraft.world.entity.Mob)cls.getMethod("createEntity", net.minecraft.world.level.Level.class)
+            .invoke(fish, h.getLevel());
+        wild.setNoAi(true);
+        wild.setPos(bot.position().add(4,0,0));
+        h.getLevel().addFreshEntity(wild);
+        h.runAfterDelay(10, () -> {
+            command(h, "npc train " + bot.record.name+" 30");
+            h.succeedWhen(() -> {
+                try {
+                    h.assertTrue((int)experience.invoke(member) > before && !bot.brain.training.active(),
+                        "no training XP or still in battle " + bot.brain.debugAction());
+                    NpcGameTests.done(bot);
+                } catch (ReflectiveOperationException ex) { throw new IllegalStateException(ex); }
+            });
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_tourney",timeoutTicks=3000)
+    public static void trainerTournament(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for(int x=1;x<14;x++) for(int z=1;z<10;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var a=NpcGameTests.spawn(h,4,1,4);
+        var b=NpcGameTests.spawn(h,9,1,4);
+        command(h,"npc starter "+a.record.name+" squirtle");
+        command(h,"npc starter "+b.record.name+" charmander");
+        command(h,"npc starter "+b.record.name+" random");
+        h.assertTrue(a.record.gotStarter && b.record.gotStarter && !Cobble.roster(b).contains(","),"starter "+Cobble.roster(b));
+        command(h,"npc tournament "+a.record.name+" "+b.record.name);
+
+        h.succeedWhen(()->{
+            h.assertTrue(!a.brain.training.active() && !b.brain.training.active(),"duel running");
+            h.assertTrue(Cobble.roster(a).contains("(0/") || Cobble.roster(b).contains("(0/"),Cobble.roster(a)+Cobble.roster(b));
+            NpcGameTests.done(a); NpcGameTests.done(b);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_duel",timeoutTicks=3000)
+    public static void duelBots(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        for(int x=1;x<14;x++) for(int z=1;z<10;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var a=NpcGameTests.spawn(h,4,1,4);
+        var b=NpcGameTests.spawn(h,9,1,4);
+        command(h,"npc starter "+a.record.name+" squirtle");
+        command(h,"npc starter "+b.record.name+" charmander");
+        command(h,"npc starter "+b.record.name+" random");
+        h.assertTrue(a.record.gotStarter && b.record.gotStarter && !Cobble.roster(b).contains(","),"starter "+Cobble.roster(b));
+        command(h,"npc battle "+a.record.name+" "+b.record.name);
+        h.assertTrue(a.brain.training.active() && b.brain.training.active(),"no duel");
+        h.succeedWhen(()->{
+            h.assertTrue(!a.brain.training.active() && !b.brain.training.active(),"duel running");
+            h.assertTrue(Cobble.roster(a).contains("(0/") || Cobble.roster(b).contains("(0/"),Cobble.roster(a)+Cobble.roster(b));
+            NpcGameTests.done(a); NpcGameTests.done(b);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_trainer_team",timeoutTicks=300)
+    public static void manageTrainer(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var t=b.brain.training.trainer;
+        t.starterTick(b,1200);
+        h.assertTrue(b.record.gotStarter,"random starter");
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"pikachu level=20 moves=thunderbolt");
+        var mon=cls.getMethod("create").invoke(spec);
+        var party=Cobble.team(b);
+        party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        command(h,"npc specialize "+b.record.name+" dragon");
+        h.assertTrue(b.record.specialty.equals("dragon"),"specialty");
+        b.getInventory().add(new ItemStack(Items.APPLE));
+        for(String action:java.util.List.of("lead 2","moves 1","learn 1 1 growl","hold 1 minecraft:apple","hold 1 none","deposit 1","pc","withdraw 1")) {
+            var msg=t.command(b,"team",action);
+            System.out.println("NPC_TEAM "+action+" "+msg);
+            h.assertTrue(!msg.contains("couldn't") && (!action.startsWith("learn") || msg.endsWith("true")),msg);
+        }
+        h.assertTrue(b.getInventory().countItem(Items.APPLE)==1 && Cobble.roster(b).contains("Pikachu"),Cobble.roster(b));
+        NpcGameTests.done(b); h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_deploy_controller",timeoutTicks=1800)
+    public static void assembleController(GameTestHelper h) { deploy(h, false, false); }
+
+    @GameTest(template="arena",batch="npc_deploy_busy",timeoutTicks=600)
+    public static void refuseBusyDeployer(GameTestHelper h) { deploy(h, true, false); }
+
+    @GameTest(template="arena",batch="npc_deploy_track",timeoutTicks=1800)
+    public static void assembleTracks(GameTestHelper h) { deploy(h, false, true); }
+
+    @GameTest(template="arena",batch="npc_deploy_unpowered",timeoutTicks=700)
+    public static void refuseStoppedPress(GameTestHelper h) { deploy(h, true, true); }
+
+    private static void deploy(GameTestHelper h, boolean busy, boolean tracks) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=1;x<15;x++) for (int z=2;z<8;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var tray = new net.minecraft.core.BlockPos(2,1,5);
+        h.setBlock(tray, BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        var head = BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:deployer")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, net.minecraft.core.Direction.DOWN);
+        for (var prop : head.getProperties()) if (prop.getName().equals("axis_along_first"))
+            head = head.setValue((net.minecraft.world.level.block.state.properties.BooleanProperty)prop,false);
+        h.setBlock(tray.above(2),head);
+        h.setBlock(2,3,6,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, net.minecraft.core.Direction.NORTH));
+        h.setBlock(4,1,3,net.minecraft.world.level.block.Blocks.CRAFTING_TABLE);
+        var bot = NpcGameTests.spawn(h,4,1,5);
+        var inv = bot.getInventory();
+        inv.clearContent();
+        var home = dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        if (!tracks) {
+            for (String id : java.util.List.of("create:cogwheel","create:large_cogwheel"))
+                inv.add(stack(id).copyWithCount(5));
+            inv.add(stack("create:golden_sheet"));
+            inv.add(stack("create:brass_casing"));
+            inv.add(new ItemStack(Items.IRON_INGOT));
+        } else {
+            inv.add(new ItemStack(Items.STONE_SLAB,2));
+            inv.add(new ItemStack(Items.IRON_NUGGET,4));
+            h.setBlock(12,1,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(12,3,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_press")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.NORTH));
+            if (!busy) h.setBlock(12,3,6,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, net.minecraft.core.Direction.NORTH));
+        }
+        String goal = tracks ? "create:track" : "create:rotation_speed_controller";
+        var job = dev.autisnautics.npc.ai.Order.craft(goal,tracks ? 2 : 1,bot.blockPosition(),12,home);
+        var port = h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,
+            h.absolutePos(tray),net.minecraft.core.Direction.UP);
+        h.startSequence().thenExecuteAfter(40, () -> {
+            if (busy && !tracks) h.assertTrue(port.insertItem(0,new ItemStack(Items.DIAMOND),false).isEmpty(),"fixture");
+            bot.brain.accept(job);
+        }).thenWaitUntil(() -> {
+            h.assertTrue(bot.record.order == home, "running "+bot.brain.debugAction()+" tray "+port.getStackInSlot(0));
+            if (tracks && busy) {
+                h.assertTrue(job.progress==0 && inv.countItem(Items.STONE_SLAB)==2 && inv.countItem(Items.IRON_NUGGET)==4
+                    && port.getStackInSlot(0).isEmpty(),"used parts before checking press "+inv.items);
+            } else if (tracks) {
+                h.assertTrue(job.progress==2 && inv.countItem(stack(goal).getItem())==2
+                    && inv.items.stream().mapToInt(ItemStack::getCount).sum()==2
+                    && port.getStackInSlot(0).isEmpty(),"tracks "+inv.items+" tray "+port.getStackInSlot(0));
+            } else if (busy) {
+                h.assertTrue(port.getStackInSlot(0).is(Items.DIAMOND) && inv.countItem(Items.IRON_NUGGET)==9
+                    && inv.countItem(stack("create:golden_sheet").getItem())==1 && job.progress==0, "busy "+inv.items);
+            } else {
+                int done = inv.countItem(stack(goal).getItem());
+                int total = inv.items.stream().mapToInt(ItemStack::getCount).sum();
+                h.assertTrue(inv.countItem(Items.IRON_NUGGET)==4 && port.getStackInSlot(0).isEmpty()
+                    && done==job.progress && total==6-done
+                    && inv.countItem(stack("create:brass_casing").getItem())==1-done
+                    && inv.countItem(stack("create:precision_mechanism").getItem())==0,
+                    "assembly result "+inv.items+" tray "+port.getStackInSlot(0)+" "+bot.brain.debugAction());
+                System.out.println("NPC_DEPLOYMENT_RESULT "+inv.items.stream().filter(s -> !s.isEmpty()).toList());
+            }
+        }).thenExecute(() -> NpcGameTests.done(bot)).thenSucceed();
+    }
+
     @GameTest(template="arena",batch="npc_inventory_labels",timeoutTicks=100)
     public static void inventoryLabels(GameTestHelper h) {
         h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
@@ -25,12 +1066,43 @@ public final class IntegrationTests {
             dev.autisnautics.npc.menu.BotInventoryMenu.writeExtraData(buf,bot);
             var client=dev.autisnautics.npc.menu.BotInventoryMenu.fromNetwork(1,bot.getInventory(),buf);
             h.assertTrue(!buf.isReadable() && server.slots.size()==client.slots.size(),"menu data mismatch");
+            int worn=dev.autisnautics.npc.compat.Wearables.slots(bot).size();
+            var seen=new java.util.HashSet<Integer>();
+            for(int page=0;page<client.pages();page++) {
+                for(var slot:client.slots) if(slot.isActive() && client.slotLabel(slot.index).startsWith("Accessory ·")) seen.add(slot.index);
+                for(var a:client.slots) if(a.isActive()) for(var b:client.slots) if(b.isActive() && a.index!=b.index)
+                    h.assertTrue(Math.abs(a.x-b.x)>=18 || Math.abs(a.y-b.y)>=18,"overlapping visible slots");
+                client.changePage(1);
+            }
+            h.assertTrue(seen.size()==worn && client.page()==0,"unreachable accessory slots "+seen.size()+"/"+worn);
+            System.out.println("NPC accessory slots "+worn+" pages "+client.pages());
+            if(worn>13) {
+                boolean tested=false;
+                for(int index=54;index<45+worn-4 && !tested;index++) {
+                    var slot=server.getSlot(index);
+                    for(var item:BuiltInRegistries.ITEM) {
+                        var id=BuiltInRegistries.ITEM.getKey(item);
+                        if(!java.util.Set.of("artifacts","sophisticatedbackpacks","adventurers_harness","minecraft","irons_spellbooks","relics").contains(id.getNamespace())) continue;
+                        var gear=new ItemStack(item);
+                        if(gear.isEmpty() || !slot.mayPlace(gear)) continue;
+                        server.setCarried(gear);
+                        server.clicked(index,0,net.minecraft.world.inventory.ClickType.PICKUP,bot);
+                        h.assertTrue(slot.getItem().is(item) && server.getCarried().isEmpty(),"equip overflow "+id);
+                        server.clicked(index,0,net.minecraft.world.inventory.ClickType.PICKUP,bot);
+                        h.assertTrue(!slot.hasItem() && server.getCarried().is(item),"remove overflow "+id);
+                        server.setCarried(ItemStack.EMPTY);
+                        System.out.println("NPC paged slot "+index+" equip/remove "+id);
+                        tested=true;
+                        break;
+                    }
+                }
+                h.assertTrue(tested,"no compatible overflow item in test pack");
+            }
             for (var a:server.slots) {
                 var b=client.getSlot(a.index);
                 h.assertTrue(a.x==b.x && a.y==b.y && !client.slotLabel(a.index).isBlank()
                         && client.slotLabel(a.index).equals(server.slotLabel(a.index)),"slot "+a.index);
-                for (var c:client.slots) if (c.index!=a.index)
-                    h.assertTrue(Math.abs(c.x-a.x)>=18 || Math.abs(c.y-a.y)>=18,"overlapping slots");
+
             }
             h.assertTrue(client.slotLabel(4).equals("Offhand") && client.slotLabel(36).equals("Bot hotbar")
                 && client.slotLabel(client.slots.size()-1).equals("Your hotbar"),"incorrect slot ownership");
@@ -521,6 +1593,198 @@ public final class IntegrationTests {
             .filter(s -> s.is(Items.FLINT)).mapToInt(ItemStack::getCount).sum();
     }
 
+    @GameTest(template="arena",batch="npc_vendor_sale",timeoutTicks=550)
+    public static void vendorSale(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("numismatics")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(8,1,5);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("numismatics:vendor")));
+        var be=h.getBlockEntity(p);
+        var c=be.getClass();
+        var coin=Class.forName("dev.ithundxr.createnumismatics.content.backend.Coin");
+        var spur=coin.getField("SPUR").get(null);
+        var filter=(net.minecraft.world.Container)c.getField("filterContainer").get(be);
+        filter.setItem(0,new ItemStack(Items.BRICK,2));
+        var mode=Class.forName(c.getName()+"$Mode");
+        c.getMethod("setMode",mode).invoke(be,mode.getField("BUY").get(null));
+        c.getMethod("addCoin",coin,int.class).invoke(be,spur,9);
+        c.getMethod("setPrice",coin,int.class).invoke(be,spur,3);
+        var bot=NpcGameTests.spawn(h,3,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var money=stack("numismatics:spur").getItem();
+        inv.add(new ItemStack(Items.BRICK,7));
+        var target=h.absolutePos(p);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        var dim=h.getLevel().dimension().location().toString();
+        bot.brain.accept(home);
+        var source=h.getLevel().getServer().createCommandSourceStack().withLevel(h.getLevel()).withPermission(2);
+        String command="npc sell "+bot.record.name+" "+target.getX()+" "+target.getY()+" "+target.getZ()+" minecraft:brick 2 4";
+        int issued=h.getLevel().getServer().getCommands().getDispatcher().execute(command,source);
+        h.assertTrue(issued==1 && bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.SELL,"sell command");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(money)==0
+            && inv.countItem(Items.BRICK)==7,"below minimum price"))
+            .thenExecute(()->{
+                var job=dev.autisnautics.npc.ai.Order.trade(true,target,dim,"minecraft:brick",2,3,home);
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.load(job.save()));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY
+                && inv.countItem(money)==3 && inv.countItem(Items.BRICK)==5 && ((net.minecraft.world.Container)be).countItem(Items.BRICK)==2,
+                "sale coins="+inv.countItem(money)+" bricks="+inv.countItem(Items.BRICK)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_bank_roundtrip",timeoutTicks=500)
+    public static void bankRoundTrip(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("numismatics")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(8,1,5);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("numismatics:bank_terminal")));
+        var bot=NpcGameTests.spawn(h,3,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var money=stack("numismatics:spur").getItem();
+        inv.add(stack("numismatics:blue_card"));
+        inv.add(new ItemStack(money,10));
+        var target=h.absolutePos(p);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var source=h.getLevel().getServer().createCommandSourceStack().withLevel(h.getLevel()).withPermission(2);
+        String args=" "+bot.record.name+" "+target.getX()+" "+target.getY()+" "+target.getZ()+" numismatics:spur ";
+        var dispatcher=h.getLevel().getServer().getCommands().getDispatcher();
+        h.assertTrue(dispatcher.execute("npc bankdeposit"+args+"6",source)==1,"deposit command");
+        var bank=Class.forName("dev.ithundxr.createnumismatics.Numismatics").getField("BANK").get(null);
+        var account=bank.getClass().getMethod("getAccount",net.minecraft.world.entity.player.Player.class).invoke(bank,bot);
+        java.util.function.IntSupplier balance=()->{
+            try { return (int)account.getClass().getMethod("getBalance").invoke(account); }
+            catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        };
+        int initial=balance.getAsInt();
+        var saved=bot.record.order.save();
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.load(saved));
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY
+            && balance.getAsInt()==initial+6 && inv.countItem(money)==4 && bot.containerMenu==bot.inventoryMenu,"deposit "+inv.countItem(money)+" "+bot.brain.debugAction()))
+            .thenExecute(()->{
+                try { dispatcher.execute("npc bankwithdraw"+args+"2",source); }
+                catch(Exception e) { throw new IllegalStateException(e); }
+            }).thenWaitUntil(()->h.assertTrue(balance.getAsInt()==initial+4 && inv.countItem(money)==6 && bot.containerMenu==bot.inventoryMenu
+                && inv.countItem(stack("numismatics:blue_card").getItem())==1,"withdraw "+inv.countItem(money)))
+            .thenExecute(()->{
+                try { dispatcher.execute("npc bankwithdraw"+args+"64",source); }
+                catch(Exception e) { throw new IllegalStateException(e); }
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY
+                && balance.getAsInt()==initial+4 && inv.countItem(money)==6 && bot.containerMenu==bot.inventoryMenu,"overdraft"))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_vendor_purchase",timeoutTicks=550)
+    public static void vendorPurchase(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("numismatics")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(8,1,5);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("numismatics:vendor")));
+        var be=h.getBlockEntity(p);
+        var c=be.getClass();
+        var coin=Class.forName("dev.ithundxr.createnumismatics.content.backend.Coin");
+        var spur=coin.getField("SPUR").get(null);
+        var filter=(net.minecraft.world.Container)c.getField("filterContainer").get(be);
+        filter.setItem(0,new ItemStack(Items.BRICK,2));
+        ((net.minecraft.world.Container)be).setItem(0,new ItemStack(Items.BRICK,8));
+        c.getMethod("setPrice",coin,int.class).invoke(be,spur,3);
+        var bot=NpcGameTests.spawn(h,3,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var money=stack("numismatics:spur").getItem();
+        inv.add(new ItemStack(money,9));
+        var target=h.absolutePos(p);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        var dim=h.getLevel().dimension().location().toString();
+        bot.brain.accept(home);
+        var source=h.getLevel().getServer().createCommandSourceStack().withLevel(h.getLevel()).withPermission(2);
+        String command="npc buy "+bot.record.name+" "+target.getX()+" "+target.getY()+" "+target.getZ()+" minecraft:brick 1 3";
+        int issued=h.getLevel().getServer().getCommands().getDispatcher().execute(command,source);
+        h.assertTrue(issued==1 && bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.BUY,"buy command");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(money)==9
+            && inv.countItem(Items.BRICK)==0,"wrong lot size"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.buy(target,dim,"minecraft:brick",2,2,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(money)==9
+            && inv.countItem(Items.BRICK)==0,"over budget"))
+            .thenExecute(()->{
+                var job=dev.autisnautics.npc.ai.Order.buy(target,dim,"minecraft:brick",2,3,home);
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.load(job.save()));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY
+                && inv.countItem(money)==6 && inv.countItem(Items.BRICK)==2 && ((net.minecraft.world.Container)be).countItem(Items.BRICK)==6,
+                "vendor coins="+inv.countItem(money)+" bricks="+inv.countItem(Items.BRICK)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_numismatics_cargo",timeoutTicks=600)
+    public static void numismaticsCargo(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("numismatics")) { h.succeed(); return; }
+        var p=new net.minecraft.core.BlockPos(5,1,4);
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(p,net.minecraft.world.level.block.Blocks.BARREL);
+        net.minecraft.world.Container barrel=h.getBlockEntity(p);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var coins=java.util.List.of("spur","bevel","sprocket","cog","crown","sun").stream()
+            .map(name->stack("numismatics:"+name).getItem()).toList();
+        var cards=java.util.List.of("blue_card","red_authorized_card","white_id_card").stream()
+            .map(name->stack("numismatics:"+name).getItem()).toList();
+        cards.forEach(item->inv.add(new ItemStack(item)));
+        coins.forEach(item->inv.add(new ItemStack(item,3)));
+        inv.add(new ItemStack(Items.DIRT));
+        var target=h.absolutePos(p);
+        var dim=h.getLevel().dimension().location();
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        bot.record.routes.set(dim,target,"#numismatics:coins");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.DIRT)==1
+            && coins.stream().allMatch(i->barrel.countItem(i)==3 && inv.countItem(i)==0),"coin route"))
+            .thenExecute(()->{
+                bot.record.routes.remove(dim,"#numismatics:coins");
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(target,null,0,home));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && barrel.countItem(Items.DIRT)==1
+                && cards.stream().allMatch(i->inv.countItem(i)==1 && barrel.countItem(i)==0),"card retention"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(target,"numismatics:blue_card",1,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && barrel.countItem(cards.getFirst())==1
+                && inv.countItem(cards.getFirst())==0,"explicit card deposit"))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template = "arena", batch = "npc_turtle_cargo", timeoutTicks = 400)
+    public static void turtleCargo(GameTestHelper h) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("computercraft") || !net.neoforged.fml.ModList.get().isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        var pos = new net.minecraft.core.BlockPos(5,1,4);
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(pos, BuiltInRegistries.BLOCK.get(ResourceLocation.parse("computercraft:turtle_advanced")));
+        net.minecraft.world.Container cargoHold = h.getBlockEntity(pos);
+        cargoHold.setItem(0, new ItemStack(Items.IRON_ORE, 61));
+        for (int i=1; i<cargoHold.getContainerSize(); i++) cargoHold.setItem(i, new ItemStack(Items.DIRT,64));
+        var bot = NpcGameTests.spawn(h,4,1,4);
+        var inv = bot.getInventory();
+        var home = dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        inv.add(new ItemStack(Items.IRON_ORE, 19));
+        h.assertTrue(Packs.stow(bot, s -> s.is(Items.IRON_ORE)) == 19, "pack iron");
+        int cargo = fillCargo(bot);
+        var target = h.absolutePos(pos);
+        bot.record.routes.set(h.getLevel().dimension().location(), target, "#c:ores");
+        h.startSequence().thenWaitUntil(() -> h.assertTrue(cargoHold.countItem(Items.IRON_ORE) == 64
+            && bot.record.order == home && inv.countItem(Items.IRON_ORE) == 0 && flint(bot) == cargo
+            && Packs.contents(bot).stream().filter(s -> s.is(Items.IRON_ORE)).mapToInt(ItemStack::getCount).sum() == 16,
+            "partial turtle delivery " + bot.brain.debugAction()))
+            .thenExecute(() -> {
+                bot.record.routes.remove(h.getLevel().dimension().location(), "#c:ores");
+                inv.setItem(inv.getFreeSlot(), new ItemStack(Items.IRON_ORE,62));
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(target,"minecraft:iron_ore",2,home));
+            })
+            .thenWaitUntil(() -> h.assertTrue(bot.record.order == home && inv.countItem(Items.IRON_ORE) == 64
+                && cargoHold.countItem(Items.IRON_ORE) == 62 && flint(bot) == cargo, "partial withdrawal"))
+            .thenExecute(() -> NpcGameTests.done(bot)).thenSucceed();
+    }
+
     @GameTest(template = "arena", batch = "npc_full_pack_barrel", timeoutTicks = 400)
     public static void fullPackBarrelRoute(GameTestHelper h) {
         if (!net.neoforged.fml.ModList.get().isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
@@ -788,6 +2052,885 @@ public final class IntegrationTests {
         press(h, true);
     }
 
+    @GameTest(template = "arena", batch = "npc_compact_ice", timeoutTicks = 1400)
+    public static void compactIce(GameTestHelper h) { compact(h, "minecraft:ice"); }
+
+    @GameTest(template = "arena", batch = "npc_compact_cake", timeoutTicks = 1400)
+    public static void compactBlazeCake(GameTestHelper h) { compact(h, "create:blaze_cake_base"); }
+
+    @GameTest(template = "arena", batch = "npc_compact_chocolate", timeoutTicks = 1400)
+    public static void compactChocolate(GameTestHelper h) { compact(h, "create:bar_of_chocolate"); }
+
+    @GameTest(template = "arena", batch = "npc_compact_lava", timeoutTicks = 1400)
+    public static void compactDiorite(GameTestHelper h) { compact(h, "minecraft:diorite"); }
+
+    @GameTest(template = "arena", batch = "npc_compact_refill", timeoutTicks = 2400)
+    public static void refillChocolatePress(GameTestHelper h) { compact(h, "create:bar_of_chocolate", true); }
+
+    @GameTest(template = "arena", batch = "npc_spout_cake", timeoutTicks = 2000)
+    public static void fillBlazeCake(GameTestHelper h) { compact(h,"create:blaze_cake"); }
+
+    @GameTest(template = "arena", batch = "npc_spout_berries", timeoutTicks = 1400)
+    public static void glazeBerries(GameTestHelper h) { compact(h,"create:chocolate_glazed_berries"); }
+
+    @GameTest(template = "arena", batch = "npc_spout_meter", timeoutTicks = 2400)
+    public static void meterSpoutFromTank(GameTestHelper h) { compact(h,"create:chocolate_glazed_berries",true); }
+
+    @GameTest(template = "arena", batch = "npc_spout_partial", timeoutTicks = 1800)
+    public static void drawPartialTank(GameTestHelper h) { partialTank(h,400); }
+
+    @GameTest(template = "arena", batch = "npc_spout_short", timeoutTicks = 1800)
+    public static void preserveShortTank(GameTestHelper h) { partialTank(h,149); }
+
+    private static void partialTank(GameTestHelper h,int stock) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create") || !net.neoforged.fml.ModList.get().isLoaded("immersiveengineering")) {
+            h.succeed();
+            return;
+        }
+        var pos=new net.minecraft.core.BlockPos(3,1,8);
+        h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:fluid_tank")));
+        h.setBlock(5,1,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        h.setBlock(5,3,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+        var tank=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+            h.absolutePos(pos),net.minecraft.core.Direction.NORTH);
+        var chocolate=BuiltInRegistries.FLUID.get(ResourceLocation.parse("create:chocolate"));
+        var execute=net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE;
+        h.assertTrue(tank.fill(new net.neoforged.neoforge.fluids.FluidStack(chocolate,stock),execute)==stock,"tank stock");
+        var can=net.neoforged.neoforge.fluids.FluidUtil.getFluidHandler(stack("immersiveengineering:jerrycan")).orElseThrow();
+        h.assertTrue(can.fill(new net.neoforged.neoforge.fluids.FluidStack(chocolate,100),execute)==100,"can stock");
+        var bot=NpcGameTests.spawn(h,3,1,5);
+        var inv=bot.getInventory();
+        inv.add(can.getContainer());
+        inv.add(new ItemStack(Items.SWEET_BERRIES,3));
+        h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(pos),"create:chocolate_bucket"),"route");
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        String id="create:chocolate_glazed_berries";
+        int made=stock==400?2:0;
+        h.startSequence().thenExecuteAfter(40,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(id,2,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(stack(id).getItem())==made
+                && inv.countItem(Items.SWEET_BERRIES)==3-made && tank.getFluidInTank(0).getAmount()==(made==0?stock:0)
+                && inv.items.stream().anyMatch(s->s.is(stack("immersiveengineering:jerrycan").getItem())
+                    && net.neoforged.neoforge.fluids.FluidUtil.getFluidContained(s.copy()).map(f->f.getAmount()).orElse(0)==(made==0?100:0)),
+                "partial tank "+tank.getFluidInTank(0)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    private static void compact(GameTestHelper h, String id) { compact(h,id,false); }
+
+    private static void compact(GameTestHelper h, String id, boolean refill) {
+        boolean finish=id.equals("create:blaze_cake");
+        boolean berries=id.equals("create:chocolate_glazed_berries");
+        boolean cake=finish || id.equals("create:blaze_cake_base");
+        boolean lava=id.equals("minecraft:diorite");
+        boolean chocolate=berries || id.equals("create:bar_of_chocolate");
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=1;x<=10;x++) for (int z=1;z<=9;z++) for (int y=0;y<=5;y++)
+            h.setBlock(x,y,z,x==1 || x==10 || z==1 || z==9 || y==0 || y==5
+                ? net.minecraft.world.level.block.Blocks.GLASS : net.minecraft.world.level.block.Blocks.AIR);
+        h.setBlock(4,1,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:basin")));
+        h.setBlock(6,1,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:basin")));
+        h.setBlock(6,3,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_press")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING, net.minecraft.core.Direction.NORTH));
+        h.setBlock(6,3,6,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, net.minecraft.core.Direction.NORTH));
+        var bot = NpcGameTests.spawn(h,3,1,5);
+        var home = dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var flour = stack("create:cinder_flour").getItem();
+        if (berries || finish) {
+            h.setBlock(4,1,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(4,3,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+            if (berries) bot.getInventory().add(new ItemStack(Items.SWEET_BERRIES,refill?7:3));
+            if (berries && refill) {
+                var spout=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                    h.absolutePos(new net.minecraft.core.BlockPos(4,3,5)),net.minecraft.core.Direction.WEST);
+                var chocolateFluid=BuiltInRegistries.FLUID.get(ResourceLocation.parse("create:chocolate"));
+                h.assertTrue(spout.fill(new net.neoforged.neoforge.fluids.FluidStack(chocolateFluid,125),
+                    net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==125,"partial spout");
+            }
+            if (finish) bot.getInventory().add(new ItemStack(Items.LAVA_BUCKET));
+        }
+        if (cake) {
+            bot.getInventory().add(new ItemStack(Items.EGG, 3));
+            bot.getInventory().add(new ItemStack(Items.SUGAR, 2));
+            bot.getInventory().add(new ItemStack(flour, 2));
+        } else if (lava || chocolate) {
+            if (lava) {
+                bot.getInventory().add(new ItemStack(Items.FLINT, 5));
+                bot.getInventory().add(new ItemStack(Items.CALCITE, 2));
+            }
+            var can=net.neoforged.neoforge.fluids.FluidUtil.getFluidHandler(stack("immersiveengineering:jerrycan")).orElseThrow();
+            var fluid=BuiltInRegistries.FLUID.get(ResourceLocation.parse(lava ? "minecraft:lava" : "create:chocolate"));
+            if (refill) {
+                var pos=new net.minecraft.core.BlockPos(3,1,8);
+                h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:fluid_tank")));
+                var tank=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                    h.absolutePos(pos),net.minecraft.core.Direction.NORTH);
+                h.assertTrue(tank.fill(new net.neoforged.neoforge.fluids.FluidStack(fluid,3000),
+                    net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==3000,"chocolate stock");
+                h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(pos),"create:chocolate_bucket"),"tank route");
+                bot.getInventory().add(new ItemStack(Items.BUCKET));
+                bot.getInventory().add(stack("sophisticatedbackpacks:backpack"));
+            } else h.assertTrue(can.fill(new net.neoforged.neoforge.fluids.FluidStack(fluid,1000),
+                net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE)==1000,"fill can");
+            bot.getInventory().add(can.getContainer());
+            if (refill) h.assertTrue(Packs.stow(bot,s->s.is(stack("immersiveengineering:jerrycan").getItem()))==1,"pack empty can");
+        } else bot.getInventory().add(new ItemStack(Items.SNOW_BLOCK, 19));
+        var output = stack(id).getItem();
+        h.startSequence().thenExecuteAfter(40, () -> bot.brain.accept(
+            dev.autisnautics.npc.ai.Order.craft(id,refill?6:2,bot.blockPosition(),8,home)))
+            .thenWaitUntil(() -> h.assertTrue(bot.record.order == home && bot.getInventory().countItem(output) == (refill?6:2)
+                && (!refill || bot.getInventory().countItem(Items.BUCKET)==1 && h.getLevel().getCapability(
+                    net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                    h.absolutePos(new net.minecraft.core.BlockPos(3,1,8)),net.minecraft.core.Direction.NORTH).getFluidInTank(0).getAmount()==1000)
+                && (!berries || !refill || h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                    h.absolutePos(new net.minecraft.core.BlockPos(4,3,5)),net.minecraft.core.Direction.WEST).getFluidInTank(0).isEmpty())
+                && (!berries || bot.getInventory().countItem(Items.SWEET_BERRIES)==1)
+                && (!finish || bot.getInventory().countItem(Items.BUCKET)==1
+                    && bot.getInventory().countItem(stack("create:blaze_cake_base").getItem())==0
+                    && h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
+                        h.absolutePos(new net.minecraft.core.BlockPos(4,3,5)),net.minecraft.core.Direction.WEST).getFluidInTank(0).getAmount()==500)
+                && (chocolate || bot.getInventory().countItem(lava ? Items.FLINT : cake ? Items.EGG : Items.SNOW_BLOCK) == 1)
+                && bot.getInventory().countItem(Items.CALCITE)==0
+                && (!(lava || chocolate) || bot.getInventory().items.stream().anyMatch(s ->
+                    s.is(stack("immersiveengineering:jerrycan").getItem()) &&
+                    net.neoforged.neoforge.fluids.FluidUtil.getFluidContained(s.copy()).orElseThrow().getAmount()==(lava?800:berries && refill?625:500)))
+                && bot.getInventory().countItem(flour) == 0 && bot.getInventory().countItem(Items.SUGAR) == 0,
+                "compact " + id + " " + bot.brain.debugAction()))
+            .thenExecute(() -> NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_extendo_ore",timeoutTicks=1400)
+    public static void reachHighOre(GameTestHelper h) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=2;x<=8;x++) for(int z=2;z<=8;z++) for(int y=0;y<=9;y++)
+            h.setBlock(x,y,z,y==0 || y==9 || x==2 || x==8 || z==2 || z==8 ?
+                net.minecraft.world.level.block.Blocks.GLASS : net.minecraft.world.level.block.Blocks.AIR);
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        var target=new net.minecraft.core.BlockPos(5,8,5);
+        h.setBlock(target,net.minecraft.world.level.block.Blocks.IRON_ORE);
+        var pos=h.absolutePos(target);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(Items.IRON_PICKAXE));
+        var grip=stack("create:extendo_grip").getItem();
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        inv.add(new ItemStack(grip));
+        h.assertTrue(Packs.stow(bot,s->s.is(grip))==1,"packed grip");
+        bot.record.autoEquip=true;
+        var drop=NpcGameTests.ironDrop(h,pos,bot);
+        boolean[] reached={false};
+        h.onEachTick(()->{
+            if (bot.getOffhandItem().is(grip) && bot.canInteractWithBlock(pos,0) && bot.blockPosition().equals(h.absolutePos(new net.minecraft.core.BlockPos(5,1,5))))
+                reached[0]=true;
+        });
+        h.startSequence().thenExecuteAfter(20,()->{
+            h.assertTrue(!bot.canInteractWithBlock(pos,0),"ore already in range");
+            bot.brain.accept(dev.autisnautics.npc.ai.Order.gather("minecraft:iron_ore",pos,3,1));
+        }).thenWaitUntil(()->h.assertTrue(reached[0] && inv.countItem(drop)>0 && h.getBlockState(target).isAir()
+            && inv.countItem(grip)==1 && bot.getOffhandItem().isEmpty() && !bot.canInteractWithBlock(pos,0),
+            "grip "+reached[0]+" "+bot.getOffhandItem()+" "+bot.brain.debugAction()+" "+h.getBlockState(target)+" range "+bot.blockInteractionRange()+" inv "+inv.items.stream().filter(s->!s.isEmpty()).toList()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_grid_reach",timeoutTicks=2200)
+    public static void reachWheelGrid(GameTestHelper h) throws Exception { wheelGrid(h,false,false,false,true); }
+
+    @GameTest(template="arena",batch="npc_grid_wheels",timeoutTicks=2200)
+    public static void craftCrushingWheels(GameTestHelper h) throws Exception { wheelGrid(h,false,false,false); }
+
+    @GameTest(template="arena",batch="npc_grid_busy",timeoutTicks=2200)
+    public static void refuseBusyGrid(GameTestHelper h) throws Exception { wheelGrid(h,true,false,false); }
+
+    @GameTest(template="arena",batch="npc_grid_covered",timeoutTicks=2200)
+    public static void coveredWheels(GameTestHelper h) throws Exception { wheelGrid(h,false,true,false); }
+
+    @GameTest(template="arena",batch="npc_grid_grip",timeoutTicks=2200)
+    public static void coveredGrip(GameTestHelper h) throws Exception { wheelGrid(h,false,true,true); }
+
+    private static void wheelGrid(GameTestHelper h,boolean busy,boolean covered,boolean grip) throws Exception {
+        wheelGrid(h,busy,covered,grip,false);
+    }
+
+    private static void wheelGrid(GameTestHelper h,boolean busy,boolean covered,boolean grip,boolean reach) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=1;x<=11;x++) for (int z=1;z<=9;z++) for (int y=0;y<=7;y++)
+            h.setBlock(x,y,z,x==1 || x==11 || z==1 || z==9 || y==0 || y==7
+                ? net.minecraft.world.level.block.Blocks.GLASS : net.minecraft.world.level.block.Blocks.AIR);
+        var north=net.minecraft.core.Direction.NORTH;
+        var grid=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_crafter"));
+        var target=grid.getClass().getMethod("getTargetDirection",net.minecraft.world.level.block.state.BlockState.class);
+        h.setBlock(6,0,5,net.minecraft.world.level.block.Blocks.BARREL);
+        for (int y=1;y<=5;y++) for(int x=4;x<=8;x++) {
+            if (!covered && (x==4 || x==8) && (y==1 || y==5)) continue;
+            var dir=x<6?net.minecraft.core.Direction.EAST:x>6?net.minecraft.core.Direction.WEST:net.minecraft.core.Direction.DOWN;
+            for (var state:grid.getStateDefinition().getPossibleStates())
+                if (state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)==north
+                        && target.invoke(null,state)==dir) h.setBlock(x,y,5,state);
+        }
+        h.setBlock(3,3,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:cogwheel")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS,net.minecraft.core.Direction.Axis.Z));
+        h.setBlock(3,3,6,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,north));
+        net.minecraft.world.Container barrel=h.getBlockEntity(new net.minecraft.core.BlockPos(6,0,5));
+        if (busy) barrel.setItem(0,new ItemStack(Items.DIAMOND));
+        var bot=NpcGameTests.spawn(h,covered || busy?6:2,1,3);
+        boolean[] extended={false};
+        if (reach) {
+            bot.record.autoEquip=true;
+            bot.getInventory().add(stack("create:extendo_grip"));
+            var far=h.absolutePos(new net.minecraft.core.BlockPos(8,4,5));
+            h.onEachTick(()->{
+                if (bot.getOffhandItem().is(stack("create:extendo_grip").getItem()) && bot.canInteractWithBlock(far,0)
+                    && bot.blockPosition().equals(h.absolutePos(new net.minecraft.core.BlockPos(2,1,3)))) extended[0]=true;
+            });
+        }
+        var covers=new java.util.ArrayList<net.minecraft.core.BlockPos>();
+        if (covered) {
+            var cover=stack("create:crafter_slot_cover");
+            cover.setCount(16);
+            bot.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,cover);
+            for (int y=1;y<=5;y++) for (int x=4;x<=8;x++) {
+                if (grip ? x==6 || (y==2 || y==3) && Math.abs(x-6)==1 : Math.abs(x-6)!=2 || y!=1 && y!=5) continue;
+                var p=h.absolutePos(new net.minecraft.core.BlockPos(x,y,5));
+                var hit=new net.minecraft.world.phys.BlockHitResult(net.minecraft.world.phys.Vec3.atCenterOf(p).add(0,0,-0.5),north,p,false);
+                bot.gameMode.useItemOn(bot,h.getLevel(),cover,net.minecraft.world.InteractionHand.MAIN_HAND,hit);
+                var be=h.getLevel().getBlockEntity(p);
+                h.assertTrue((boolean)be.getClass().getMethod("craftingItemOrCoverPresent").invoke(be),"cover "+p);
+                covers.add(p);
+            }
+            h.assertTrue(covers.size()==(grip?16:4),"cover count");
+            bot.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+        }
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var inv=bot.getInventory();
+        var alloy=stack("create:andesite_alloy").getItem();
+        if (grip) {
+            inv.add(stack("create:precision_mechanism"));
+            inv.add(stack("create:brass_ingot"));
+            inv.add(stack("create:brass_hand"));
+            inv.add(new ItemStack(Items.STICK,7));
+            h.startSequence().thenExecuteAfter(50,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("create:extendo_grip",1,bot.blockPosition(),8,home)))
+                .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(stack("create:extendo_grip").getItem())==1
+                    && inv.countItem(Items.STICK)==1 && barrel.isEmpty(),"grip "+bot.brain.debugAction()))
+                .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
+        inv.add(new ItemStack(alloy,17));
+        inv.add(new ItemStack(Items.OAK_PLANKS,4));
+        inv.add(new ItemStack(Items.STONE,1));
+        var wheel=stack("create:crushing_wheel").getItem();
+        h.startSequence().thenExecuteAfter(50,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("create:crushing_wheel",2,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(wheel)==(busy?0:2)
+                && (!reach || extended[0] && bot.getOffhandItem().isEmpty() && inv.countItem(stack("create:extendo_grip").getItem())==1)
+                && inv.countItem(alloy)==(busy?17:1) && inv.countItem(Items.OAK_PLANKS)==(busy?4:0)
+                && inv.countItem(Items.STONE)==(busy?1:0) && (busy?barrel.getItem(0).is(Items.DIAMOND):barrel.isEmpty()),
+                "grid "+inv.countItem(alloy)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_hive",timeoutTicks=1400)
+    public static void bottleSmokedHive(GameTestHelper h) { honeyFarm(h,false,true); }
+
+    @GameTest(template="arena",batch="npc_unsmoked",timeoutTicks=1400)
+    public static void skipUnsmokedHive(GameTestHelper h) { honeyFarm(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_hive_glaze",timeoutTicks=3000)
+    public static void glazeFromHives(GameTestHelper h) { honeyFarm(h,true,true); }
+
+    private static void honeyFarm(GameTestHelper h,boolean glaze,boolean smoke) {
+        dryFlightArena(h,7,6);
+        var honey=net.minecraft.world.level.block.BeehiveBlock.HONEY_LEVEL;
+        var blocks=net.minecraft.world.level.block.Blocks.BEEHIVE;
+        var a=new net.minecraft.core.BlockPos(4,3,10);
+        var b=a.east(3);
+        for(var p:java.util.List.of(a,b)) {
+            if(smoke) h.setBlock(p.below(2),net.minecraft.world.level.block.Blocks.CAMPFIRE);
+            h.setBlock(p,(p==a?blocks:net.minecraft.world.level.block.Blocks.BEE_NEST).defaultBlockState().setValue(honey,5));
+        }
+        var unsafe=new net.minecraft.core.BlockPos(7,2,6);
+        h.setBlock(unsafe,blocks.defaultBlockState().setValue(honey,5));
+        var bot=NpcGameTests.spawn(h,7,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(Items.GLASS_BOTTLE,glaze?1:2));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        if(glaze) {
+            var pos=new net.minecraft.core.BlockPos(4,1,7);
+            h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:item_drain")));
+            h.setBlock(pos.east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(10,1,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(10,3,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+            h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(pos),"create:honey_bucket"),"drain rule");
+            inv.add(stack("immersiveengineering:jerrycan"));
+            inv.add(new ItemStack(Items.APPLE,2));
+        }
+        String product=glaze?"create:honeyed_apple":"minecraft:honey_bottle";
+        h.startSequence().thenExecuteAfter(20,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(product,2,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && bot.getHealth()==bot.getMaxHealth()
+                && inv.countItem(stack(product).getItem())==(smoke?2:0) && inv.countItem(Items.GLASS_BOTTLE)==(glaze?1:smoke?0:2)
+                && h.getBlockState(unsafe).getValue(honey)==5 && h.getBlockState(a).getValue(honey)==(smoke?0:5)
+                && h.getBlockState(b).getValue(honey)==(smoke?0:5),
+                "hive "+bot.brain.debugAction()+" "+h.relativePos(bot.blockPosition())+" hp="+bot.getHealth()+" inv="+inv.items.stream().filter(s->!s.isEmpty()).toList()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_drain_to_spout",timeoutTicks=2000)
+    public static void drainAndGlazeApples(GameTestHelper h) { drainToSpout(h,true,false,false); }
+
+    @GameTest(template="arena",batch="npc_drain_wrong_bottle",timeoutTicks=1200)
+    public static void keepTeaForHoneyOrder(GameTestHelper h) { drainToSpout(h,false,false,false); }
+
+    @GameTest(template="arena",batch="npc_pack_glaze",timeoutTicks=2000)
+    public static void glazeFromPack(GameTestHelper h) { drainToSpout(h,true,true,false); }
+
+    @GameTest(template="arena",batch="npc_siphon_glaze",timeoutTicks=1200)
+    public static void stopSiphonedDrain(GameTestHelper h) { drainToSpout(h,true,false,true); }
+
+    @GameTest(template="arena",batch="npc_stored_glaze",timeoutTicks=3000)
+    public static void glazeFromBarrel(GameTestHelper h) { drainToSpout(h,false,false,false,3); }
+
+    @GameTest(template="arena",batch="npc_empty_glaze",timeoutTicks=1400)
+    public static void stopEmptyBottleRoute(GameTestHelper h) { drainToSpout(h,false,false,false,0); }
+
+    private static void drainToSpout(GameTestHelper h,boolean honey,boolean packed,boolean siphon) {
+        drainToSpout(h,honey,packed,siphon,-1);
+    }
+
+    private static void drainToSpout(GameTestHelper h,boolean honey,boolean packed,boolean siphon,int stored) {
+        if(packed && !net.neoforged.fml.ModList.get().isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        if(!net.neoforged.fml.ModList.get().isLoaded("create") || !net.neoforged.fml.ModList.get().isLoaded("immersiveengineering")) {
+            h.succeed(); return;
+        }
+        dryFlightArena(h,7,6);
+        var pos=new net.minecraft.core.BlockPos(4,1,7);
+        h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:item_drain")));
+        h.setBlock(pos.east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        h.setBlock(10,1,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        h.setBlock(10,3,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+        var at=h.absolutePos(pos);
+        var tank=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,at,net.minecraft.core.Direction.DOWN);
+        var bot=NpcGameTests.spawn(h,8,1,6);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var tea=stack("create:builders_tea").getItem();
+        inv.add(new ItemStack(tea));
+        inv.add(new ItemStack(Items.APPLE,3));
+        inv.add(stack("immersiveengineering:jerrycan"));
+        if(honey) inv.add(new ItemStack(Items.HONEY_BOTTLE,3));
+        if(packed) {
+            inv.add(stack("sophisticatedbackpacks:backpack"));
+            h.assertTrue(Packs.stow(bot,s->s.is(Items.HONEY_BOTTLE))==3,"pack bottles");
+        }
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),at,"create:honey_bucket"),"honey route");
+        var source=new net.minecraft.core.BlockPos(11,1,3);
+        if(stored>=0) {
+            h.setBlock(source,net.minecraft.world.level.block.Blocks.BARREL);
+            net.minecraft.world.Container barrel=h.getBlockEntity(source);
+            if(stored>0) barrel.setItem(0,new ItemStack(Items.HONEY_BOTTLE,stored));
+            barrel.setItem(1,new ItemStack(Items.DIAMOND));
+            h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(source),"minecraft:honey_bottle"),"bottle route");
+        }
+        var trips=new java.util.HashSet<dev.autisnautics.npc.ai.Order>();
+        boolean[] sawHoney={false},visited={false};
+        h.onEachTick(()->{
+            if(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.WITHDRAW) {
+                visited[0]=true;
+                if(h.absolutePos(source).equals(bot.record.order.pos)) trips.add(bot.record.order);
+            }
+            if(tank.getFluidInTank(0).getAmount()==250) {
+                sawHoney[0]=true;
+                if(siphon) tank.drain(250,net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE);
+            }
+        });
+        int made=(honey || stored>0) && !siphon?2:0;
+        h.startSequence().thenExecuteAfter(20,()->bot.brain.accept(
+            dev.autisnautics.npc.ai.Order.craft("create:honeyed_apple",2,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(visited[0] && sawHoney[0]==(honey || stored>0) && bot.record.order==home && inv.countItem(tea)==1
+                && inv.countItem(Items.APPLE)==3-made && inv.countItem(Items.HONEY_BOTTLE)==(siphon?2:honey && !packed?1:0)
+                && (!packed || Packs.contents(bot).stream().filter(s->s.is(Items.HONEY_BOTTLE)).mapToInt(ItemStack::getCount).sum()==1)
+                && inv.countItem(Items.GLASS_BOTTLE)==(siphon?1:made) && tank.getFluidInTank(0).isEmpty()
+                && inv.countItem(stack("create:honeyed_apple").getItem())==made
+                && inv.items.stream().anyMatch(s->s.is(stack("immersiveengineering:jerrycan").getItem())
+                    && net.neoforged.neoforge.fluids.FluidUtil.getFluidContained(s.copy()).isEmpty()),
+                "glaze "+bot.brain.debugAction()+" visited="+visited[0]+" tank="+tank.getFluidInTank(0)+" stock="+inv.items.stream().filter(s->!s.isEmpty()).toList()))
+            .thenExecute(()->{
+                if(stored>=0) {
+                    net.minecraft.world.Container barrel=h.getBlockEntity(source);
+                    h.assertTrue(trips.size()==(stored>0?2:1) && barrel.countItem(Items.HONEY_BOTTLE)==stored-made
+                        && barrel.countItem(Items.DIAMOND)==1,"bottle trips="+trips.size()+" stock="+barrel.getItem(0));
+                }
+                NpcGameTests.done(bot);
+            }).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_drain_honey",timeoutTicks=1800)
+    public static void drainHoneyBottles(GameTestHelper h) { drainBottles(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_drain_full",timeoutTicks=1800)
+    public static void stopAtFullDrain(GameTestHelper h) { drainBottles(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_drain_mixed",timeoutTicks=1800)
+    public static void refuseMixedDrain(GameTestHelper h) { drainBottles(h,false,true); }
+
+    private static void drainBottles(GameTestHelper h,boolean full,boolean mixed) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var pos=new net.minecraft.core.BlockPos(7,1,7);
+        h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:item_drain")));
+        h.setBlock(pos.east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        var at=h.absolutePos(pos);
+        var tank=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,at,net.minecraft.core.Direction.DOWN);
+        var bot=NpcGameTests.spawn(h,7,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(Items.HONEY_BOTTLE,mixed?4:7));
+        inv.add(new ItemStack(Items.BUCKET));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var take=dev.autisnautics.npc.ai.Order.withdraw(at,"create:honey_bucket",1,home);
+        int done=full?6:4;
+        var seq=h.startSequence().thenExecuteAfter(20,()->bot.brain.accept(
+            dev.autisnautics.npc.ai.Order.craft("minecraft:glass_bottle",full?7:4,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.HONEY_BOTTLE)==(mixed?0:7-done)
+                && inv.countItem(Items.GLASS_BOTTLE)==done && tank.getFluidInTank(0).getAmount()==250*done
+                && BuiltInRegistries.FLUID.getKey(tank.getFluidInTank(0).getFluid()).toString().equals("create:honey"),
+                "drain "+bot.brain.debugAction()+" honey="+inv.countItem(Items.HONEY_BOTTLE)+" glass="+inv.countItem(Items.GLASS_BOTTLE)+" tank="+tank.getFluidInTank(0)));
+        if(mixed) {
+            var tea=stack("create:builders_tea").getItem();
+            seq.thenExecute(()->{
+                inv.add(new ItemStack(tea));
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("minecraft:glass_bottle",1,bot.blockPosition(),8,home));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(tea)==1
+                    && inv.countItem(Items.GLASS_BOTTLE)==4 && tank.getFluidInTank(0).getAmount()==1000
+                    && BuiltInRegistries.FLUID.getKey(tank.getFluidInTank(0).getFluid()).toString().equals("create:honey"),
+                    "mixed drain "+bot.brain.debugAction()+" tea="+inv.countItem(tea)+" tank="+tank.getFluidInTank(0)));
+        } else if(!full) seq.thenExecute(()->bot.brain.accept(take)).thenWaitUntil(()->h.assertTrue(
+            bot.record.order==home && take.progress==1 && inv.countItem(stack("create:honey_bucket").getItem())==1
+            && inv.countItem(Items.BUCKET)==0 && tank.getFluidInTank(0).isEmpty(),"honey withdrawal "+bot.brain.debugAction()+" "+tank.getFluidInTank(0)));
+        seq.thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_polish",timeoutTicks=900)
+    public static void polishRoseQuartz(GameTestHelper h) { polish(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_make_paper",timeoutTicks=1200)
+    public static void makeSandpaperAndPolish(GameTestHelper h) { polish(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_electron_tube",timeoutTicks=1800)
+    public static void pressAndPolishTubes(GameTestHelper h) { polish(h,true,true); }
+
+    private static void polish(GameTestHelper h,boolean make,boolean tubes) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var bot=NpcGameTests.spawn(h,7,1,7);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var raw=stack("create:rose_quartz").getItem();
+        var polished=stack("create:polished_rose_quartz").getItem();
+        var tool=stack(make?"create:sand_paper":"create:red_sand_paper");
+        if(tubes) {
+            h.setBlock(9,1,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(9,3,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:mechanical_press")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.NORTH));
+            h.setBlock(9,3,8,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,net.minecraft.core.Direction.NORTH));
+            inv.add(new ItemStack(Items.IRON_INGOT,3));
+        }
+        inv.add(new ItemStack(raw,3));
+        if(make) {
+            inv.add(new ItemStack(Items.SAND));
+            inv.add(new ItemStack(Items.PAPER));
+        } else {
+            tool.setDamageValue(1);
+            inv.add(tool.copy());
+        }
+        bot.setItemInHand(net.minecraft.world.InteractionHand.OFF_HAND,new ItemStack(Items.SHIELD));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        boolean[] used={false};
+        h.runAfterDelay(10,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(tubes?"create:electron_tube":"create:polished_rose_quartz",2,bot.blockPosition(),8,home)));
+        h.succeedWhen(()->{
+            if(bot.isUsingItem() && bot.getUseItem().is(tool.getItem())) used[0]=true;
+            h.assertTrue(used[0] && bot.record.order==home && inv.countItem(raw)==1 && inv.countItem(polished)==(tubes?0:2)
+                && (!tubes || inv.countItem(Items.IRON_INGOT)==1 && inv.countItem(stack("create:electron_tube").getItem())==2)
+                && bot.getOffhandItem().is(Items.SHIELD) && inv.countItem(Items.SAND)==0 && inv.countItem(Items.PAPER)==0
+                && inv.items.stream().anyMatch(s->s.is(tool.getItem()) && s.getDamageValue()==tool.getDamageValue()+2),
+                "polish used="+used[0]+" "+bot.brain.debugAction()+" offhand="+bot.getOffhandItem()+" stock="+inv.items.stream().filter(s->!s.isEmpty()).map(s->s+":"+s.getDamageValue()).toList());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_fan_pull",timeoutTicks=1300)
+    public static void pullHaunt(GameTestHelper h) throws Exception { fanLine(h,"pull"); }
+
+    @GameTest(template="arena",batch="npc_fan_vertical",timeoutTicks=1300)
+    public static void verticalHaunt(GameTestHelper h) throws Exception { fanLine(h,"vertical"); }
+
+    @GameTest(template="arena",batch="npc_fan_smoke",timeoutTicks=1300)
+    public static void smokeBeef(GameTestHelper h) throws Exception { fanLine(h,"smoke"); }
+
+    @GameTest(template="arena",batch="npc_fan_blast",timeoutTicks=1300)
+    public static void blastIron(GameTestHelper h) throws Exception { fanLine(h,"blast"); }
+
+    @GameTest(template="arena",batch="npc_fan_floor",timeoutTicks=1300)
+    public static void washOnStone(GameTestHelper h) throws Exception { fanLine(h,"stone"); }
+
+    @GameTest(template="arena",batch="npc_fan_belt",timeoutTicks=2200)
+    public static void washOnBelt(GameTestHelper h) throws Exception { fanLine(h,"belt"); }
+
+    @GameTest(template="arena",batch="npc_fan_chamber",timeoutTicks=2200)
+    public static void washChamber(GameTestHelper h) throws Exception { fanLine(h,"chamber"); }
+
+    @GameTest(template="arena",batch="npc_fan_fast",timeoutTicks=1100)
+    public static void refuseFastBelt(GameTestHelper h) throws Exception { fanLine(h,"fast"); }
+
+    @GameTest(template="arena",batch="npc_fan_busy",timeoutTicks=1100)
+    public static void refuseBusyChamber(GameTestHelper h) throws Exception { fanLine(h,"busy"); }
+
+    @GameTest(template="arena",batch="npc_schematic_craft",timeoutTicks=3000)
+    public static void schematicCraft(GameTestHelper h) throws Exception { schematicFixture(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_schematic_parts",timeoutTicks=4000)
+    public static void schematicParts(GameTestHelper h) throws Exception { schematicFixture(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_schematic_pattern",timeoutTicks=4000)
+    public static void schematicPattern(GameTestHelper h) throws Exception { schematicFixture(h,false,true); }
+
+    @SuppressWarnings({"rawtypes","unchecked"})
+    private static void schematicFixture(GameTestHelper h,boolean parts,boolean pattern) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var level=h.getLevel();
+        var blocks=net.minecraft.world.level.block.Blocks.STONE;
+        var origin=new net.minecraft.core.BlockPos(3,1,9);
+        var anchor=new net.minecraft.core.BlockPos(7,1,6);
+        var controller=stack("create:rotation_speed_controller").getItem();
+        h.setBlock(origin,net.minecraft.world.level.block.Blocks.OAK_PLANKS);
+        h.setBlock(origin.east(),parts?net.minecraft.world.level.block.Block.byItem(controller):net.minecraft.world.level.block.Blocks.OAK_PLANKS);
+        h.setBlock(origin.east(2),blocks);
+        var doubleSlab=net.minecraft.world.level.block.Blocks.OAK_SLAB.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.SLAB_TYPE,
+                net.minecraft.world.level.block.state.properties.SlabType.DOUBLE);
+        h.setBlock(origin.east(3),doubleSlab);
+        if(parts) h.setBlock(origin.east(4),net.minecraft.world.level.block.Blocks.DIRT_PATH);
+        var template=new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate();
+        template.fillFromWorld(level,h.absolutePos(origin),new net.minecraft.core.Vec3i(parts?5:4,1,1),false,null);
+        var dir=((java.nio.file.Path)Class.forName("com.simibubi.create.foundation.utility.CreatePaths")
+            .getField("UPLOADED_SCHEMATICS_DIR").get(null)).resolve("NpcTest");
+        java.nio.file.Files.createDirectories(dir);
+        var file=java.nio.file.Files.createTempFile(dir,"npc-",".nbt");
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        dev.autisnautics.npc.ai.Order job;
+        try {
+            net.minecraft.nbt.NbtIo.writeCompressed(template.save(new net.minecraft.nbt.CompoundTag()),file);
+            var stack=(ItemStack)Class.forName(pattern?"com.cak.pattern_schematics.content.item.PatternSchematicItem":"com.simibubi.create.content.schematics.SchematicItem")
+                .getMethod("create",net.minecraft.world.level.Level.class,String.class,String.class)
+                .invoke(null,level,file.getFileName().toString(),"NpcTest");
+            var data=Class.forName("com.simibubi.create.AllDataComponents");
+            h.assertTrue(!dev.autisnautics.npc.build.CreateSchematic.deployed(stack),"accepted undeployed blueprint");
+            stack.set((net.minecraft.core.component.DataComponentType)data.getField("SCHEMATIC_ANCHOR").get(null),h.absolutePos(anchor));
+            stack.set((net.minecraft.core.component.DataComponentType)data.getField("SCHEMATIC_ROTATION").get(null),net.minecraft.world.level.block.Rotation.CLOCKWISE_90);
+            stack.set((net.minecraft.core.component.DataComponentType)data.getField("SCHEMATIC_DEPLOYED").get(null),true);
+            if(pattern) {
+                h.assertTrue(stack.is(stack("create_pattern_schematics:pattern_schematic").getItem()),"wrong pattern item");
+                var components=Class.forName("com.cak.pattern_schematics.registry.PatternSchematicsDataComponents");
+                var huge=stack.copy();
+                huge.set((net.minecraft.core.component.DataComponentType)components.getField("SCHEMATIC_CLONE_SCALE_MAX").get(null),
+                    new net.minecraft.core.Vec3i(0,0,512));
+                boolean refused=false;
+                try { dev.autisnautics.npc.build.CreateSchematic.order(level,huge); }
+                catch(IllegalArgumentException e) { refused=e.getMessage().contains("Split"); }
+                h.assertTrue(refused,"oversized pattern accepted");
+                for(String key:java.util.List.of("MIN","MAX","OFFSET")) {
+                    var field=components.getField("SCHEMATIC_CLONE_"+(key.equals("OFFSET")?key:"SCALE_"+key));
+                    stack.set((net.minecraft.core.component.DataComponentType)field.get(null),new net.minecraft.core.Vec3i(0,0,key.equals("MAX")?1:0));
+                }
+            }
+            var src=origin.west();
+            h.setBlock(src,net.minecraft.world.level.block.Blocks.BARREL);
+            ((net.minecraft.world.Container)h.getBlockEntity(src)).setItem(0,stack);
+            var source=level.getServer().createCommandSourceStack().withLevel(level).withPermission(2);
+            var p=h.absolutePos(src);
+            String command="npc schematic "+bot.record.name+" ";
+            if(parts) command+=p.getX()+" "+p.getY()+" "+p.getZ();
+            else inv.add(stack.copy());
+            int result=level.getServer().getCommands().getDispatcher().execute(command.trim(),source);
+            h.assertTrue(result==1 && bot.record.order.schematic!=null,"schematic order rejected");
+            job=dev.autisnautics.npc.ai.Order.load(bot.record.order.save());
+            h.assertTrue(job.schematic.plan().size()==(pattern?8:4) && (!parts || job.schematic.parts().size()==1),"targets "+job.schematic.plan()+" skipped "+job.schematic.skipped());
+        } finally { java.nio.file.Files.deleteIfExists(file); }
+        for(int i=0;i<5;i++) h.setBlock(origin.east(i),net.minecraft.world.level.block.Blocks.AIR);
+        h.setBlock(anchor.south(2),net.minecraft.world.level.block.Blocks.BARREL);
+        if(parts) {
+            h.setBlock(anchor.south(3),net.minecraft.world.level.block.Blocks.OAK_SLAB);
+            h.setBlock(5,1,3,net.minecraft.world.level.block.Blocks.DIRT);
+        }
+        if(pattern) h.setBlock(anchor.south(2).west(),net.minecraft.world.level.block.Blocks.BARREL);
+        inv.add(new ItemStack(Items.OAK_SLAB,parts?1:pattern?4:2));
+        if(parts) {
+            inv.add(new ItemStack(Items.OAK_PLANKS));
+            for(String id:java.util.List.of("create:cogwheel","create:large_cogwheel")) inv.add(stack(id).copyWithCount(5));
+            inv.add(stack("create:golden_sheet"));
+            inv.add(stack("create:brass_casing"));
+            inv.add(new ItemStack(Items.IRON_PICKAXE));
+            inv.add(new ItemStack(Items.COAL));
+            h.setBlock(5,1,6,net.minecraft.world.level.block.Blocks.FURNACE);
+            h.setBlock(6,1,4,net.minecraft.world.level.block.Blocks.IRON_ORE);
+        } else {
+            h.setBlock(6,0,4,net.minecraft.world.level.block.Blocks.GRASS_BLOCK);
+            for(int x=5;x<=7;x++) for(int z=3;z<=5;z++) for(int y=4;y<=6;y++)
+                h.setBlock(x,y,z,net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState()
+                    .setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1));
+            for(int y=1;y<=5;y++) h.setBlock(6,y,4,net.minecraft.world.level.block.Blocks.OAK_LOG);
+            inv.add(new ItemStack(Items.IRON_AXE));
+        }
+        bot.brain.accept(job);
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.FOLLOW &&
+                h.getBlockState(anchor).is(net.minecraft.world.level.block.Blocks.OAK_PLANKS) &&
+                h.getBlockState(anchor.south(2)).is(net.minecraft.world.level.block.Blocks.BARREL) &&
+                (!pattern || h.getBlockState(anchor.west()).is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)
+                    && h.getBlockState(anchor.south().west()).is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)
+                    && h.getBlockState(anchor.south(3).west()).equals(doubleSlab) && inv.countItem(Items.OAK_PLANKS)==0) &&
+                h.getBlockState(anchor.south(3)).equals(doubleSlab) && inv.countItem(Items.OAK_SLAB)==0 &&
+                (parts ? h.getBlockState(anchor.south()).isAir() && inv.countItem(Items.IRON_NUGGET)==9 && inv.countItem(Items.DIRT)==1 && job.gaveUp.contains("create:rotation_speed_controller")
+                    : h.getBlockState(anchor.south()).is(net.minecraft.world.level.block.Blocks.OAK_PLANKS) && java.util.stream.IntStream.rangeClosed(1,5).anyMatch(y->h.getBlockState(new net.minecraft.core.BlockPos(6,y,4)).isAir())),
+                "schematic progress "+job.progress+" unavailable "+job.gaveUp+" nuggets "+inv.countItem(Items.IRON_NUGGET)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    private static void fanMotor(GameTestHelper h,net.minecraft.core.BlockPos p,net.minecraft.core.Direction facing,int rpm) throws Exception {
+        var motor=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor"));
+        h.setBlock(p,motor.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,facing));
+        var be=h.getBlockEntity(p);
+        var speed=be.getClass().getField("generatedSpeed").get(be);
+        speed.getClass().getMethod("setValue",int.class).invoke(speed,rpm);
+    }
+
+    private static void fanLine(GameTestHelper h,String mode) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        boolean busy=mode.equals("busy"), fast=mode.equals("fast");
+        boolean chamber=busy || mode.equals("chamber"), belt=fast || chamber || mode.equals("belt");
+        boolean loose=mode.equals("stone"), wash=belt || loose, pull=mode.equals("pull"), vertical=mode.equals("vertical");
+        boolean smoke=mode.equals("smoke"), blast=mode.equals("blast");
+        var facing=net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING;
+        var glass=net.minecraft.world.level.block.Blocks.GLASS;
+        var east=net.minecraft.core.Direction.EAST;
+        var pos=new net.minecraft.core.BlockPos(7,belt?2:1,7);
+        var axis=vertical?net.minecraft.core.Direction.DOWN:east;
+        var fan=vertical?pos.above(4):pos.above().west(pull?1:3);
+        if(belt) {
+            var shaft=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:shaft")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS,net.minecraft.core.Direction.Axis.X);
+            var a=pos.north(2);
+            var b=pos.south(2);
+            h.setBlock(a,shaft);
+            h.setBlock(b,shaft);
+            Class.forName("com.simibubi.create.content.kinetics.belt.item.BeltConnectorItem")
+                .getMethod("createBelts",net.minecraft.world.level.Level.class,net.minecraft.core.BlockPos.class,net.minecraft.core.BlockPos.class)
+                .invoke(null,h.getLevel(),h.absolutePos(a),h.absolutePos(b));
+            fanMotor(h,a.west(),east,fast?64:2);
+        } else if(loose) {
+            h.setBlock(pos,net.minecraft.world.level.block.Blocks.STONE);
+            h.setBlock(pos.east().above(),glass);
+        } else h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        h.setBlock(fan,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:encased_fan")).defaultBlockState().setValue(facing,axis));
+        fanMotor(h,fan.relative(axis.getOpposite()),axis,pull?-128:128);
+        var medium=pull?pos.above().east():fan.relative(axis);
+        if(!vertical) {
+            h.setBlock(medium.below(),glass);
+            h.setBlock(medium.north(),glass);
+            h.setBlock(medium.south(),glass);
+            if(wash || blast) h.setBlock(medium.east(),net.minecraft.world.level.block.Blocks.IRON_BARS);
+        }
+        h.setBlock(medium,wash?net.minecraft.world.level.block.Blocks.WATER:blast?net.minecraft.world.level.block.Blocks.LAVA:
+            smoke?net.minecraft.world.level.block.Blocks.CAMPFIRE:net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE);
+        var bot=NpcGameTests.spawn(h,8,1,4);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var input=wash?stack("create:crushed_raw_iron").getItem():smoke?Items.BEEF:blast?Items.RAW_IRON:Items.SAND;
+        var output=wash?Items.IRON_NUGGET:smoke?Items.COOKED_BEEF:blast?Items.IRON_INGOT:Items.SOUL_SAND;
+        inv.add(new ItemStack(input,2));
+        boolean[] seen={false};
+        h.onEachTick(()->{
+            if(loose) seen[0]|=!h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                new net.minecraft.world.phys.AABB(h.absolutePos(pos.above())),e->e.getItem().is(input)).isEmpty();
+            else {
+                var handler=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,h.absolutePos(pos),net.minecraft.core.Direction.UP);
+                if(handler!=null && handler.getSlots()>0) seen[0]|=handler.getStackInSlot(0).is(input);
+            }
+        });
+        h.startSequence().thenExecuteAfter(55,()->{
+            if(belt) try {
+                var be=h.getBlockEntity(pos);
+                var dir=(net.minecraft.core.Direction)be.getClass().getMethod("getMovementFacing").invoke(be);
+                System.out.println("NPC_BELT "+dir+" "+be.getClass().getMethod("getBeltMovementSpeed").invoke(be));
+                var start=pos.relative(dir.getOpposite(),2);
+                var end=pos.relative(dir,2);
+                h.setBlock(end.relative(dir),glass);
+                if(chamber) {
+                    h.setBlock(start.above(),net.minecraft.world.level.block.Blocks.HOPPER);
+                    h.setBlock(end.below(),net.minecraft.world.level.block.Blocks.HOPPER.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.HopperBlock.FACING,dir));
+                    h.setBlock(end.below().relative(dir),net.minecraft.world.level.block.Blocks.BARREL);
+                    if(busy) ((net.minecraft.world.Container)h.getBlockEntity(end.below().relative(dir))).setItem(0,new ItemStack(Items.IRON_NUGGET,9));
+                    for(int i=-1;i<=1;i++) {
+                        h.setBlock(pos.south(i).east(),glass);
+                        h.setBlock(pos.south(i).east().above(),glass);
+                        h.setBlock(pos.south(i).above(2),glass);
+                    }
+                }
+            } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        }).thenExecuteAfter(40,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(BuiltInRegistries.ITEM.getKey(output).toString(),wash?9:1,bot.blockPosition(),10,home)))
+            .thenWaitUntil(()->h.assertTrue((busy || fast ? !seen[0] && inv.countItem(input)==2 && inv.countItem(output)==0 :
+                seen[0] && inv.countItem(input)==1 && inv.countItem(output)==(wash?9:1)) && bot.record.order==home
+                && bot.getHealth()==bot.getMaxHealth(),"fan "+mode+" seen="+seen[0]+" input="+inv.countItem(input)+" output="+inv.countItem(output)+" "+bot.position()+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_wash_iron",timeoutTicks=1200)
+    public static void washCrushedIron(GameTestHelper h) throws Exception { fanDepot(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_haunt_sand",timeoutTicks=1200)
+    public static void hauntSand(GameTestHelper h) throws Exception { fanDepot(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_wrong_fan",timeoutTicks=1200)
+    public static void refuseWrongFan(GameTestHelper h) throws Exception { fanDepot(h,true,true); }
+
+    @GameTest(template="arena",batch="npc_wash_clay",timeoutTicks=5000)
+    public static void washSandForClay(GameTestHelper h) throws Exception { fanDepot(h,true,false,Items.CLAY_BALL); }
+
+    @GameTest(template="arena",batch="npc_wash_quartz",timeoutTicks=9000)
+    public static void washSoulSandForQuartz(GameTestHelper h) throws Exception { fanDepot(h,true,false,Items.QUARTZ); }
+
+    @GameTest(template="arena",batch="npc_wash_gravel",timeoutTicks=9000)
+    public static void washGravelForIron(GameTestHelper h) throws Exception { fanDepot(h,true,false,Items.IRON_NUGGET); }
+
+    @GameTest(template="arena",batch="npc_wash_gunpowder",timeoutTicks=5000)
+    public static void washZincForGunpowder(GameTestHelper h) throws Exception { fanDepot(h,true,false,Items.GUNPOWDER); }
+
+    @GameTest(template="arena",batch="npc_wash_redstone",timeoutTicks=5000)
+    public static void washIronForRedstone(GameTestHelper h) throws Exception { fanDepot(h,true,false,Items.REDSTONE); }
+
+    private static void fanDepot(GameTestHelper h,boolean wash,boolean wrong) throws Exception {
+        fanDepot(h,wash,wrong,null);
+    }
+
+    private static void fanDepot(GameTestHelper h,boolean wash,boolean wrong,net.minecraft.world.item.Item chanceOutput) throws Exception {
+        boolean chance=chanceOutput!=null;
+        boolean quartz=chanceOutput==Items.QUARTZ;
+        boolean gravel=chanceOutput==Items.IRON_NUGGET;
+        boolean zinc=chanceOutput==Items.GUNPOWDER;
+        // Autisnautics replaces gravel washing with two independent nugget rolls and one flint roll.
+        int maxRoll=quartz?4:chanceOutput==Items.IRON_NUGGET?2:1;
+        boolean redstone=chanceOutput==Items.REDSTONE;
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var east=net.minecraft.core.Direction.EAST;
+        var facing=net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING;
+        var pos=new net.minecraft.core.BlockPos(7,1,7);
+        h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+        h.setBlock(pos.above().west(2),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:encased_fan")).defaultBlockState().setValue(facing,east));
+        h.setBlock(pos.above().west(3),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState().setValue(facing,east));
+        var motor=h.getBlockEntity(pos.above().west(3));
+        var speed=motor.getClass().getField("generatedSpeed").get(motor);
+        speed.getClass().getMethod("setValue",int.class).invoke(speed,64);
+        for(var p:java.util.List.of(pos.above().west().north(),pos.above().west().south()))
+            h.setBlock(p,net.minecraft.world.level.block.Blocks.GLASS);
+        for(var wall:java.util.List.of(pos.west(2),pos.west().north(),pos.west().south()))
+            h.setBlock(wall,net.minecraft.world.level.block.Blocks.GLASS);
+        if(wash && !wrong) h.setBlock(pos.above(),net.minecraft.world.level.block.Blocks.IRON_BARS);
+        h.setBlock(pos.above().west(),wash && !wrong ? net.minecraft.world.level.block.Blocks.WATER : net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE);
+        var bot=NpcGameTests.spawn(h,7,1,4);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var input=zinc?stack("create:crushed_raw_zinc").getItem():gravel?Items.GRAVEL:quartz?Items.SOUL_SAND:wash && (!chance || redstone)?stack("create:crushed_raw_iron").getItem():Items.SAND;
+        var output=chance?chanceOutput:wash?Items.IRON_NUGGET:Items.SOUL_SAND;
+        int stock=quartz?36:redstone?12:chance?20:3;
+        inv.add(new ItemStack(input,stock));
+        int count=quartz?4:chance?1:wash?18:2;
+        var fan=h.getBlockEntity(pos.above().west(2));
+        var direction=fan.getClass().getMethod("getAirFlowDirection");
+        boolean[] deposited={false};
+        var depot=h.getLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,h.absolutePos(pos),net.minecraft.core.Direction.UP);
+        h.onEachTick(()->{
+            if(depot!=null && depot.getStackInSlot(0).is(input)) deposited[0]=true;
+        });
+        h.startSequence().thenExecuteAfter(60,()->{
+            try { h.assertTrue(direction.invoke(fan)==east,"fan direction "+direction.invoke(fan)); }
+            catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(BuiltInRegistries.ITEM.getKey(output).toString(),count,bot.blockPosition(),8,home));
+        }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && bot.getHealth()==bot.getMaxHealth()
+                && deposited[0]!=wrong
+                && (!zinc || inv.countItem(stack("create:zinc_nugget").getItem())==9*(stock-inv.countItem(input)))
+                && (!redstone || inv.countItem(Items.IRON_NUGGET)==9*(stock-inv.countItem(input)))
+                && (chance ? inv.countItem(input)<stock && inv.countItem(input)>=4
+                    && (inv.countItem(output)>=count && inv.countItem(output)<count+maxRoll
+                        || inv.countItem(output)<count && stock-inv.countItem(input)>=(quartz?14:stock-4))
+                    : inv.countItem(input)==(wrong?3:1) && inv.countItem(output)==(wrong?0:count)),
+                "fan deposited="+deposited[0]+" "+bot.brain.debugAction()+" input="+inv.countItem(input)+" output="+inv.countItem(output)))
+            .thenExecute(()->{
+                if(chance) System.out.println("NPC_WASH "+input+" spent="+(stock-inv.countItem(input))+" "+output+"="+inv.countItem(output)+" flint="+inv.countItem(Items.FLINT)+" iron="+inv.countItem(Items.IRON_NUGGET));
+                NpcGameTests.done(bot);
+            }).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_crush_gravel",timeoutTicks=1500)
+    public static void crushGravel(GameTestHelper h) throws Exception { crusher(h,false); }
+
+    @GameTest(template="arena",batch="npc_crush_busy",timeoutTicks=1500)
+    public static void refuseBusyCrusher(GameTestHelper h) throws Exception { crusher(h,true); }
+
+    private static void crusher(GameTestHelper h,boolean busy) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        for (int x=1;x<=11;x++) for(int z=1;z<=10;z++) for(int y=0;y<=6;y++)
+            h.setBlock(x,y,z,x==1 || x==11 || z==1 || z==10 || y==0 || y==6
+                ? net.minecraft.world.level.block.Blocks.GLASS : net.minecraft.world.level.block.Blocks.AIR);
+        var center=new net.minecraft.core.BlockPos(6,3,6);
+        h.setBlock(center.below(2),net.minecraft.world.level.block.Blocks.BARREL);
+        h.setBlock(center.below(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:chute")));
+        net.minecraft.world.Container barrel=h.getBlockEntity(center.below(2));
+        if (busy) barrel.setItem(0,new ItemStack(Items.DIAMOND));
+        for (int dx:new int[]{-1,1}) {
+            var p=center.offset(dx,0,0);
+            h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:crushing_wheel")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS,net.minecraft.core.Direction.Axis.Z));
+            h.setBlock(p.south(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:creative_motor")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING,net.minecraft.core.Direction.NORTH));
+            var motor=h.getBlockEntity(p.south());
+            var speed=motor.getClass().getField("generatedSpeed").get(motor);
+            speed.getClass().getMethod("setValue",int.class).invoke(speed,-dx*64);
+        }
+        var bot=NpcGameTests.spawn(h,6,1,3);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var inv=bot.getInventory();
+        inv.add(new ItemStack(Items.GRAVEL,3));
+        h.startSequence().thenExecuteAfter(60,()->{
+            h.assertTrue(h.getBlockState(center).getOptionalValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING)
+                .orElse(net.minecraft.core.Direction.UP)==net.minecraft.core.Direction.DOWN,"controller "+h.getBlockState(center));
+            bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("minecraft:sand",2,bot.blockPosition(),8,home));
+        }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.GRAVEL)==(busy?3:1)
+            && inv.countItem(Items.SAND)==(busy?0:2) && (busy?barrel.getItem(0).is(Items.DIAMOND):barrel.isEmpty())
+            && bot.getHealth()==bot.getMaxHealth(),"crusher "+h.getBlockState(center)+" "+bot.brain.debugAction()
+            +" gravel "+inv.countItem(Items.GRAVEL)+" sand "+inv.countItem(Items.SAND)+" barrel "+barrel.getItem(0)))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
     private static void press(GameTestHelper h, boolean chain) {
         if (!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
         for (int x=1;x<=10;x++) for (int z=1;z<=9;z++) for (int y=0;y<=5;y++)
@@ -921,6 +3064,149 @@ public final class IntegrationTests {
     @GameTest(template = "arena", batch = "npc_paddy_pot", timeoutTicks = 1800)
     public static void cooksFromRicePaddy(GameTestHelper h) { riceDinner(h, true); }
 
+    @GameTest(template="arena",batch="npc_stove_batch",timeoutTicks=1400)
+    public static void stoveBatch(GameTestHelper h) { stoveMeal(h,3); }
+
+    @GameTest(template="arena",batch="npc_stove_repeat",timeoutTicks=2200)
+    public static void stoveRefill(GameTestHelper h) { stoveMeal(h,7); }
+
+    @GameTest(template="arena",batch="npc_end_stove",timeoutTicks=1600)
+    public static void endStoveMeal(GameTestHelper h) { stoveMeal(h,3,"ends_delight:end_stove"); }
+
+    @GameTest(template="arena",batch="npc_dungeon_stove",timeoutTicks=1600)
+    public static void dungeonStoveMeal(GameTestHelper h) { stoveMeal(h,3,"dungeonsdelight:dungeon_stove"); }
+
+    @GameTest(template="arena",batch="npc_campfire",timeoutTicks=2200)
+    public static void campfireMeal(GameTestHelper h) { stoveMeal(h,5,"minecraft:campfire"); }
+
+    @GameTest(template="arena",batch="npc_soul_campfire",timeoutTicks=2200)
+    public static void soulCampfireMeal(GameTestHelper h) { stoveMeal(h,5,"minecraft:soul_campfire"); }
+
+    @GameTest(template="arena",batch="npc_fridge_full",timeoutTicks=300)
+    public static void unloadFridge(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("cookingforblockheads")) { h.succeed(); return; }
+        var p=new net.minecraft.core.BlockPos(4,1,4);
+        h.setBlock(4,0,5,net.minecraft.world.level.block.Blocks.STONE);
+        var fridge=BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("cookingforblockheads:green_fridge")).orElseThrow();
+        h.setBlock(p,fridge);
+        var be=h.getBlockEntity(p);
+        var food=(net.minecraft.world.Container)be.getClass().getMethod("getContainer").invoke(be);
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        var inv=bot.getInventory();
+        for(int i=0;i<36;i++) inv.setItem(i,new ItemStack(Items.RED_DYE,64));
+        inv.setItem(35,new ItemStack(Items.CARROT,16));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(h.absolutePos(p),"minecraft:carrot",10,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && food.countItem(Items.CARROT)==10 && inv.countItem(Items.CARROT)==6
+                && h.getBlockState(p).is(fridge) && inv.countItem(Items.RED_DYE)==35*64 && bot.getOffhandItem().isEmpty(),
+                "fridge carrots "+food.countItem(Items.CARROT)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_fridge_kitchen",timeoutTicks=1800)
+    public static void fridgeKitchen(GameTestHelper h) throws Exception {
+        var mods=net.neoforged.fml.ModList.get();
+        if(!mods.isLoaded("cookingforblockheads") || !mods.isLoaded("farmersdelight")) { h.succeed(); return; }
+        for(int x=1;x<=13;x++) for(int z=1;z<=9;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var source=new net.minecraft.core.BlockPos(3,1,4);
+        var destination=new net.minecraft.core.BlockPos(11,1,4);
+        h.setBlock(source,BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("cookingforblockheads:white_fridge")).orElseThrow());
+        h.setBlock(destination,BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("cookingforblockheads:blue_fridge")).orElseThrow());
+        var stove=BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("farmersdelight:stove")).orElseThrow();
+        h.setBlock(7,1,4,stove.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT,true));
+        var get=h.getBlockEntity(source).getClass().getMethod("getContainer");
+        var raw=(net.minecraft.world.Container)get.invoke(h.getBlockEntity(source));
+        var cooked=(net.minecraft.world.Container)get.invoke(h.getBlockEntity(destination));
+        raw.setItem(0,new ItemStack(Items.BEEF,6));
+        raw.setItem(1,new ItemStack(Items.APPLE,2));
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        bot.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.RED_DYE,2));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        command(h,"npc supply "+bot.record.name+" set "+h.absolutePos(source).toShortString().replace(",","")+" minecraft:beef");
+        command(h,"npc route "+bot.record.name+" set "+h.absolutePos(destination).toShortString().replace(",","")+" minecraft:cooked_beef");
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("minecraft:cooked_beef",3,bot.blockPosition(),8,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && raw.countItem(Items.BEEF)==3 && raw.countItem(Items.APPLE)==2
+                && bot.getInventory().countItem(Items.RED_DYE)==2 && h.getBlockState(source).is(BuiltInRegistries.BLOCK.get(ResourceLocation.parse("cookingforblockheads:white_fridge")))
+                && cooked.countItem(Items.COOKED_BEEF)==3 && bot.getInventory().countItem(Items.COOKED_BEEF)==0,
+                "fridge raw="+raw.countItem(Items.BEEF)+" cooked="+cooked.countItem(Items.COOKED_BEEF)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    private static void stoveMeal(GameTestHelper h,int count) { stoveMeal(h,count,"farmersdelight:stove"); }
+
+    private static void stoveMeal(GameTestHelper h,int count,String id) {
+        var key=ResourceLocation.parse(id);
+        if(!key.getNamespace().equals("minecraft") && !net.neoforged.fml.ModList.get().isLoaded(key.getNamespace())) { h.succeed(); return; }
+        System.out.println("NPC_COOK_TEST "+id);
+        for(int x=1;x<=12;x++) for(int z=1;z<=9;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var stove=BuiltInRegistries.BLOCK.getOptional(key).orElseThrow().defaultBlockState();
+        var lit=net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT;
+        h.setBlock(4,1,3,stove.setValue(lit,false));
+        h.setBlock(6,1,4,stove.setValue(lit,true));
+        var bot=NpcGameTests.spawn(h,3,1,4);
+        if(count>6) {
+            h.setBlock(3,1,5,stove.setValue(lit,true));
+            h.setBlock(3,2,5,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("farmersdelight:cooking_pot")));
+        }
+        bot.getInventory().add(new ItemStack(Items.BEEF,count+1));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("minecraft:cooked_beef",count,bot.blockPosition(),7,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && bot.getInventory().countItem(Items.BEEF)==1
+                && bot.getInventory().countItem(Items.COOKED_BEEF)==count && bot.getHealth()==bot.getMaxHealth(),
+                "stove "+bot.getInventory().countItem(Items.BEEF)+" "+bot.getInventory().countItem(Items.COOKED_BEEF)+" "+bot.position()+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_monster_candy",timeoutTicks=1400)
+    public static void cookEchoCandy(GameTestHelper h) { monsterMeal(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_monster_meal",timeoutTicks=1400)
+    public static void cookGhoulash(GameTestHelper h) { monsterMeal(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_monster_slicorice",timeoutTicks=1600)
+    public static void craftCandyStick(GameTestHelper h) { monsterMeal(h,false,true); }
+
+    private static void monsterMeal(GameTestHelper h,boolean bowl,boolean craftStick) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("dungeonsdelight")) { h.succeed(); return; }
+        for(int x=1;x<=12;x++) for(int z=1;z<=9;z++) h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+        var pot=BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("dungeonsdelight:monster_pot")).orElseThrow();
+        var stove=BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("dungeonsdelight:dungeon_stove")).orElseThrow();
+        h.setBlock(4,1,3,pot);
+        h.setBlock(7,1,4,stove.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT,true));
+        h.setBlock(7,2,4,pot);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        String output=bowl?"dungeonsdelight:ghoulash":"dungeonsdelight:echo_rock_candy";
+        var inputs=bowl ? java.util.List.of("dungeonsdelight:slime_noodles","minecraft:rotten_flesh","farmersdelight:rotten_tomato")
+            : java.util.List.of("minecraft:echo_shard","minecraft:sugar","minecraft:glow_berries");
+        var inv=bot.getInventory();
+        for(String id:inputs) inv.add(stack(id).copyWithCount(3));
+        var stick=stack("dungeonsdelight:slicorice");
+        var root=stack("dungeonsdelight:wormroot_tendrils");
+        if(craftStick) {
+            inv.add(root.copyWithCount(3));
+            inv.add(new ItemStack(Items.SLIME_BALL,3));
+            inv.add(new ItemStack(Items.SUGAR,2));
+        } else if(!bowl) inv.add(stick.copyWithCount(3));
+        inv.add(new ItemStack(Items.BOWL,3));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(output,2,bot.blockPosition(),7,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && inv.countItem(stack(output).getItem())==2
+                && inv.countItem(stick.getItem())==(bowl || craftStick?0:1)
+                && (!craftStick || inv.countItem(root.getItem())==1 && inv.countItem(Items.SLIME_BALL)==1)
+                && inv.countItem(Items.BOWL)==(bowl?1:3) && inputs.stream().allMatch(id->inv.countItem(stack(id).getItem())==1),
+                output+" count "+inv.countItem(stack(output).getItem())+" bowls "+inv.countItem(Items.BOWL)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
     private static void riceDinner(GameTestHelper h, boolean grow) {
         if (!net.neoforged.fml.ModList.get().isLoaded("farmersdelight")) { h.succeed(); return; }
         for (int x=1; x<=10; x++) for (int z=1; z<=9; z++)
@@ -957,14 +3243,98 @@ public final class IntegrationTests {
     }
 
     @GameTest(template = "arena", batch = "npc_healer", timeoutTicks = 500)
-    public static void healAtMachine(GameTestHelper h) throws Exception {
+    public static void healAtMachine(GameTestHelper h) throws Exception { healAtMachine(h,false); }
+
+    @GameTest(template="arena",batch="npc_heal_flyer",timeoutTicks=650)
+    public static void healMaxLevelFlyer(GameTestHelper h) throws Exception { healAtMachine(h,true); }
+
+    @GameTest(template="arena",batch="npc_stamina",timeoutTicks=100)
+    public static void respectMountStamina(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"charizard level=60");
+        var mon=cls.getMethod("create").invoke(spec);
+        var party=Cobble.team(b);
+        party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        var mod=Class.forName("com.cobblemon.mod.common.Cobblemon").getField("INSTANCE").get(null);
+        var config=mod.getClass().getMethod("getConfig").invoke(mod);
+        var set=config.getClass().getMethod("setInfiniteRideStamina",boolean.class);
+        boolean original=(boolean)config.getClass().getMethod("getInfiniteRideStamina").invoke(config);
+        try {
+            mon.getClass().getMethod("setRideStamina",float.class).invoke(mon,0.1f);
+            set.invoke(config,false);
+            h.assertTrue(!AirMount.available(b),"tired mount accepted");
+            set.invoke(config,true);
+            h.assertTrue(AirMount.available(b),"unlimited stamina ignored");
+        } finally { set.invoke(config,original); }
+        NpcGameTests.done(b);
+        h.succeed();
+    }
+
+    @GameTest(template="arena",batch="npc_flyer_potion",timeoutTicks=400)
+    public static void packedMountPotion(GameTestHelper h) throws Exception { treatMount(h,false); }
+
+    @GameTest(template="arena",batch="npc_flyer_revive",timeoutTicks=400)
+    public static void packedMountRevive(GameTestHelper h) throws Exception { treatMount(h,true); }
+
+    @GameTest(template="arena",batch="npc_sealed_healer",timeoutTicks=500)
+    public static void sealedHealerFallback(GameTestHelper h) throws Exception { treatMount(h,false,1); }
+
+    @GameTest(template="arena",batch="npc_detour_healer",timeoutTicks=600)
+    public static void walkAroundHealerWall(GameTestHelper h) throws Exception { treatMount(h,false,2); }
+
+    private static void treatMount(GameTestHelper h,boolean fainted) throws Exception { treatMount(h,fainted,0); }
+
+    private static void treatMount(GameTestHelper h,boolean fainted,int obstruction) throws Exception {
+        var mods=net.neoforged.fml.ModList.get();
+        if(!mods.isLoaded("cobblemon") || !mods.isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        h.setBlock(4,0,4,net.minecraft.world.level.block.Blocks.STONE);
+        var b=NpcGameTests.spawn(h,4,1,4);
+        b.brain.accept(dev.autisnautics.npc.ai.Order.stay(b.blockPosition()));
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var party=Cobble.team(b);
+        for(String spec:java.util.List.of("wooloo level=5","charizard level=100")) {
+            var mon=cls.getMethod("create").invoke(parser.getClass().getMethod("parse",String.class).invoke(parser,spec));
+            party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+            if(spec.startsWith("charizard")) mon.getClass().getMethod("setCurrentHealth",int.class).invoke(mon,fainted?0:1);
+        }
+        var med=stack(fainted?"cobblemon:revive":"cobblemon:max_potion").getItem();
+        var inv=b.getInventory();
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        inv.add(new ItemStack(med,2));
+        h.assertTrue(Packs.stow(b,s->s.is(med))==2,"pack medicine");
+        if(obstruction>0) {
+            var stone=net.minecraft.world.level.block.Blocks.STONE;
+            for(int x=1;x<=11;x++) for(int z=1;z<=9;z++) h.setBlock(x,0,z,stone);
+            var pos=new net.minecraft.core.BlockPos(7,1,4);
+            h.setBlock(pos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("cobblemon:healing_machine")));
+            var machine=h.getBlockEntity(pos);
+            machine.getClass().getMethod("setHealingCharge",float.class).invoke(machine,6f);
+            if(obstruction==1) {
+                for(var dir:net.minecraft.core.Direction.values()) h.setBlock(pos.relative(dir),stone);
+            } else for(int y=1;y<=3;y++) for(int z=3;z<=5;z++) h.setBlock(5,y,z,stone);
+        }
+        h.runAfterDelay(10,()->command(h,"npc train "+b.record.name+" flyer"));
+        h.succeedWhen(()->{
+            h.assertTrue(AirMount.available(b) && inv.countItem(med)==0
+                && Packs.contents(b).stream().filter(s->s.is(med)).mapToInt(ItemStack::getCount).sum()==(obstruction==2?2:1),
+                "mount recovery "+Cobble.roster(b)+" "+b.brain.debugAction()+" medicine "+inv.countItem(med));
+            NpcGameTests.done(b);
+        });
+    }
+
+    private static void healAtMachine(GameTestHelper h,boolean flyer) throws Exception {
         if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
         for (int x=3; x<=8; x++) h.setBlock(x,0,4,net.minecraft.world.level.block.Blocks.STONE);
         var bot = NpcGameTests.spawn(h,4,1,4);
         bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
         var cls = Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
         var parser = cls.getField("Companion").get(null);
-        var spec = parser.getClass().getMethod("parse", String.class).invoke(parser, "wooloo level=5");
+        var spec = parser.getClass().getMethod("parse", String.class).invoke(parser, flyer?"charizard level=100":"wooloo level=5");
         var member = cls.getMethod("create").invoke(spec);
         var party = Cobble.team(bot);
         h.assertTrue((boolean)party.getClass().getMethod("add", member.getClass()).invoke(party, member), "party setup");
@@ -979,11 +3349,16 @@ public final class IntegrationTests {
         h.assertTrue(Cobble.heal(bot).contains("can't reach"), "used healer through wall");
         for (int y=1; y<=3; y++) h.setBlock(5,y,4,net.minecraft.world.level.block.Blocks.AIR);
         h.runAfterDelay(10, () -> {
-            String result = Cobble.heal(bot);
-            h.assertTrue(result.contains("is healing"), result);
+            if(flyer) {
+                h.assertTrue(!AirMount.available(bot),"critically injured mount accepted");
+                command(h,"npc train "+bot.record.name+" flyer");
+            } else {
+                String result = Cobble.heal(bot);
+                h.assertTrue(result.contains("is healing"), result);
+            }
             h.succeedWhen(() -> {
                 try {
-                    h.assertTrue(max.equals(health.invoke(member)), "party did not recover");
+                    h.assertTrue(max.equals(health.invoke(member)) && (!flyer || AirMount.available(bot)), "party did not recover");
                     NpcGameTests.done(bot);
                 } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
             });
@@ -1113,13 +3488,105 @@ public final class IntegrationTests {
         swingGap(h,cancel,distance,coil,0);
     }
 
+    @GameTest(template="arena",batch="npc_offcenter",timeoutTicks=400)
+    public static void offsetIslandSwing(GameTestHelper h) throws Exception { swingGap(h,false,8,false,0,1); }
+
+    @GameTest(template="islands",batch="npc_swing_chain",timeoutTicks=500)
+    public static void chainHarnessSwings(GameTestHelper h) throws Exception { crossing(h,false); }
+
+    @GameTest(template="islands",batch="npc_swing_flight",timeoutTicks=800)
+    public static void swingThenFlyToMine(GameTestHelper h) throws Exception { crossing(h,true); }
+
+    @GameTest(template="islands",batch="npc_swing_refill",timeoutTicks=650)
+    public static void refuelBetweenSwings(GameTestHelper h) throws Exception { crossing(h,false,3); }
+
+    @GameTest(template="islands",batch="npc_swing_empty",timeoutTicks=650)
+    public static void emptySwingSupply(GameTestHelper h) throws Exception { crossing(h,false,0); }
+
+    private static void crossing(GameTestHelper h,boolean mine) throws Exception { crossing(h,mine,-1); }
+
+    private static void crossing(GameTestHelper h,boolean mine,int stock) throws Exception {
+        boolean refill=stock>=0;
+        if(mine && !net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        var bot=harness(h,false);
+        if(bot==null) return;
+        bot.getInventory().add(new ItemStack(Items.COBBLESTONE,32));
+        for(int z=3;z<=7;z++) for(int x=2;x<=22;x++)
+            if(x<=4 || x>=20 || (x>=11 && x<=13 && z>=6))
+                h.setBlock(x,mine && x>=20?11:7,z,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(8,15,6,net.minecraft.world.level.block.Blocks.STONE);
+        if(!mine) h.setBlock(16,15,6,net.minecraft.world.level.block.Blocks.STONE);
+        var from=h.absolutePos(new net.minecraft.core.BlockPos(4,8,5));
+        var dest=from.offset(mine?18:16,mine?4:0,0);
+        var depot=new net.minecraft.core.BlockPos(12,7,7);
+        if(refill) {
+            h.setBlock(depot,net.minecraft.world.level.block.Blocks.BARREL);
+            ((net.minecraft.world.Container)h.getBlockEntity(depot)).setItem(0,new ItemStack(Items.COAL,stock));
+            var harness=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+            Class.forName("com.kompot.adventurersharness.harness.HarnessData")
+                .getMethod("setCharge",ItemStack.class,int.class,int.class).invoke(null,harness,800,5000);
+            command(h,"npc supply "+bot.record.name+" set "+h.absolutePos(depot).toShortString().replace(",","")+" minecraft:coal");
+        }
+        if(mine) {
+            h.setBlock(22,12,5,net.minecraft.world.level.block.Blocks.CLAY);
+            bot.getInventory().add(new ItemStack(Items.IRON_SHOVEL));
+            var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+            var parser=cls.getField("Companion").get(null);
+            var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"charizard level=60");
+            var mon=cls.getMethod("create").invoke(spec);
+            var party=Cobble.team(bot);
+            party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+        }
+        bot.setPos(net.minecraft.world.phys.Vec3.atBottomCenterOf(from));
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(from));
+        h.runAfterDelay(8,()->bot.brain.accept(mine?dev.autisnautics.npc.ai.Order.gather("minecraft:clay",dest,3,1)
+            :dev.autisnautics.npc.ai.Order.goTo(dest)));
+        boolean[] first={false}, middle={false}, second={false};
+        var withdrawals=new java.util.HashSet<dev.autisnautics.npc.ai.Order>();
+        h.succeedWhen(()->{
+            if(bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.WITHDRAW) withdrawals.add(bot.record.order);
+            boolean swinging=dev.autisnautics.npc.compat.HarnessSwing.anchor(bot)!=null;
+            if(swinging && !bot.onGround()) {
+                if(middle[0] && !mine) second[0]=true;
+                else first[0]=true;
+            }
+            if(first[0] && bot.onGround() && bot.blockPosition().closerThan(from.offset(8,0,1),3)) middle[0]=true;
+            if(mine && middle[0] && bot.isPassenger() && bot.getVehicle().getClass().getName().endsWith("PokemonEntity"))
+                second[0]=true;
+            boolean done=mine ? bot.getInventory().countItem(Items.CLAY_BALL)>0 && h.getLevel().isEmptyBlock(dest)
+                : bot.blockPosition().closerThan(dest,2);
+            if(refill) {
+                int left=((net.minecraft.world.Container)h.getBlockEntity(depot)).countItem(Items.COAL);
+                h.assertTrue(withdrawals.size()==1 && left==Math.max(0,stock-1) && bot.getInventory().countItem(Items.COAL)==0,
+                    "midpoint reserve "+left+" "+bot.position()+" "+bot.brain.debugAction());
+            }
+            h.assertTrue(second[0] && !swinging && !bot.isPassenger() && bot.onGround() && done
+                && bot.getInventory().countItem(Items.COBBLESTONE)==32 && bot.getHealth()==bot.getMaxHealth(),
+                "swing chain "+first[0]+" "+middle[0]+" "+second[0]+" "+bot.position()+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
     private static void swingGap(GameTestHelper h, boolean cancel, int distance, boolean coil, int walkAfter) throws Exception {
+        swingGap(h,cancel,distance,coil,walkAfter,0);
+    }
+
+    private static void swingGap(GameTestHelper h, boolean cancel, int distance, boolean coil, int walkAfter,int offset) throws Exception {
+        swingGap(h,cancel,distance,coil,walkAfter,offset,false);
+    }
+
+    @GameTest(template="arena",batch="npc_harness_collapse",timeoutTicks=300)
+    public static void swingPastCollapse(GameTestHelper h) throws Exception {
+        swingGap(h,false,8,false,0,0,true);
+    }
+
+    private static void swingGap(GameTestHelper h, boolean cancel, int distance, boolean coil, int walkAfter,int offset,boolean collapse) throws Exception {
         var bot = harness(h,false);
         if (bot==null) return;
         if (!cancel && !coil) bot.getInventory().add(new ItemStack(Items.COBBLESTONE,16));
         for (int x=2;x<=distance+9;x++) for (int z=3;z<=7;z++)
             if (x<=4 || x>=distance+4) h.setBlock(x,5,z,net.minecraft.world.level.block.Blocks.STONE);
-        h.setBlock(4+distance/2,13,5,net.minecraft.world.level.block.Blocks.STONE);
+        h.setBlock(4+distance/2+offset,13,5,net.minecraft.world.level.block.Blocks.STONE);
         var from = h.absolutePos(new net.minecraft.core.BlockPos(4,6,5));
         var to = from.offset(distance+walkAfter,0,0);
         if (coil) h.setBlock(10,9,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("createaddition:tesla_coil"))
@@ -1141,6 +3608,9 @@ public final class IntegrationTests {
             h.succeedWhen(() -> {
                 boolean active = dev.autisnautics.npc.compat.HarnessSwing.anchor(bot)!=null;
                 if (active && !bot.onGround()) held[0]++;
+                if (collapse && active && held[0]==2)
+                    for(int x=4+distance;x<6+distance;x++) for(int z=3;z<=7;z++)
+                        h.setBlock(x,5,z,net.minecraft.world.level.block.Blocks.AIR);
                 if (cancel) {
                     h.assertTrue(held[0]>=2,"waiting for swing");
                     bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
@@ -1150,8 +3620,8 @@ public final class IntegrationTests {
                 }
                 if (!active && held[0]>=4 && !bot.onGround()) released[0]=true;
                 h.assertTrue(bot.getInventory().countItem(Items.COBBLESTONE)==16,"placed bridge before swing");
-                h.assertTrue(released[0] && bot.onGround() && !active && bot.getX()>=to.getX()
-                        && bot.getY()>=to.getY() && bot.getX()<to.getX()+2.5 && bot.getHealth()==bot.getMaxHealth(),"swing held "+held[0]+" ticks, ended "+bot.blockPosition().subtract(from));
+                h.assertTrue(released[0] && bot.onGround() && !active && bot.getX()>=to.getX()+(collapse?2:0)
+                        && bot.getY()>=to.getY() && bot.getX()<to.getX()+(collapse?4.5:2.5) && bot.getHealth()==bot.getMaxHealth(),"swing held "+held[0]+" ticks, ended "+bot.blockPosition().subtract(from));
                 NpcGameTests.done(bot);
             });
         });
@@ -1237,18 +3707,81 @@ public final class IntegrationTests {
     @GameTest(template = "arena", batch = "npc_unpowered_tower", timeoutTicks = 600)
     public static void emptyHarnessTowers(GameTestHelper h) throws Exception { towerChoice(h,true); }
 
-    private static void towerChoice(GameTestHelper h, boolean empty) throws Exception {
-        var bot = harness(h,empty);
+    @GameTest(template="arena",batch="npc_supply_drill",timeoutTicks=600)
+    public static void supplyHarnessDrill(GameTestHelper h) throws Exception {
+        var bot=harness(h,true);
+        if(bot==null) return;
+        var coal=new net.minecraft.core.BlockPos(3,1,4);
+        var charcoal=new net.minecraft.core.BlockPos(3,1,6);
+        h.setBlock(coal,net.minecraft.world.level.block.Blocks.BARREL);
+        h.setBlock(charcoal,net.minecraft.world.level.block.Blocks.BARREL);
+        var barrel=(net.minecraft.world.Container)h.getBlockEntity(charcoal);
+        barrel.setItem(0,new ItemStack(Items.CHARCOAL,3));
+        command(h,"npc supply "+bot.record.name+" set "+h.absolutePos(coal).toShortString().replace(",","")+" minecraft:coal");
+        command(h,"npc supply "+bot.record.name+" set "+h.absolutePos(charcoal).toShortString().replace(",","")+" minecraft:charcoal");
+        h.setBlock(6,1,5,net.minecraft.world.level.block.Blocks.OBSIDIAN);
+        var pos=h.absolutePos(new net.minecraft.core.BlockPos(6,1,5));
+        boolean[] drilling={false};
+        h.runAfterDelay(8,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.gather("minecraft:obsidian",pos,3,1)));
+        h.succeedWhen(()->{
+            drilling[0]|=bot.brain.activeDrill!=null;
+            h.assertTrue(drilling[0] && h.getLevel().getBlockState(pos).isAir()
+                && bot.getInventory().countItem(Items.OBSIDIAN)==1 && barrel.countItem(Items.CHARCOAL)==2,
+                "fuel drill "+drilling[0]+" charcoal "+barrel.countItem(Items.CHARCOAL)+" "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_supply_climb",timeoutTicks=600)
+    public static void supplyHarnessClimb(GameTestHelper h) throws Exception { towerChoice(h,false,true); }
+
+    private static void towerChoice(GameTestHelper h,boolean empty) throws Exception { towerChoice(h,empty,false); }
+
+    @GameTest(template="arena",batch="npc_full_fuel_climb",timeoutTicks=600)
+    public static void fullInventoryHarnessClimb(GameTestHelper h) throws Exception { towerChoice(h,false,true,true); }
+
+    private static void towerChoice(GameTestHelper h, boolean empty,boolean supply) throws Exception {
+        towerChoice(h,empty,supply,false);
+    }
+
+    private static void towerChoice(GameTestHelper h,boolean empty,boolean supply,boolean full) throws Exception {
+        var bot = harness(h,empty || supply);
         if (bot == null) return;
+        var pos=new net.minecraft.core.BlockPos(3,1,4);
+        if(supply) {
+            h.setBlock(pos,net.minecraft.world.level.block.Blocks.BARREL);
+            var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+            var named=new ItemStack(Items.CHARCOAL,2);
+            named.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Reserved"));
+            barrel.setItem(0,named);
+            barrel.setItem(1,new ItemStack(Items.CHARCOAL,4));
+            command(h,"npc supply "+bot.record.name+" set "+h.absolutePos(pos).toShortString().replace(",","")+" minecraft:charcoal");
+        }
         for (int y=1; y<=4; y++) for (int z=3; z<=7; z++)
             h.setBlock(5,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
         var goal = h.absolutePos(new net.minecraft.core.BlockPos(5,5,5));
         bot.getInventory().add(new ItemStack(Items.DIRT,16));
+        if(full) {
+            var inv=bot.getInventory();
+            for(int i=0;i<35;i++) if(inv.getItem(i).isEmpty()) inv.setItem(i,new ItemStack(Items.OAK_SAPLING,64));
+            var named=new ItemStack(Items.BIRCH_SAPLING,3);
+            named.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Keep"));
+            inv.setItem(35,named);
+            h.assertTrue(inv.getFreeSlot()<0,"inventory must start full");
+        }
         boolean[] used = {false};
         h.runAfterDelay(8, () -> bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(goal)));
         h.succeedWhen(() -> {
             used[0] |= bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.GRAPPLING;
             int left = bot.getInventory().countItem(Items.DIRT);
+            if(full) h.assertTrue(bot.getInventory().countItem(Items.BIRCH_SAPLING)==3 &&
+                Packs.contents(bot).stream().filter(s->s.is(Items.OAK_SAPLING)).mapToInt(ItemStack::getCount).sum()==64,
+                "expected one plain stack in harness "+Packs.contents(bot));
+            if(supply) {
+                var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+                h.assertTrue(barrel.getItem(0).getCount()==2 && barrel.getItem(1).getCount()==3
+                    && bot.getInventory().countItem(Items.CHARCOAL)==0,"harness supply "+barrel.countItem(Items.CHARCOAL)+" "+bot.brain.debugAction());
+            }
             h.assertTrue(bot.onGround() && bot.getY()>=goal.getY() && bot.position().distanceTo(
                 net.minecraft.world.phys.Vec3.atBottomCenterOf(goal))<1.2 && (empty ? left<16 : used[0] && left==16),
                 "tower choice "+bot.blockPosition().subtract(goal)+" dirt "+left+" used "+used[0]);
@@ -2950,7 +5483,56 @@ public final class IntegrationTests {
         crossing(h, true, Landing.MAGMA);
     }
 
-    private enum Landing { SAFE, MAGMA, COIL }
+    @GameTest(template="arena",batch="npc_jet_spare",timeoutTicks=700)
+    public static void launchWithSpare(GameTestHelper h) throws Exception { crossing(h,false,Landing.SPARE); }
+
+    @GameTest(template="arena",batch="npc_jet_packed",timeoutTicks=700)
+    public static void launchFromPack(GameTestHelper h) throws Exception { crossing(h,false,Landing.PACKED); }
+
+    @GameTest(template="arena",batch="npc_jet_locked",timeoutTicks=300)
+    public static void refuseBoundFlight(GameTestHelper h) throws Exception { crossing(h,false,Landing.BOUND); }
+
+    @GameTest(template="arena",batch="npc_jet_back",timeoutTicks=700)
+    public static void flyArmored(GameTestHelper h) throws Exception { crossing(h,false,Landing.ARMORED); }
+
+    @GameTest(template="arena",batch="npc_jet_occupied",timeoutTicks=300)
+    public static void keepOccupiedBack(GameTestHelper h) throws Exception { crossing(h,false,Landing.OCCUPIED); }
+
+    @GameTest(template="arena",batch="npc_jet_harness",timeoutTicks=700)
+    public static void flyWithHarness(GameTestHelper h) throws Exception { crossing(h,false,Landing.HARNESS); }
+
+    @GameTest(template="arena",batch="npc_jet_return",timeoutTicks=1400)
+    public static void returnWithSpare(GameTestHelper h) throws Exception { crossing(h,false,Landing.RETURN); }
+
+    @GameTest(template="arena",batch="npc_jet_back_locked",timeoutTicks=300)
+    public static void keepBoundBackJetpack(GameTestHelper h) throws Exception { crossing(h,false,Landing.LOCKED); }
+
+    @GameTest(template="arena",batch="npc_jet_lost_pad",timeoutTicks=900)
+    public static void jetLostPad(GameTestHelper h) throws Exception { crossing(h,false,Landing.LOST_PAD); }
+
+    @GameTest(template="arena",batch="npc_jet_new_wall",timeoutTicks=900)
+    public static void jetNewWall(GameTestHelper h) throws Exception { crossing(h,false,Landing.NEW_WALL); }
+
+    // Short pulses can miss every 20-tick air debit. Observe FlightLib directly on each leg.
+    private static java.util.function.BooleanSupplier thrustMonitor(net.minecraft.world.entity.LivingEntity bot) throws Exception {
+        var key = Class.forName("com.possible_triangle.flightlib.api.FlightKey");
+        var up = key.getField("UP").get(null);
+        var pressed = key.getMethod("isPressed", net.minecraft.world.entity.LivingEntity.class);
+        return new java.util.function.BooleanSupplier() {
+            boolean seen;
+            public boolean getAsBoolean() {
+                try {
+                    return seen |= !bot.onGround() && (boolean)pressed.invoke(up, bot);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        };
+    }
+
+    private static boolean validReserve(int air) { return air > 0 && air <= 600; }
+
+    private enum Landing { LOST_PAD, NEW_WALL, SAFE, MAGMA, COIL, SPARE, PACKED, BOUND, ARMORED, OCCUPIED, HARNESS, RETURN, LOCKED }
 
     @GameTest(template = "arena", batch = "npc_flight_coil", timeoutTicks = 300)
     public static void refuseElectrifiedLanding(GameTestHelper h) throws Exception {
@@ -2974,7 +5556,37 @@ public final class IntegrationTests {
         pack.set(air, 1);
         bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, pack);
         h.assertTrue(!bot.jetpacks.ready(bot, 35), "would launch with empty reserve");
-        pack.set(air, 600);
+        boolean harness=landing==Landing.RETURN || landing==Landing.LOCKED || landing==Landing.HARNESS;
+        boolean armored=harness || landing==Landing.ARMORED || landing==Landing.OCCUPIED;
+        boolean reserve=armored || landing==Landing.SPARE || landing==Landing.PACKED || landing==Landing.BOUND;
+        if (reserve) {
+            bot.record.autoEquip=true;
+            if (armored) bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,harness
+                ? stack("adventurers_harness:diamond_harness") : new ItemStack(Items.IRON_CHESTPLATE));
+            if (landing==Landing.PACKED) bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,ItemStack.EMPTY);
+            if (landing==Landing.BOUND) pack.enchant(h.getLevel().registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+                .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.BINDING_CURSE),1);
+            var spare=stack("create_jetpack:netherite_jetpack");
+            spare.set(air,600);
+            bot.getInventory().add(stack("sophisticatedbackpacks:backpack"));
+            bot.getInventory().add(spare);
+            h.assertTrue(Packs.stow(bot,s->s.is(stack("create_jetpack:netherite_jetpack").getItem()))==1,"packed jetpack");
+            if (landing==Landing.LOCKED || landing==Landing.RETURN) {
+                if (landing==Landing.LOCKED) pack.enchant(h.getLevel().registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+                    .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.BINDING_CURSE),1);
+                else pack.set(air,600);
+                var back=Wearables.slots(bot).stream().filter(s->s.name().equals("back") && s.get().isEmpty() && s.fits(pack)).findFirst().orElseThrow();
+                back.set(pack);
+            }
+            if (landing==Landing.OCCUPIED) {
+                for (var slot:Wearables.slots(bot)) if (slot.name().equals("back") && slot.get().isEmpty()) {
+                    var occupied=stack("create:copper_backtank");
+                    occupied.set(air,0);
+                    h.assertTrue(slot.fits(occupied),"backtank fit");
+                    slot.set(occupied);
+                }
+            }
+        } else pack.set(air, 600);
         var destination = h.absolutePos(new net.minecraft.core.BlockPos(14,7,6));
         setHover(bot, hover);
         if (landing == Landing.COIL) h.setBlock(14,6,8,
@@ -2982,10 +5594,55 @@ public final class IntegrationTests {
                     .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.FACING, net.minecraft.core.Direction.DOWN));
         if (landing == Landing.MAGMA) h.setBlock(14,6,6,net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
         bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(destination));
-        if (landing != Landing.SAFE) {
+        if (landing==Landing.LOST_PAD || landing==Landing.NEW_WALL) {
+            var start=bot.blockPosition();
+            boolean[] changed={false};
+            h.succeedWhen(()->{
+                if (!changed[0] && !bot.onGround() && bot.getX()>start.getX()+4.5) {
+                    changed[0]=true;
+                    if (landing==Landing.LOST_PAD) h.setBlock(14,6,6,net.minecraft.world.level.block.Blocks.MAGMA_BLOCK);
+                    else for (int y=9;y<=15;y++) h.setBlock(11,y,6,net.minecraft.world.level.block.Blocks.BEDROCK);
+                }
+                h.assertTrue(changed[0] && bot.onGround() && bot.blockPosition().closerThan(start,1.5)
+                    && bot.getHealth()==bot.getMaxHealth() && bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY,
+                    "return "+landing+" changed="+changed[0]+" "+bot.position()+" hp="+bot.getHealth()+" "+bot.brain.debugAction());
+                NpcGameTests.done(bot);
+            });
+            return;
+        }
+        var thrust=thrustMonitor(bot);
+        if (landing==Landing.RETURN) {
+            var returning=thrustMonitor(bot);
+            var home=h.absolutePos(new net.minecraft.core.BlockPos(3,1,6));
+            var back=Wearables.slots(bot).stream().filter(s->s.name().equals("back") && s.get().is(pack.getItem())).findFirst().orElseThrow();
+            h.startSequence().thenWaitUntil(()->h.assertTrue(thrust.getAsBoolean() && bot.onGround() && bot.blockPosition().equals(destination)
+                && bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY && validReserve(back.get().getOrDefault(air,0)),
+                "outbound "+bot.position()+" "+bot.brain.debugAction())).thenExecute(()->{
+                    var low=back.get().copy();
+                    low.set(air,1);
+                    back.set(low);
+                    h.assertTrue(!bot.jetpacks.ready(bot,35),"low reserve");
+                    bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(home));
+                }).thenWaitUntil(()->h.assertTrue(returning.getAsBoolean() && bot.onGround() && bot.blockPosition().equals(home)
+                    && bot.record.order.type==dev.autisnautics.npc.ai.Order.Type.STAY
+                    && bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(stack("adventurers_harness:diamond_harness").getItem())
+                    && back.get().is(stack("create_jetpack:netherite_jetpack").getItem()) && validReserve(back.get().getOrDefault(air,0))
+                    && bot.getInventory().items.stream().filter(s->s.is(pack.getItem()) && s.getOrDefault(air,0)==1).count()==1
+                    && Packs.contents(bot).isEmpty(),"return "+bot.position()+" "+back.get()+" air="+back.get().get(air)+" old="+pack.getItem()+" inv="+bot.getInventory().items.stream().filter(s->!s.isEmpty()).map(s->s.toString()+":"+s.get(air)).toList()+" "+Packs.contents(bot)+" "+bot.brain.debugAction()))
+                .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
+        if (landing != Landing.SAFE && landing!=Landing.SPARE && landing!=Landing.PACKED && landing!=Landing.ARMORED && landing!=Landing.HARNESS) {
             h.onEachTick(() -> h.assertTrue(bot.getY() < destination.getY(), "flew toward " + landing));
             h.runAtTickTime(250, () -> {
                 h.assertTrue(!bot.blockPosition().equals(destination), "landed near " + landing);
+                if (landing==Landing.LOCKED) h.assertTrue(Wearables.slots(bot).stream().anyMatch(s->s.name().equals("back")
+                    && ItemStack.matches(s.get(),pack)) && Packs.contents(bot).stream().anyMatch(s->s.getOrDefault(air,0)==600),"changed locked back");
+                if (landing==Landing.OCCUPIED) h.assertTrue(bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(Items.IRON_CHESTPLATE)
+                    && Wearables.slots(bot).stream().anyMatch(s->s.name().equals("back") && s.get().is(stack("create:copper_backtank").getItem()))
+                    && Packs.contents(bot).stream().anyMatch(s->s.getOrDefault(air,0)==600),"occupied back changed");
+                if (landing==Landing.BOUND) h.assertTrue(bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)==pack
+                    && Packs.contents(bot).stream().anyMatch(s->s.getOrDefault(air,0)==600),"changed bound gear "+bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST)+" cargo "+Packs.contents(bot));
                 NpcGameTests.done(bot);
                 h.succeed();
             });
@@ -2995,9 +5652,14 @@ public final class IntegrationTests {
         h.succeedWhen(() -> {
             var p = bot.blockPosition().subtract(h.absolutePos(net.minecraft.core.BlockPos.ZERO));
             if (p.getX() == 9 && p.getY() >= 9 && !bot.onGround()) airborne[0] = true;
-            h.assertTrue(airborne[0] && bot.onGround() && bot.blockPosition().equals(destination)
-                && bot.record.order.type == dev.autisnautics.npc.ai.Order.Type.STAY && pack.getOrDefault(air,600) < 600,
-                "flight at " + p + " airborne=" + airborne[0] + " air=" + pack.get(air) + " " + bot.brain.debugAction());
+            var chest=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+            var worn=armored ? Wearables.slots(bot).stream().filter(s->s.name().equals("back"))
+                .map(s->s.get()).filter(s->s.is(stack("create_jetpack:netherite_jetpack").getItem())).findFirst().orElse(ItemStack.EMPTY) : chest;
+            h.assertTrue(thrust.getAsBoolean() && (!armored || chest.is(landing==Landing.HARNESS ? stack("adventurers_harness:diamond_harness").getItem() : Items.IRON_CHESTPLATE)) && airborne[0] && bot.onGround() && bot.blockPosition().equals(destination)
+                && bot.record.order.type == dev.autisnautics.npc.ai.Order.Type.STAY && validReserve(worn.getOrDefault(air,0))
+                && (!reserve || worn.is(stack("create_jetpack:netherite_jetpack").getItem()) && Packs.contents(bot).isEmpty())
+                && (landing!=Landing.SPARE || bot.getInventory().items.stream().anyMatch(s->s.is(pack.getItem()) && s.getOrDefault(air,0)==1)),
+                "flight at " + p + " worn="+worn+" chest="+chest+" cargo="+Packs.contents(bot)+" airborne=" + airborne[0] + " air=" + pack.get(air) + " " + bot.brain.debugAction());
             NpcGameTests.done(bot);
         });
     }
@@ -3116,6 +5778,50 @@ public final class IntegrationTests {
                     +" legs="+bot.getItemBySlot(legs)+" clay="+inv.countItem(Items.CLAY_BALL)+" cargo="+Packs.contents(bot));
             NpcGameTests.done(bot);
         });
+    }
+
+    @GameTest(template="arena",batch="npc_dive_spare",timeoutTicks=600)
+    public static void swapSpentTank(GameTestHelper h) throws Exception { spareTank(h,false); }
+
+    @GameTest(template="arena",batch="npc_dive_bound",timeoutTicks=600)
+    public static void keepBoundTank(GameTestHelper h) throws Exception { spareTank(h,true); }
+
+    @SuppressWarnings("unchecked")
+    private static void spareTank(GameTestHelper h,boolean bound) throws Exception {
+        var mods=net.neoforged.fml.ModList.get();
+        if (!mods.isLoaded("create") || !mods.isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        NpcGameTests.pool(h,true);
+        var bot=NpcGameTests.spawn(h,10,3,3);
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(bot.blockPosition()));
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var air=(net.minecraft.core.component.DataComponentType<Integer>)Class.forName("com.simibubi.create.AllDataComponents")
+            .getField("BACKTANK_AIR").get(null);
+        var first=stack("create:copper_backtank");
+        first.set(air,1);
+        if (bound) first.enchant(h.getLevel().registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+            .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.BINDING_CURSE),1);
+        bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,first);
+        bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD,stack("create:copper_diving_helmet"));
+        var replacement=stack("create:netherite_backtank");
+        replacement.set(air,600);
+        inv.add(stack("sophisticatedbackpacks:backpack"));
+        inv.add(replacement);
+        h.assertTrue(Packs.stow(bot,s->s.is(stack("create:netherite_backtank").getItem()))==1,"packed reserve");
+        bot.record.autoEquip=true;
+        h.startSequence().thenExecuteAfter(130,()->{
+            var chest=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+            var packed=Packs.contents(bot);
+            h.assertTrue(bot.isUnderWater() && bot.isAlive(),"submerged");
+            String details=" chest "+chest+" air "+chest.getOrDefault(air,0)+" packed "+packed+" inventory "
+                +inv.items.stream().filter(s->!s.isEmpty()).toList()+" extra "+Wearables.slots(bot).stream().map(s->s.get()).filter(s->!s.isEmpty()).toList();
+            if (bound) h.assertTrue(chest.is(stack("create:copper_backtank").getItem()) && chest.getOrDefault(air,0)==0
+                && packed.size()==1 && packed.getFirst().getOrDefault(air,0)==600,"bound tank or spare changed"+details);
+            else h.assertTrue(chest.is(stack("create:netherite_backtank").getItem()) && chest.getOrDefault(air,0)>0
+                && chest.getOrDefault(air,600)<600 && packed.isEmpty()
+                && inv.items.stream().filter(s->s.is(stack("create:copper_backtank").getItem()) && s.getOrDefault(air,0)==0).count()==1,
+                "spent tank"+details);
+        }).thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
     }
 
     @GameTest(template = "arena", batch = "npc_snorkel", timeoutTicks = 1500)
@@ -3305,6 +6011,57 @@ public final class IntegrationTests {
             h.assertTrue(flying[0] && bot.onGround() && bot.getHealth()>=health && bot.blockPosition().closerThan(target,4)
                 && bot.record.order==home && (!armored || !bot.blockPosition().equals(target)) && (!armored || bot.getItemBySlot(chest).is(Items.IRON_CHESTPLATE)),
                 id+" glide="+flying[0]+" hp="+bot.getHealth()+" relative="+h.relativePos(bot.blockPosition()));
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="islands",batch="npc_ornithopter_ledge",timeoutTicks=400)
+    public static void ornithopterRescue(GameTestHelper h) { ornithopter(h,false,false); }
+
+    @GameTest(template="airspace",batch="npc_ornithopter_boost",timeoutTicks=450)
+    public static void ornithopterBoost(GameTestHelper h) { ornithopter(h,true,false); }
+
+    @GameTest(template="airspace",batch="npc_ornithopter_roof",timeoutTicks=140)
+    public static void ornithopterRoof(GameTestHelper h) { ornithopter(h,true,true); }
+
+    private static void ornithopter(GameTestHelper h,boolean boost,boolean roof) {
+        if (!net.neoforged.fml.ModList.get().isLoaded("createornithopterglider")) { h.succeed(); return; }
+        for(int x=13;x<=20;x++) for(int z=3;z<=9;z++)
+            h.setBlock(x,boost?27:9,z,net.minecraft.world.level.block.Blocks.STONE);
+        if(roof) for(int x=5;x<=12;x++) for(int z=3;z<=9;z++)
+            h.setBlock(x,35,z,net.minecraft.world.level.block.Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,15,boost?28:10,6);
+        var wing=stack("createornithopterglider:ornithopterglider");
+        bot.getInventory().add(wing.copy());
+        Wearables.equip(bot,s->s.is(wing.getItem()));
+        var chest=net.minecraft.world.entity.EquipmentSlot.CHEST;
+        h.assertTrue(bot.getItemBySlot(chest).is(wing.getItem()),"ornithopter not equipped");
+        var home=bot.blockPosition();
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.stay(home));
+        boolean[] gliding={false}, lifted={false};
+        int[] ticks={0};
+        h.runAfterDelay(5,()->{
+            bot.teleportTo(home.getX()-5.5,home.getY()+(boost?3:11),home.getZ()+0.5);
+            bot.setOnGround(false);
+            bot.setYRot(90);
+        });
+        h.succeedWhen(()->{
+            if(bot.isFallFlying() && bot.getX()<home.getX()-2) gliding[0]=true;
+            if(bot.isFallFlying()) {
+                ticks[0]++;
+                if(bot.getDeltaMovement().y>1) {
+                    if(roof || ticks[0]<38) h.fail("unsafe or premature boost");
+                    lifted[0]=true;
+                }
+            }
+            if(roof) {
+                h.assertTrue(gliding[0] && ticks[0]>=50 && !lifted[0],"waiting for covered glide");
+                NpcGameTests.done(bot);
+                return;
+            }
+            h.assertTrue(gliding[0] && lifted[0]==boost && bot.onGround() && bot.getHealth()==bot.getMaxHealth()
+                && bot.getBlockY()==home.getY() && bot.level().getBlockState(bot.blockPosition().below()).is(net.minecraft.world.level.block.Blocks.STONE)
+                && bot.getItemBySlot(chest).is(wing.getItem()),"gliding="+gliding[0]+" lifted="+lifted[0]+" ticks="+ticks[0]+" pos="+h.relativePos(bot.blockPosition())+" hp="+bot.getHealth());
             NpcGameTests.done(bot);
         });
     }
@@ -3604,6 +6361,10 @@ public final class IntegrationTests {
     }
 
     private static long gridFluid(Object part, String fluidId, boolean seed) {
+        return gridFluid(part,fluidId,seed?1000L:0L);
+    }
+
+    private static long gridFluid(Object part, String fluidId, long amount) {
         try {
             var node = Class.forName("appeng.api.parts.IPart").getMethod("getGridNode").invoke(part);
             var grid = Class.forName("appeng.api.networking.IGridNode").getMethod("getGrid").invoke(node);
@@ -3613,10 +6374,10 @@ public final class IntegrationTests {
             var key = Class.forName("appeng.api.stacks.AEFluidKey").getMethod("of",net.minecraft.world.level.material.Fluid.class).invoke(null,fluid);
             var storage = Class.forName("appeng.api.storage.MEStorage");
             var keyClass = Class.forName("appeng.api.stacks.AEKey");
-            if (seed) {
+            if (amount>0) {
                 var action = Class.forName("appeng.api.config.Actionable");
                 var source = Class.forName("appeng.api.networking.security.IActionSource");
-                return (long)storage.getMethod("insert",keyClass,long.class,action,source).invoke(inventory,key,1000L,
+                return (long)storage.getMethod("insert",keyClass,long.class,action,source).invoke(inventory,key,amount,
                     action.getField("MODULATE").get(null),source.getMethod("empty").invoke(null));
             }
             var available = storage.getMethod("getAvailableStacks").invoke(inventory);
@@ -3709,9 +6470,28 @@ public final class IntegrationTests {
         terminalGrid(h,GridTest.ACCESS);
     }
 
-    private enum GridTest { ACCESS, PAIR, HUT, BUCKETS, MILK, FILL, DRAIN, MELT, LAVA, CHOCOLATE, MIX, COMPACT, SMOKE, BLAST, MILL, FURNACE, ENCODE, FLOOR, CEILING, FACE, CABLE_INTERFACE, REVOKE, TRANSFER, CRAFT, PARTITION, PACKED_CRAFT, WIRELESS_ROUTE, SUPPLY, REQUEST, WIRELESS_REQUEST }
+    @GameTest(template="arena",batch="npc_me_partial",timeoutTicks=1800)
+    public static void meterTerminal(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.METER); }
+
+    @GameTest(template="arena",batch="npc_me_wireless_partial",timeoutTicks=1800)
+    public static void meterWireless(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.METER_WIRELESS); }
+
+    @GameTest(template="arena",batch="npc_glaze_terminal",timeoutTicks=2400)
+    public static void glazeFromTerminal(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.GLAZE); }
+
+    @GameTest(template="arena",batch="npc_glaze_wireless",timeoutTicks=2400)
+    public static void glazeFromWireless(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.GLAZE_WIRELESS); }
+
+    @GameTest(template="arena",batch="npc_grid_fuel",timeoutTicks=900)
+    public static void wirelessHarnessFuel(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.HARNESS); }
+
+    @GameTest(template="arena",batch="npc_grid_refill",timeoutTicks=1400)
+    public static void wirelessHarnessRefill(GameTestHelper h) throws Exception { terminalGrid(h,GridTest.REFILL); }
+
+    private enum GridTest { REFILL, HARNESS, GLAZE, GLAZE_WIRELESS, METER, METER_WIRELESS, ACCESS, PAIR, HUT, BUCKETS, MILK, FILL, DRAIN, MELT, LAVA, CHOCOLATE, MIX, COMPACT, SMOKE, BLAST, MILL, FURNACE, ENCODE, FLOOR, CEILING, FACE, CABLE_INTERFACE, REVOKE, TRANSFER, CRAFT, PARTITION, PACKED_CRAFT, WIRELESS_ROUTE, SUPPLY, REQUEST, WIRELESS_REQUEST }
 
     private static void terminalGrid(GameTestHelper h, GridTest test) throws Exception {
+        boolean meter=test==GridTest.METER || test==GridTest.METER_WIRELESS;
         boolean ingredient = test == GridTest.REVOKE || test == GridTest.REQUEST || test == GridTest.WIRELESS_REQUEST;
         boolean mix = test == GridTest.MIX;
         boolean lava = test == GridTest.LAVA;
@@ -3757,7 +6537,7 @@ public final class IntegrationTests {
         }
         Class.forName("appeng.api.inventories.InternalInventory").getMethod("setItemDirect", int.class, ItemStack.class)
             .invoke(inv, 0, cell);
-        if (fluid || test==GridTest.BUCKETS || test==GridTest.MILK) Class.forName("appeng.api.inventories.InternalInventory").getMethod("setItemDirect", int.class, ItemStack.class)
+        if (fluid || test==GridTest.BUCKETS || meter || test==GridTest.MILK) Class.forName("appeng.api.inventories.InternalInventory").getMethod("setItemDirect", int.class, ItemStack.class)
             .invoke(inv, 1, stack("ae2:fluid_storage_cell_1k"));
         var bot = NpcGameTests.spawn(h, 3,1,5);
         h.setBlock(bus, BuiltInRegistries.BLOCK.get(ResourceLocation.parse("ae2:cable_bus")));
@@ -3767,7 +6547,7 @@ public final class IntegrationTests {
         add.invoke(cable, stack("ae2:fluix_glass_cable").getItem(), null, bot);
         add.invoke(cable, stack(test == GridTest.CABLE_INTERFACE || test == GridTest.FACE ? "ae2:cable_interface" : "ae2:terminal").getItem(), net.minecraft.core.Direction.WEST, bot);
         add.invoke(cable, stack(test==GridTest.ACCESS ? "ae2:pattern_access_terminal" : "ae2:crafting_terminal").getItem(), net.minecraft.core.Direction.SOUTH, bot);
-        if (test==GridTest.BUCKETS || test==GridTest.MILK) {
+        if (test==GridTest.BUCKETS || meter || test==GridTest.MILK) {
             var part = cable.getClass().getMethod("getPart", net.minecraft.core.Direction.class)
                 .invoke(cable,net.minecraft.core.Direction.WEST);
             var bag = bot.getInventory();
@@ -3777,6 +6557,28 @@ public final class IntegrationTests {
             var at = h.absolutePos(bus);
             String where = " "+at.toShortString().replace(",","");
             String name = bot.record.name;
+            if (meter) {
+                boolean remote=test==GridTest.METER_WIRELESS;
+                h.setBlock(3,1,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+                h.setBlock(3,3,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+                if (remote) bag.add(wireless);
+                bag.add(new ItemStack(Items.SWEET_BERRIES,3));
+                bag.add(stack("immersiveengineering:jerrycan"));
+                String chocolateId="create:chocolate";
+                String result="create:chocolate_glazed_berries";
+                h.startSequence().thenExecuteAfter(65,()->{
+                    h.assertTrue(gridFluid(part,chocolateId,625L)==625L,"stock chocolate");
+                    String route=remote?" wireless "+link.pos().toShortString().replace(",",""):" set"+where;
+                    command(h,"npc supply "+name+route+" create:chocolate_bucket");
+                    command(h,"npc craft "+name+" "+result+" 2");
+                }).thenWaitUntil(()->h.assertTrue(bot.record.order.type==home.type && bag.countItem(stack(result).getItem())==2
+                    && bag.countItem(Items.SWEET_BERRIES)==1 && gridFluid(part,chocolateId,false)==125L
+                    && bag.countItem(Items.BUCKET)==0 && bag.countItem(stack("immersiveengineering:jerrycan").getItem())==1
+                    && (!remote || bag.countItem(stack("ae2:wireless_terminal").getItem())==1)
+                    && bot.containerMenu==bot.inventoryMenu,"meter "+gridFluid(part,chocolateId,false)+" "+bot.brain.debugAction()))
+                    .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+                return;
+            }
             if (test==GridTest.MILK) {
                 var milk = net.neoforged.neoforge.fluids.FluidUtil.getFluidContained(new ItemStack(Items.MILK_BUCKET)).orElseThrow();
                 String id = BuiltInRegistries.FLUID.getKey(milk.getFluid()).toString();
@@ -3945,6 +6747,57 @@ public final class IntegrationTests {
             .thenExecute(() -> NpcGameTests.done(bot)).thenSucceed();
             return;
         }
+        if (test==GridTest.HARNESS || test==GridTest.REFILL) {
+            boolean refill=test==GridTest.REFILL;
+            var fuel=Class.forName("com.kompot.adventurersharness.harness.HarnessFuel");
+            var total=fuel.getMethod("total",ItemStack.class);
+            var pay=fuel.getMethod("pay",ItemStack.class,int.class,net.minecraft.world.entity.player.Player.class);
+            for(int x=1;x<=9;x++) for(int z=10;z<=17;z++) {
+                h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
+                for(int y=1;y<=4;y++) h.setBlock(x,y,z,net.minecraft.world.level.block.Blocks.AIR);
+            }
+            var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+            var at=h.absolutePos(bus);
+            var bag=bot.getInventory();
+            NpcGameTests.packGear(h,bot,wireless.copy());
+            bag.add(new ItemStack(Items.COAL,3));
+            bot.brain.accept(home);
+            var start=h.absolutePos(new net.minecraft.core.BlockPos(4,1,13));
+            var ore=h.absolutePos(new net.minecraft.core.BlockPos(6,1,13));
+            h.setBlock(6,1,13,net.minecraft.world.level.block.Blocks.OBSIDIAN);
+            var back=dev.autisnautics.npc.ai.Order.stay(start);
+            boolean[] drilled={false}, spent={false};
+            h.startSequence().thenExecuteAfter(75,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,"minecraft:coal",3,home)))
+                .thenWaitUntil(()->h.assertTrue(bot.record.order==home && bag.countItem(Items.COAL)==0,"seed coal"))
+                .thenExecute(()->{
+                    command(h,"npc supply "+bot.record.name+" wireless "+link.pos().toShortString().replace(",","")+" minecraft:coal");
+                    bot.teleportTo(start.getX()+0.5,start.getY(),start.getZ()+0.5);
+                    bot.brain.accept(back);
+                    bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,stack("adventurers_harness:diamond_harness"));
+                }).thenExecuteAfter(8,()->{
+                    h.assertTrue(!bot.canInteractWithBlock(at,0) && !HarnessClimb.available(bot),"expected remote empty harness");
+                    bot.brain.accept(dev.autisnautics.npc.ai.Order.gather("minecraft:obsidian",ore,4,refill?2:1));
+                }).thenWaitUntil(()->{
+                    drilled[0]|=bot.brain.activeDrill!=null;
+                    if(refill && !spent[0] && h.getLevel().isEmptyBlock(ore) && bot.brain.activeDrill==null) {
+                        var harness=bot.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+                        try {
+                            int remaining=Math.toIntExact((long)total.invoke(null,harness));
+                            h.assertTrue(remaining>0 && (boolean)pay.invoke(null,harness,remaining,bot),"fuel depletion");
+                        } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+                        spent[0]=true;
+                        h.setBlock(6,1,15,net.minecraft.world.level.block.Blocks.OBSIDIAN);
+                    }
+                    h.assertTrue(drilled[0] && bag.countItem(Items.OBSIDIAN)==(refill?2:1) && bag.countItem(Items.COAL)==0
+                        && Packs.contents(bot).stream().anyMatch(s->s.is(wireless.getItem())) && !bot.canInteractWithBlock(at,0),
+                        "wireless drill "+drilled[0]+" "+bot.brain.debugAction()+" "+bot.position());
+                }).thenExecute(()->{
+                    bot.teleportTo(at.getX()-1.5,at.getY(),at.getZ()+0.5);
+                    bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(at,"minecraft:coal",3,home));
+                }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && bag.countItem(Items.COAL)==(refill?1:2),"wrong remaining coal "+bag.countItem(Items.COAL)))
+                .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
         if (test == GridTest.HUT) {
             for (int x=1;x<=16;x++) for (int z=9;z<=21;z++) {
                 h.setBlock(x,0,z,net.minecraft.world.level.block.Blocks.STONE);
@@ -3970,6 +6823,39 @@ public final class IntegrationTests {
                     });
                 });
             });
+            return;
+        }
+        if(test==GridTest.GLAZE || test==GridTest.GLAZE_WIRELESS) {
+            boolean remote=test==GridTest.GLAZE_WIRELESS;
+            var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+            var bag=bot.getInventory();
+            bag.clearContent();
+            if(remote) bag.add(wireless.copy());
+            bag.add(new ItemStack(Items.APPLE,3));
+            bag.add(new ItemStack(Items.HONEY_BOTTLE,3));
+            bag.add(stack("immersiveengineering:jerrycan"));
+            bot.brain.accept(home);
+            var drainPos=new net.minecraft.core.BlockPos(3,1,3);
+            h.setBlock(drainPos,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:item_drain")));
+            h.setBlock(drainPos.east(),BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(3,1,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:depot")));
+            h.setBlock(3,3,7,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("create:spout")));
+            var at=h.absolutePos(bus);
+            String bottles="minecraft:honey_bottle";
+            var result=stack("create:honeyed_apple").getItem();
+            h.startSequence().thenExecuteAfter(75,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,bottles,3,home)))
+                .thenWaitUntil(()->h.assertTrue(bot.record.order==home && bag.countItem(Items.HONEY_BOTTLE)==0,"seed honey"))
+                .thenExecute(()->{
+                    h.assertTrue(bot.record.supplies.set(h.getLevel().dimension().location(),h.absolutePos(drainPos),"create:honey_bucket"),"drain rule");
+                    String route=remote?" wireless "+link.pos().toShortString().replace(",",""):" set "+at.toShortString().replace(",","");
+                    command(h,"npc supply "+bot.record.name+route+" "+bottles);
+                    bot.brain.accept(dev.autisnautics.npc.ai.Order.craft("create:honeyed_apple",2,bot.blockPosition(),8,home));
+                }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && bag.countItem(result)==2
+                    && bag.countItem(Items.GLASS_BOTTLE)==2 && bag.countItem(Items.APPLE)==1 && bag.countItem(Items.HONEY_BOTTLE)==0
+                    && (!remote || bag.countItem(wireless.getItem())==1),"grid glaze "+bot.brain.debugAction()+" "+bag.items.stream().filter(s->!s.isEmpty()).toList()))
+                .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(at,bottles,1,home)))
+                .thenWaitUntil(()->h.assertTrue(bot.record.order==home && bag.countItem(Items.HONEY_BOTTLE)==1,"missing spare bottle"))
+                .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
             return;
         }
         if (test == GridTest.SUPPLY) {
@@ -4992,6 +7878,255 @@ public final class IntegrationTests {
             .thenWaitUntil(() -> h.assertTrue(bot.record.order==home && take.progress==1
                 && inv.countItem(item)==1 && inv.countItem(Items.BUCKET)==2,id+" drain"))
             .thenExecute(() -> NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_turtle_normal",timeoutTicks=300)
+    public static void normalTurtle(GameTestHelper h) { container(h,"computercraft:turtle_normal"); }
+
+    @GameTest(template="arena",batch="npc_turtle_advanced",timeoutTicks=300)
+    public static void advancedTurtle(GameTestHelper h) { container(h,"computercraft:turtle_advanced"); }
+
+    @GameTest(template="arena",batch="npc_turtle_swap",timeoutTicks=400)
+    public static void turtleSwap(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("computercraft")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(11,1,5);
+        var block=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("computercraft:turtle_normal"));
+        h.setBlock(p,block);
+        var bot=NpcGameTests.spawn(h,3,1,5);
+        var inv=bot.getInventory();
+        inv.add(new ItemStack(Items.DIAMOND,12));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(h.absolutePos(p),"minecraft:diamond",12,home));
+        h.startSequence().thenExecuteAfter(6,()->{
+            h.assertTrue(bot.record.order!=home,"haul ended before replacement");
+            h.setBlock(p,net.minecraft.world.level.block.Blocks.AIR);
+            h.setBlock(p,block);
+        }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.DIAMOND)==12
+            && ((net.minecraft.world.Container)h.getBlockEntity(p)).isEmpty(),"replacement received cargo"))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_keg_mead",timeoutTicks=11000)
+    public static void kegMead(GameTestHelper h) {
+        brewBase(h,"mead",Items.HONEY_BOTTLE,4,Items.GLASS_BOTTLE,Items.WHEAT,Items.WHEAT_SEEDS,Items.SWEET_BERRIES);
+    }
+
+    @GameTest(template="arena",batch="npc_keg_grog",timeoutTicks=11000)
+    public static void kegEggGrog(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        brewBase(h,"egg_grog",Items.MILK_BUCKET,1,Items.BUCKET,Items.EGG,stack("farmersdelight:cabbage").getItem(),Items.SUGAR);
+    }
+
+    @GameTest(template="arena",batch="npc_keg_ale",timeoutTicks=11000)
+    public static void kegStrongroot(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        brewBase(h,"strongroot_ale",stack("brewinandchewin:beer").getItem(),4,stack("brewinandchewin:tankard").getItem(),
+            Items.BEETROOT,Items.POTATO,Items.BROWN_MUSHROOM,stack("brewinandchewin:jerky").getItem());
+    }
+
+    @GameTest(template="arena",batch="npc_keg_chain",timeoutTicks=20000)
+    public static void kegChain(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        brewBase(h,"strongroot_ale",Items.WATER_BUCKET,1,Items.BUCKET,
+            Items.WHEAT,Items.WHEAT_SEEDS,Items.BROWN_MUSHROOM,Items.BEETROOT,Items.POTATO,
+            Items.BROWN_MUSHROOM,stack("brewinandchewin:jerky").getItem());
+    }
+
+    private static void brewBase(GameTestHelper h,String name,net.minecraft.world.item.Item base,int count,
+            net.minecraft.world.item.Item returned,net.minecraft.world.item.Item... ingredients) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(7,1,6);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("brewinandchewin:keg")));
+        var bot=NpcGameTests.spawn(h,7,1,4);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        for(var i:ingredients) inv.add(new ItemStack(i));
+        inv.add(new ItemStack(base,count));
+        var cup=stack("brewinandchewin:tankard").getItem();
+        if(returned!=cup) inv.add(new ItemStack(cup,4));
+        String id="brewinandchewin:"+name;
+        var product=stack(id).getItem();
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        h.startSequence().thenExecuteAfter(60,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(id,4,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(product)==4 && inv.countItem(cup)==0
+                && inv.countItem(base)==0 && (returned==cup || inv.countItem(returned)==count)
+                && java.util.Arrays.stream(ingredients).allMatch(i->inv.countItem(i)==0),
+                name+" output="+inv.countItem(product)+" base="+inv.countItem(base)+" empty="+inv.countItem(returned)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_keg_beer",timeoutTicks=11000)
+    public static void kegBeer(GameTestHelper h) throws Exception { brew(h,false,false); }
+
+    @GameTest(template="arena",batch="npc_keg_vodka",timeoutTicks=11000)
+    public static void kegVodka(GameTestHelper h) throws Exception { brew(h,true,false); }
+
+    @GameTest(template="arena",batch="npc_keg_prefilled",timeoutTicks=900)
+    public static void kegPrefilled(GameTestHelper h) throws Exception { brew(h,false,true); }
+
+    private static void brew(GameTestHelper h,boolean vodka,boolean prefilled) throws Exception {
+        var third=vodka?Items.POTATO:Items.BROWN_MUSHROOM;
+        String id=vodka?"brewinandchewin:vodka":"brewinandchewin:beer";
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(7,1,6);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("brewinandchewin:keg")));
+        var bot=NpcGameTests.spawn(h,7,1,4);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        for(var i:java.util.List.of(Items.WHEAT,Items.WHEAT_SEEDS,third,Items.WATER_BUCKET)) inv.add(new ItemStack(i));
+        var cup=stack("brewinandchewin:tankard").getItem();
+        inv.add(new ItemStack(cup,4));
+        var beer=stack(id).getItem();
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var be=h.getBlockEntity(p);
+        if(prefilled) {
+            var storage=be.getClass().getMethod("getInventory").invoke(be);
+            storage.getClass().getMethod("setStackInSlot",int.class,ItemStack.class).invoke(storage,4,new ItemStack(Items.WATER_BUCKET));
+            h.startSequence().thenExecuteAfter(60,()->{
+                try {
+                    var fluid=be.getClass().getMethod("getOutput").invoke(be);
+                    h.assertTrue((long)fluid.getClass().getMethod("amount").invoke(fluid)==1000,"prefill failed");
+                    storage.getClass().getMethod("setStackInSlot",int.class,ItemStack.class).invoke(storage,5,ItemStack.EMPTY);
+                } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(id,4,bot.blockPosition(),8,home));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.WATER_BUCKET)==1
+                && inv.countItem(cup)==4 && inv.countItem(Items.WHEAT)==1 && inv.countItem(beer)==0,"used occupied keg"))
+                .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+            return;
+        }
+        h.startSequence().thenExecuteAfter(60,()->bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(id,4,bot.blockPosition(),8,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(beer)==4 && inv.countItem(cup)==0
+                && inv.countItem(Items.BUCKET)==1 && inv.countItem(Items.WATER_BUCKET)==0 && inv.countItem(Items.WHEAT)==0
+                && inv.countItem(Items.WHEAT_SEEDS)==0 && inv.countItem(third)==0,
+                "beer="+inv.countItem(beer)+" cups="+inv.countItem(cup)+" buckets="+inv.countItem(Items.BUCKET)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_keg_jerky",timeoutTicks=10000)
+    public static void kegJerky(GameTestHelper h) { keg(h,false,false,false); }
+
+    @GameTest(template="arena",batch="npc_keg_busy",timeoutTicks=900)
+    public static void kegBusy(GameTestHelper h) { keg(h,true,false,false); }
+
+    @GameTest(template="arena",batch="npc_keg_cold",timeoutTicks=900)
+    public static void kegCold(GameTestHelper h) { keg(h,false,true,false); }
+
+    @GameTest(template="arena",batch="npc_keg_kippers",timeoutTicks=10000)
+    public static void kegKippers(GameTestHelper h) { keg(h,false,false,true); }
+
+    private static void keg(GameTestHelper h,boolean busy,boolean cold,boolean fish) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("brewinandchewin")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(7,2,6);
+        for(int x=6;x<=8;x++) for(int z=6;z<=8;z++) h.setBlock(x,1,z,cold?net.minecraft.world.level.block.Blocks.PACKED_ICE:net.minecraft.world.level.block.Blocks.CAMPFIRE);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("brewinandchewin:keg")));
+        var bot=NpcGameTests.spawn(h,7,1,4);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var ingredient=fish?Items.COD:Items.ROTTEN_FLESH;
+        inv.add(new ItemStack(ingredient,fish?3:4));
+        if(fish) inv.add(new ItemStack(Items.DRIED_KELP));
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        String id=fish?"brewinandchewin:kippers":"brewinandchewin:jerky";
+        var product=stack(id).getItem();
+        int portions=fish?2:3;
+        var be=h.getBlockEntity(p);
+        h.startSequence().thenExecuteAfter(60,()->{
+            try {
+                var storage=be.getClass().getMethod("getInventory").invoke(be);
+                if(busy) storage.getClass().getMethod("setStackInSlot",int.class,ItemStack.class).invoke(storage,0,new ItemStack(Items.CARROT));
+                System.out.println("NPC_KEG temperature "+be.getClass().getMethod("getTemperature").invoke(be));
+            } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            bot.brain.accept(dev.autisnautics.npc.ai.Order.craft(id,portions,bot.blockPosition(),8,home));
+        }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(product)==(busy||cold?0:portions)
+            && inv.countItem(ingredient)==(busy||cold?4:1) && inv.countItem(Items.DRIED_KELP)==0,id+" "+inv.countItem(product)+" meat "+inv.countItem(ingredient)+" "+bot.brain.debugAction()))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_disk_service",timeoutTicks=650)
+    public static void diskService(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("computercraft")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(7,1,5);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("computercraft:disk_drive")));
+        var be=h.getBlockEntity(p);
+        var drive=be.getClass().getMethod("peripheral").invoke(be);
+        var slots=(net.minecraft.world.Container)be;
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        var disk=stack("computercraft:disk");
+        disk.set(net.minecraft.core.component.DataComponents.CUSTOM_NAME,net.minecraft.network.chat.Component.literal("Island maps"));
+        inv.add(new ItemStack(Items.DIAMOND,3));
+        inv.add(disk.copy());
+        var at=h.absolutePos(p);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,null,0,home));
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==home && inv.countItem(Items.DIAMOND)==3
+            && ItemStack.matches(slots.getItem(0),disk),"non-media cargo or missing disk"))
+            .thenExecute(()->{
+                inv.add(new ItemStack(Items.MUSIC_DISC_CAT));
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,"minecraft:music_disc_cat",1,home));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && ItemStack.matches(slots.getItem(0),disk)
+                && inv.countItem(Items.MUSIC_DISC_CAT)==1,"occupied drive"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(at,"computercraft:disk",1,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && slots.isEmpty()
+                && inv.items.stream().anyMatch(s->ItemStack.matches(s,disk)),"named disk retrieval"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,"minecraft:music_disc_cat",1,home)))
+            .thenWaitUntil(()->{
+                try {
+                    h.assertTrue(bot.record.order==home && (boolean)drive.getClass().getMethod("hasAudio").invoke(drive)
+                        && inv.countItem(Items.MUSIC_DISC_CAT)==0,"audio disk");
+                } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            }).thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_printer_service",timeoutTicks=700)
+    public static void printerService(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("computercraft")) { h.succeed(); return; }
+        dryFlightArena(h,7,6);
+        var p=new net.minecraft.core.BlockPos(7,1,5);
+        h.setBlock(p,BuiltInRegistries.BLOCK.get(ResourceLocation.parse("computercraft:printer")));
+        var be=h.getBlockEntity(p);
+        var printer=be.getClass().getMethod("peripheral").invoke(be);
+        var slots=(net.minecraft.world.Container)be;
+        var page=stack("computercraft:printed_page").getItem();
+        var output=new ItemStack[1];
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        var inv=bot.getInventory();
+        inv.clearContent();
+        inv.add(new ItemStack(Items.BLACK_DYE,4));
+        inv.add(new ItemStack(Items.PAPER,9));
+        inv.add(new ItemStack(Items.DIAMOND));
+        var at=h.absolutePos(p);
+        var home=dev.autisnautics.npc.ai.Order.stay(bot.blockPosition());
+        bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,"minecraft:black_dye",3,home));
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.record.order==home && slots.countItem(Items.BLACK_DYE)==3,"ink"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.deposit(at,"minecraft:paper",6,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && slots.countItem(Items.PAPER)==6,"paper"))
+            .thenExecute(()->{
+                try {
+                    var type=printer.getClass();
+                    h.assertTrue((boolean)type.getMethod("newPage").invoke(printer),"start print");
+                    type.getMethod("setPageTitle",java.util.Optional.class).invoke(printer,java.util.Optional.of("Island delivery"));
+                    h.assertTrue((boolean)type.getMethod("endPage").invoke(printer),"finish print");
+                    output[0]=slots.getItem(7).copy();
+                    h.assertTrue(output[0].is(page),"output tray");
+                } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+                bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(at,null,0,home));
+            }).thenWaitUntil(()->h.assertTrue(bot.record.order==home && slots.countItem(page)==0
+                && inv.items.stream().anyMatch(s->ItemStack.matches(s,output[0])) && slots.countItem(Items.BLACK_DYE)==2
+                && slots.countItem(Items.PAPER)==5,"page pickup and supply retention"))
+            .thenExecute(()->bot.brain.accept(dev.autisnautics.npc.ai.Order.withdraw(at,"minecraft:paper",2,home)))
+            .thenWaitUntil(()->h.assertTrue(bot.record.order==home && slots.countItem(Items.PAPER)==3
+                && inv.countItem(Items.PAPER)==5 && inv.countItem(Items.BLACK_DYE)==1 && inv.countItem(Items.DIAMOND)==1,"paper retrieval"))
+            .thenExecute(()->NpcGameTests.done(bot)).thenSucceed();
     }
 
     private static void container(GameTestHelper h, String id) {

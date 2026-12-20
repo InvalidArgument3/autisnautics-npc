@@ -178,6 +178,38 @@ public final class Gatherer {
         return phase == Phase.COLLECT || mined > 0;
     }
 
+    /** Only material searches and player gather orders expand ores. Placement and reclamation stay exact. */
+    public static String oreFamily(String spec) {
+        if(spec.startsWith("#") || spec.contains("[")) return spec;
+        var id=ResourceLocation.tryParse(spec);
+        if(id==null) return spec;
+        var block=BuiltInRegistries.BLOCK.getOptional(id).orElse(null);
+        if(block==null) {
+            // Resource names such as diamond and raw_iron can also identify a common ore tag.
+            if(!BuiltInRegistries.ITEM.containsKey(id)) return spec;
+            String path=id.getPath().replaceFirst("^raw_","").replaceFirst("_ingot$","");
+            var key=TagKey.create(Registries.BLOCK,ResourceLocation.fromNamespaceAndPath("c","ores/"+path));
+            return BuiltInRegistries.BLOCK.getTag(key).filter(set->set.size()>0).isPresent()?"#"+key.location():spec;
+        }
+        return block.defaultBlockState().getTags().map(TagKey::location)
+            .filter(t->t.getNamespace().equals("c") && t.getPath().startsWith("ores/"))
+            .sorted().map(t->"#"+t).findFirst().orElse(spec);
+    }
+
+    static String materialSources(String specs,net.minecraft.world.item.Item wanted) {
+        return java.util.Arrays.stream(specs.split(";")).map(spec->{
+            var id=ResourceLocation.tryParse(spec);
+            if(id==null || BuiltInRegistries.BLOCK.getOptional(id).map(b->b.asItem()==wanted).orElse(true)) return spec;
+            return oreFamily(spec);
+        }).distinct().collect(java.util.stream.Collectors.joining(";"));
+    }
+
+    private Component miningName(BlockState sample) {
+        if(spec!=null && spec.startsWith("#c:ores/") && !spec.contains(";"))
+            return Component.literal(spec.substring("#c:ores/".length()).replace('_',' ')+" ore");
+        return sample.getBlock().getName();
+    }
+
     /** Parses "minecraft:oak_log", "oak_log", "#minecraft:logs", "minecraft:wheat[age=7]", or several with ';' between. */
     @Nullable
     public static Predicate<BlockState> parse(String spec) {
@@ -188,6 +220,18 @@ public final class Gatherer {
                 if (one != null) any = any == null ? one : any.or(one);
             }
             return any;
+        }
+        if(spec.contains("*")) {
+            if(!spec.matches("[a-z0-9_./:*-]{2,100}") || !spec.matches(".*[a-z0-9].*")) return null;
+            String[] pieces=spec.split("\\*",-1);
+            var glob=java.util.regex.Pattern.compile(java.util.Arrays.stream(pieces).map(java.util.regex.Pattern::quote)
+                .collect(java.util.stream.Collectors.joining(".*")));
+            var matches=new java.util.HashSet<Block>();
+            for(var block:BuiltInRegistries.BLOCK) {
+                var key=BuiltInRegistries.BLOCK.getKey(block);
+                if(!block.defaultBlockState().isAir() && glob.matcher(spec.contains(":")?key.toString():key.getPath()).matches()) matches.add(block);
+            }
+            return matches.isEmpty()?null:s->matches.contains(s.getBlock());
         }
         boolean tag = spec.startsWith("#");
         ResourceLocation id = ResourceLocation.tryParse(tag ? spec.substring(1) : RecipeBook.blockId(spec));
@@ -211,6 +255,12 @@ public final class Gatherer {
         int before = mined;
         Result r = work(o.blocks, o.pos, o.radius, BlockFinder.Mode.ORDER, () -> o.count > 0 && o.progress >= o.count);
         o.progress += mined - before;
+        // Only reopen fuel supply after collecting a completed batch on safe ground.
+        if (phase==Phase.FIND && o.progress>o.harnessCheckedAt && (o.count<=0 || o.progress<o.count)
+                && bot.onGround() && !bot.isPassenger() && !brain.cliff.working(this) && drilling==null) {
+            o.harnessCheckedAt=o.progress;
+            o.checkedHarnessSupply=false;
+        }
         switch (r) {
             case DONE -> brain.finish(Component.translatable("autisnautics_npc.msg.gather_done", o.progress, o.blocks));
             case FULL -> {
@@ -224,6 +274,17 @@ public final class Gatherer {
             case NO_TOOL -> {
                 miner.note(bot, "no suitable harvest tool");
                 BlockState hard = finder.tooHard();
+                // A dry drill cannot advertise its tools to the search. Before crafting
+                // a pickaxe, let a flying worker visit a fuel store at the dig site.
+                if(hard!=null && bot.onGround() && !bot.isPassenger() && o.pos!=null
+                        && !o.pos.closerThan(bot.blockPosition(),6) && HarnessDrill.supportsAfterRefuel(bot,hard)
+                        && dev.autisnautics.npc.compat.AirMount.available(bot)) {
+                    Order refill=bot.record.supplies.harnessSupply(bot,o,true);
+                    if(refill!=null) {
+                        brain.accept(refill);
+                        return;
+                    }
+                }
                 Block b = hard == null ? net.minecraft.world.level.block.Blocks.AIR : hard.getBlock();
                 if (o.toolAttempts >= 3 || hard == null) {
                     brain.finish(Component.translatable("autisnautics_npc.msg.no_tool", b.getName()), true);
@@ -261,7 +322,7 @@ public final class Gatherer {
         if (!blocks.equals(spec)) {
             reset();
             spec = blocks;
-            predicate = parse(blocks);
+            predicate = parse(mode==BlockFinder.Mode.ORDER ? oreFamily(blocks) : blocks);
             if (predicate != null && !forClimbing && mode != BlockFinder.Mode.SURFACE)
                 dev.autisnautics.npc.compat.Wearables.prepareMagnet(bot);
             if (predicate != null && mode == BlockFinder.Mode.MATERIAL) {
@@ -295,7 +356,7 @@ public final class Gatherer {
                 if (s == Mine.State.NO_TOOL) return Result.NO_TOOL;
                 if (s == Mine.State.EXHAUSTED) {
                     mineExhausted = true;
-                    brain.say(Component.translatable("autisnautics_npc.msg.mine_empty", mine.length(), mine.ore().getBlock().getName()));
+                    brain.say(Component.translatable("autisnautics_npc.msg.mine_empty", mine.length(), miningName(mine.ore())));
                     return Result.NONE;
                 }
                 current = mine.found();
@@ -310,7 +371,7 @@ public final class Gatherer {
                     if (mode == BlockFinder.Mode.MATERIAL && finder.hidden() != null && NpcConfig.ALLOW_BREAKING.get()) {
                         BlockState ore = finder.hidden();
                         mine.start(anchor, radius, finder.level(), ore);
-                        brain.say(Component.translatable("autisnautics_npc.msg.mine", ore.getBlock().getName(), mine.level()));
+                        brain.say(Component.translatable("autisnautics_npc.msg.mine", miningName(ore), mine.level()));
                         return Result.RUNNING;
                     }
                     return finder.tooHard() != null ? Result.NO_TOOL : Result.NONE;
@@ -325,8 +386,8 @@ public final class Gatherer {
             if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
                 if (InventoryHelper.scaffolds(bot) < need) {
-                    if (nav.hasHarness()) deferredScaffolds = need;
-                    else climbNeed = need;
+                    // Reach equipment takes effect on the next player tick.
+                    deferredScaffolds = need;
                 }
             }
         }
@@ -369,6 +430,17 @@ public final class Gatherer {
                 if (bot.onGround() && inReach(current,-0.5)) {
                     nav.stop();
                     startMining();
+                    break;
+                }
+                if (bot.onGround() && !nav.hasHarness() && Ships.at(level,current)==null
+                        && bot.getEyePosition().closerThan(Vec3.atCenterOf(current),8)
+                        && inTheWay(level,current)==null && brain.reachGrip.equip(bot)) {
+                    nav.stop();
+                    break;
+                }
+                if (deferredScaffolds>0 && !nav.hasHarness()) {
+                    climbNeed=deferredScaffolds;
+                    deferredScaffolds=0;
                     break;
                 }
                 if (!triedCliff && current.getY()-bot.getBlockY()>=4 && nav.hasHarness()
@@ -590,7 +662,12 @@ public final class Gatherer {
 
     @Nullable
     private ItemEntity nearestDrop(ServerLevel level, BlockPos around) {
-        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, AABB.ofSize(Ships.toWorld(level, Vec3.atCenterOf(around)), 13, 13, 13), e -> e.isAlive() && !e.getItem().isEmpty());
+        var center=Ships.toWorld(level,Vec3.atCenterOf(around));
+        var area=AABB.ofSize(center,13,13,13);
+        // Drops mined overhead can fall below the original search box.
+        if (center.y>bot.getY() && center.closerThan(bot.position(),16))
+            area=area.minmax(AABB.ofSize(new Vec3(center.x,bot.getY(),center.z),13,2,13));
+        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, area, e -> e.isAlive() && !e.getItem().isEmpty());
         ItemEntity best = null;
         double bd = Double.MAX_VALUE;
         for (ItemEntity e : items) {

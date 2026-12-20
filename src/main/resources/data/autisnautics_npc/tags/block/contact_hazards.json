@@ -1,0 +1,69 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "alexscaves:primal_magma",
+      "required": false
+    },
+    {
+      "id": "alexscaves:fissure_primal_magma",
+      "required": false
+    },
+    {
+      "id": "alexscaves:volcanic_core",
+      "required": false
+    },
+    {
+      "id": "alexscaves:unrefined_waste",
+      "required": false
+    },
+    {
+      "id": "nuclearcraftneohaul:solidified_corium",
+      "required": false
+    },
+    {
+      "id": "nuclearcraftneohaul:supercold_ice",
+      "required": false
+    },
+    {
+      "id": "regions_unexplored:barrel_cactus",
+      "required": false
+    },
+    {
+      "id": "regions_unexplored:dorcel",
+      "required": false
+    },
+    {
+      "id": "regions_unexplored:dusktrap",
+      "required": false
+    },
+    {
+      "id": "yungscavebiomes:prickly_peach_cactus",
+      "required": false
+    },
+    {
+      "id": "yungscavebiomes:prickly_vines",
+      "required": false
+    },
+    {
+      "id": "yungscavebiomes:prickly_vines_plant",
+      "required": false
+    },
+    {
+      "id": "deeperdarker:sculk_jaw",
+      "required": false
+    },
+    {
+      "id": "modernfoundry:punji",
+      "required": false
+    },
+    {
+      "id": "dungeonsdelight:rotbulb_crop",
+      "required": false
+    },
+    {
+      "id": "dungeonsdelight:rotbulb_plant",
+      "required": false
+    }
+  ]
+}

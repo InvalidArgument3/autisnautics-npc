@@ -28,10 +28,12 @@ final class ResourceSearch {
     private final BotPlayer bot;
     private final Navigator nav;
     private final BlockFinder leads;
-    private BlockPos destination, hop;
+    private BlockPos destination, hop, compass;
     private boolean returning, scanning;
     private int elapsed, retries, retryAt;
     private static final int SPACING = 24;
+    private static final int RINGS=(NpcConfig.MAX_RESOURCE_RADIUS+39)/40;
+    static final int MAX_POINTS=2+4*RINGS*(RINGS+1);
 
     ResourceSearch(BotPlayer bot, Navigator nav) {
         this.bot = bot;
@@ -42,13 +44,13 @@ final class ResourceSearch {
     void reset() {
         leads.reset();
         retries = retryAt = 0;
-        destination = hop = null;
+        destination = hop = compass = null;
         returning = scanning = false;
         elapsed = 0;
     }
 
     boolean allowed(Order o) {
-        return NpcConfig.EXPLORE_RADIUS.get() > 0 && o.scoutStops < 64 && !bot.isPassenger()
+        return NpcConfig.EXPLORE_RADIUS.get() > 0 && o.scoutStops < MAX_POINTS && !bot.isPassenger()
             && Ships.under(bot) == null && Ships.at(bot.level(), o.pos) == null;
     }
 
@@ -70,7 +72,8 @@ final class ResourceSearch {
                     && Protection.canUse(bot, Ships.nativeBlock(e)))
                 .stream().min(Comparator.comparingDouble(bot::distanceToSqr)).map(Entity::blockPosition).orElse(null);
         } else if (blocks != null) {
-            leads.start(blocks, o.pos, Math.min(80, radius), BlockFinder.Mode.SURFACE);
+            if(o.scoutIndex==0) compass=dev.autisnautics.npc.compat.BiomeCompass.lead(bot,item,o.pos,radius);
+            leads.start(blocks, o.pos, radius, BlockFinder.Mode.SURFACE);
             scanning = true;
         }
     }
@@ -92,26 +95,29 @@ final class ResourceSearch {
         return (returning ? "returning" : "exploring") + (destination == null ? "" : " toward " + destination.toShortString());
     }
 
-    // Clockwise square rings, starting east. Each search resumes at the next unvisited point.
-    private static BlockPos waypoint(BlockPos origin, int index, int range) {
-        // Probe one more stride along the opening corridor before turning away from its loading edge.
-        if (range >= 2 * SPACING) {
-            if (index == 1) index = 8;
-            else if (index >= 2 && index <= 8) index--;
+    // Probe the nearby corridor first. Farther out, 40-block rings keep adjacent
+    // collection areas overlapping, including the outer edge of the configured range.
+    private static BlockPos waypoint(BlockPos origin,int index,int range) {
+        if(index==0) return origin.east(Math.min(SPACING,range));
+        if(index==1 && range>=48) return origin.east(48);
+        index-=range>=48 ? 2 : 1;
+        for(int ring=1;ring<=RINGS;ring++) {
+            int distance=Math.min(range,ring*40);
+            int points=8*ring;
+            if(index<points) {
+                double angle=2*Math.PI*index/points;
+                int x=(int)Math.round(distance*Math.cos(angle));
+                int z=(int)Math.round(distance*Math.sin(angle));
+                if(x*x+z*z>range*range) {
+                    if(Math.abs(x)>Math.abs(z)) x-=Integer.signum(x);
+                    else z-=Integer.signum(z);
+                }
+                return origin.offset(x,0,z);
+            }
+            if(distance==range) break;
+            index-=points;
         }
-        int ring = 1;
-        while (index >= 8 * ring) {
-            index -= 8 * ring;
-            ring++;
-        }
-        int x = ring, z = 0;
-        if (index <= ring) z = index;
-        else if (index <= 3 * ring) { x = 2 * ring - index; z = ring; }
-        else if (index <= 5 * ring) { x = -ring; z = 4 * ring - index; }
-        else if (index <= 7 * ring) { x = index - 6 * ring; z = -ring; }
-        else z = index - 8 * ring;
-        int stride = Math.min(SPACING, range);
-        return origin.offset(x * stride, 0, z * stride);
+        return null;
     }
 
     Result tick(Order o) {
@@ -129,13 +135,17 @@ final class ResourceSearch {
         }
         int range = NpcConfig.EXPLORE_RADIUS.get();
         if (!returning && !allowed(o)) return Result.EXHAUSTED;
+        if (destination == null && compass!=null && !returning) {
+            destination=compass;
+            compass=null;
+        }
         if (destination == null) {
-            if (o.scoutIndex >= 80) return Result.EXHAUSTED;
+            if (o.scoutIndex >= MAX_POINTS) return Result.EXHAUSTED;
             BlockPos candidate = waypoint(o.pos, o.scoutIndex++, range);
-            if (candidate.distSqr(o.pos) > (double)range * range) return Result.MOVING;
+            if (candidate==null) return Result.EXHAUSTED;
             destination = candidate;
         }
-        if (++elapsed > (returning ? 1800 : 600) || !bot.level().getWorldBorder().isWithinBounds(destination)) return failed(o);
+        if (++elapsed > (returning ? 1800 : 600) + Math.max(0,range-96)*8 || !bot.level().getWorldBorder().isWithinBounds(destination)) return failed(o);
         BlockPos here = bot.blockPosition();
         if (hop == null) {
             if (nav.shortcut(destination)) return Result.MOVING;
@@ -148,9 +158,15 @@ final class ResourceSearch {
                 return Result.CHECK_SITE;
             }
             // Short, loaded hops allow the existing remote work area to move along with us.
-            double scale = Math.min(1, 13 / Math.max(1, delta.horizontalDistance()));
-            BlockPos point = BlockPos.containing(bot.getX() + delta.x * scale, bot.getY(), bot.getZ() + delta.z * scale);
-            hop = landing(returning && scale == 1 ? destination : point);
+            // A ticket boundary can leave the full hop unloaded. Advance to the
+            // loaded edge before giving up the compass bearing.
+            double distance = delta.horizontalDistance();
+            for (double stride = Math.min(13, distance); ; stride -= 4) {
+                double scale = distance == 0 ? 1 : stride / distance;
+                BlockPos point = BlockPos.containing(bot.getX() + delta.x * scale, bot.getY(), bot.getZ() + delta.z * scale);
+                hop = landing(returning && scale == 1 ? destination : point);
+                if (hop != null || stride <= 8) break;
+            }
             if (hop == null) return failed(o);
         }
         if (elapsed < retryAt) return Result.MOVING;
@@ -191,16 +207,17 @@ final class ResourceSearch {
 
     private BlockPos landing(BlockPos point) {
         var level = bot.level();
-        for (int d = 0; d <= 3; d++) {
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockPos p = point.relative(side, d);
-                if (!level.isLoaded(p) || !level.getWorldBorder().isWithinBounds(p)) continue;
-                for (int i = 0; i <= 16; i++) {
+        // Prefer nearby walkable ground over a roof directly above a blocked tile.
+        for (int i = 0; i <= 16; i++) {
+            for (int d = 0; d <= 3; d++) {
+                for (Direction side : Direction.Plane.HORIZONTAL) {
+                    BlockPos p = point.relative(side, d);
+                    if (!level.isLoaded(p) || !level.getWorldBorder().isWithinBounds(p)) continue;
                     BlockPos feet = p.above((i % 2 == 0 ? 1 : -1) * ((i + 1) / 2));
                     if (!Snapshots.isDanger(level.getBlockState(feet.below())) && level.getBlockState(feet.below()).isFaceSturdy(level, feet.below(), Direction.UP)
                         && level.isEmptyBlock(feet) && level.isEmptyBlock(feet.above())) return feet;
+                    if (d == 0) break;
                 }
-                if (d == 0) break;
             }
         }
         return null;

@@ -23,6 +23,11 @@
       "type": "patchouli:text",
       "title": "Wearing gear",
       "text": "Use $(#006680)/npc autoequip Cora true$() to fill empty slots between jobs. Give Cora a backpack and use $(#006680)/npc stow Cora$() to store goods. A fuelled Adventurer’s Harness can help her climb, grapple and launch toward reachable landings."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Block families",
+      "text": "Try $(#006680)/npc gather Cora tag minecraft:logs 32 8$() or $(#006680)/npc gather Cora wildcard *_log 32 8$(). A star matches any part of a block ID. Omit the namespace to include modded variants. Use a count to limit gathering."
     }
   ]
 }

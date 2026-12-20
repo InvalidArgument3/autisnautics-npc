@@ -50,11 +50,10 @@ import java.util.UUID;
  * selection (or to all your bots nearby if none are selected).
  */
 public class CommandStaffItem extends Item {
-    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP }
+    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP, SELECT, SUPPLY, PROTECT }
 
     private static final double RANGE = 64;
     private static final int GUARD_RADIUS = 8;
-    private static final int GATHER_RADIUS = 16;
 
     public CommandStaffItem(Properties props) {
         super(props.stacksTo(1));
@@ -98,7 +97,15 @@ public class CommandStaffItem extends Item {
         sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.group_selected", group, members.size()), true);
     }
 
-    private static Set<UUID> selection(ItemStack stack) {
+    public static void choose(ItemStack staff,UUID id,boolean on) {
+        var selected=selection(staff);
+        if(on) selected.add(id); else selected.remove(id);
+        write(staff,mode(staff),selected);
+        // An explicitly empty selection never broadcasts to nearby bots.
+        CustomData.update(DataComponents.CUSTOM_DATA,staff,t->t.putBoolean("groupSelection",true));
+    }
+
+    public static Set<UUID> selection(ItemStack stack) {
         Set<UUID> out = new HashSet<>();
         ListTag list = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getList("selected", Tag.TAG_INT_ARRAY);
         for (Tag t : list) out.add(NbtUtils.loadUUID(t));
@@ -220,6 +227,45 @@ public class CommandStaffItem extends Item {
     private void order(ServerPlayer sp, ItemStack stack, @Nullable BlockPos block, @Nullable Direction face, @Nullable LivingEntity entity) {
         BotManager m = BotManager.get();
         Mode mode = mode(stack);
+        if(mode==Mode.SELECT) {
+            dev.autisnautics.npc.network.Roster.send(sp,sp.getOffhandItem()==stack);
+            return;
+        }
+        if(mode==Mode.PROTECT) {
+            if(block==null) {
+                CustomData.update(DataComponents.CUSTOM_DATA,stack,t->t.remove("corner"));
+                sp.displayClientMessage(Component.literal("Boundary selection cancelled."),true);
+                return;
+            }
+            var data=stack.getOrDefault(DataComponents.CUSTOM_DATA,CustomData.EMPTY).copyTag();
+            String dim=sp.level().dimension().location().toString();
+            if(data.contains("corner") && dim.equals(data.getString("cornerDim")) && sp.getUUID().toString().equals(data.getString("creator"))) {
+                var a=BlockPos.of(data.getLong("corner"));
+                CustomData.update(DataComponents.CUSTOM_DATA,stack,t->t.remove("corner"));
+                if(Ships.at(sp.level(),a)!=Ships.at(sp.level(),block)) {
+                    sp.displayClientMessage(Component.literal("Pick both corners on the same craft or terrain."),true);
+                    return;
+                }
+                sp.displayClientMessage(Component.literal(m.registry.zones.edit(sp,a,block)),true);
+            } else {
+                CustomData.update(DataComponents.CUSTOM_DATA,stack,t->{
+                    t.putLong("corner",block.asLong());
+                    t.putString("cornerDim",dim);
+                    t.putString("creator",sp.getUUID().toString());
+                });
+                sp.displayClientMessage(Component.literal("First corner "+block.toShortString()+". Click the opposite corner."),true);
+            }
+            return;
+        }
+        if(mode==Mode.SUPPLY) {
+            if(block==null || selection(stack).isEmpty() || !sp.canInteractWithBlock(block,0.5) || !sp.level().mayInteract(sp,block)) {
+                sp.displayClientMessage(Component.literal("Select your NPCs, then click an inventory within reach."),true);
+                return;
+            }
+            for(var r:targets(sp,stack,m))
+                sp.sendSystemMessage(Component.literal(r.name+" "+r.supplies.toggle(sp.serverLevel(),block)));
+            return;
+        }
         if (mode == Mode.FORMATION) {
             Formation[] shapes = Formation.values();
             Formation next = shapes[(shape(stack).ordinal() + 1) % shapes.length];
@@ -267,12 +313,12 @@ public class CommandStaffItem extends Item {
                 case SIT -> Order.sit(block);
                 case ATTACK -> entity == null ? null : Order.attack(entity.getUUID(), r.order);
                 case GATHER -> block == null ? null
-                    : Order.gather(BuiltInRegistries.BLOCK.getKey(sp.level().getBlockState(block).getBlock()).toString(), block, GATHER_RADIUS, 0);
+                    : Order.gather(BuiltInRegistries.BLOCK.getKey(sp.level().getBlockState(block).getBlock()).toString(), block, NpcConfig.CRAFT_SEARCH_RADIUS.get(), 0);
                 case CRAFT -> held == null ? null
                     : Order.craft(held, 1, botPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing());
                 case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, r.order.standing());
                 case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, r.order.standing());
-                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION -> null;
+                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION, SELECT, SUPPLY, PROTECT -> null;
             };
             if (o == null) {
                 sp.displayClientMessage(Component.translatable(mode == Mode.CRAFT ? "autisnautics_npc.staff.need_item" : "autisnautics_npc.staff.need_target"), true);

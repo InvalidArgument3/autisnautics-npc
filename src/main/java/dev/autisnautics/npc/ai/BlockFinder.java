@@ -54,7 +54,7 @@ final class BlockFinder {
     private boolean running;
     private int tries;
     private BlockPos anchor = BlockPos.ZERO;
-    private int radius;
+    private int radius, fullRadius;
     private Mode mode = Mode.ORDER;
     @Nullable private Predicate<BlockState> predicate;
     @Nullable private BlockPos best;
@@ -120,7 +120,9 @@ final class BlockFinder {
         stop();
         this.predicate = predicate;
         this.anchor = anchor;
-        this.radius = radius;
+        fullRadius = radius;
+        // Most repeated gathering requests still have a match close to the anchor.
+        this.radius = radius>64 && Ships.nativeBlock(bot).closerThan(anchor,32) ? 48 : radius;
         this.mode = mode;
         tooHard = null;
         best = null;
@@ -140,9 +142,20 @@ final class BlockFinder {
         long[] skipped = skip.toLongArray();
         Arrays.sort(skipped);
         answer = null;
-        ask = thinking.dispatcher.ask((sections, chunks, last) -> new Job.Scan(thinking.snapshots.of(level).id, sections, last, thinking.snapshots.kinds(predicate),
-            anchor.getX(), anchor.getY(), anchor.getZ(), radius, from.x, from.y, from.z, thinking.snapshots.toolsOf(bot, allowDrill ? HarnessDrill.tools(bot) : java.util.List.of()).id,
-            mode.column, mode.buried, mode.natural, !NpcConfig.MINE_UNSEEN_ORE.get(), mode.toUse, skipped), a -> answer = a, false);
+        // The normal five rounds of missing sections cannot cover a 512-block search.
+        // Preload only the loaded columns and keep this larger job on the local worker.
+        // Boundaries contain player build coordinates. Keep these requests on the server.
+        java.util.List<Job.Boundary> zones=mode.toUse ? java.util.List.of() : BotManager.get().registry.zones.snapshot(bot);
+        long[] loaded=radius>64 ? Snapshots.loadedSections(level,anchor,radius,mode.column) : null;
+        ask = thinking.dispatcher.ask(new Dispatcher.Question() {
+            @Override public boolean remote() { return loaded==null && zones.isEmpty(); }
+            @Override public Job job(long[] sections,long[] chunks,boolean last) {
+                return new Job.Scan(thinking.snapshots.of(level).id, loaded==null?sections:loaded, last || loaded!=null,
+                    thinking.snapshots.kinds(predicate),anchor.getX(),anchor.getY(),anchor.getZ(),radius,
+                    from.x,from.y,from.z,thinking.snapshots.toolsOf(bot,allowDrill ? HarnessDrill.tools(bot) : java.util.List.of()).id,
+                    mode.column,mode.buried,mode.natural,!NpcConfig.MINE_UNSEEN_ORE.get(),mode.toUse,skipped,zones);
+            }
+        }, a -> answer = a, false);
     }
 
     /** True when finished. */
@@ -174,6 +187,12 @@ final class BlockFinder {
             refused.add(at);
         }
         if (found.found().length > 0 && ++tries < MAX_TRIES) {
+            ask();
+            return false;
+        }
+        if(radius<fullRadius) {
+            radius=fullRadius;
+            tries=0;
             ask();
             return false;
         }

@@ -14,7 +14,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 
-/** World-space exclusion zones for Tesla coils and Sable-mounted submarine mines.
+/** World-space exclusion zones for hot fan currents, Tesla coils and Sable-mounted submarine mines.
  * Keep the server-thread cache short lived and never load chunks to inspect a machine. */
 public final class MachineFields {
     private static final ResourceLocation ID = ResourceLocation.parse("createaddition:tesla_coil");
@@ -45,11 +45,12 @@ public final class MachineFields {
 
     private static List<AABB> scan(ServerPlayer player, boolean cache) {
         var level = player.serverLevel();
+        var fan = BuiltInRegistries.BLOCK.getOptional(ResourceLocation.parse("create:encased_fan")).orElse(null);
         var coil = BuiltInRegistries.BLOCK.getOptional(ID).orElse(null);
         var mine = BuiltInRegistries.BLOCK.getOptional(MINE).orElse(null);
         var ieCoil = BuiltInRegistries.BLOCK.getOptional(IE_COIL).orElse(null);
         var bulb = BuiltInRegistries.BLOCK.getOptional(BULB).orElse(null);
-        if (coil == null && ieCoil == null && bulb == null && mine == null) return List.of();
+        if (fan == null && coil == null && ieCoil == null && bulb == null && mine == null) return List.of();
         long now = level.getGameTime();
         int x = player.getBlockX(), z = player.getBlockZ();
         var dim = level.dimension().location();
@@ -59,13 +60,17 @@ public final class MachineFields {
         List<AABB> fields = new ArrayList<>();
         int range = coil == null ? 0 : range();
         int radius = 36 + Math.max(6, Math.min(16, range));
-        if (coil != null || ieCoil != null || bulb != null) for (int cx = (x-radius)>>4; cx <= (x+radius)>>4; cx++) {
+        if (fan != null || coil != null || ieCoil != null || bulb != null) for (int cx = (x-radius)>>4; cx <= (x+radius)>>4; cx++) {
             for (int cz = (z-radius)>>4; cz <= (z+radius)>>4; cz++) {
                 var chunk = level.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) continue;
                 for (var be : chunk.getBlockEntities().values()) {
                     var state = be.getBlockState();
                     if (be.isRemoved()) continue;
+                    if (fan != null && state.is(fan)) {
+                        FanWork.addHeatFields(be, fields);
+                        continue;
+                    }
                     // IE targets six blocks from center at full power. Alex's Caves
                     // lightning can land five blocks away with a one-block hitbox.
                     if ((bulb != null && state.is(bulb)) || (ieCoil != null && state.is(ieCoil))) {

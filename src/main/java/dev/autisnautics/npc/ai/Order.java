@@ -1,5 +1,6 @@
 package dev.autisnautics.npc.ai;
 
+import dev.autisnautics.npc.build.CreateSchematic;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -14,7 +15,7 @@ import java.util.UUID;
  * (type plus a few parameters), validated by {@link dev.autisnautics.npc.ai.BotBrain#accept}, and persisted.
  */
 public final class Order {
-    public enum Type { FOLLOW, STAY, GOTO, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, BUILD, SAY, GIVE, SIT, BREED, ENCODE, INSTALL_PATTERN, ME_FLUID, FISH }
+    public enum Type { FOLLOW, STAY, GOTO, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, BUILD, SAY, GIVE, SIT, BREED, ENCODE, INSTALL_PATTERN, ME_FLUID, FISH, BUY, SELL, BANK_IN, BANK_OUT }
 
     public final Type type;
     @Nullable public final BlockPos pos;
@@ -36,7 +37,11 @@ public final class Order {
     long meTimeout;
     boolean automatic;
     boolean supply;
+    int batchFluid;
+    final java.util.Set<String> mixerSupplies = new java.util.HashSet<>();
     final java.util.Set<String> supplyAttempts = new java.util.HashSet<>();
+    boolean checkedHarnessSupply;
+    int harnessCheckedAt;
     boolean scoutAway;
     public boolean scouting() { return type == Type.CRAFT && scoutAway && pos != null; }
     @Nullable BlockPos scoutSite;
@@ -47,6 +52,19 @@ public final class Order {
     /** BUILD: the item a fetch trip is getting right now, and how many were carried when it set out (not saved). */
     @Nullable public String fetchingItem;
     public int fetchingHave;
+    public CreateSchematic schematic;
+
+    public boolean reservedForBuild(BlockPos p) {
+        for(Order parent=this;parent!=null;parent=parent.resume)
+            if(parent.schematic!=null && parent.schematic.targets().contains(p)) return true;
+        return false;
+    }
+
+    public static Order schematic(BlockPos anchor, CreateSchematic data) {
+        Order o=build("Create",anchor,0);
+        o.schematic=data;
+        return o;
+    }
 
     private Order(Type type, @Nullable BlockPos pos, int radius, @Nullable UUID target, @Nullable String blocks, int count, @Nullable Order resume) {
         this.type = type; this.pos = pos; this.radius = radius; this.target = target; this.blocks = blocks; this.count = count; this.resume = resume;
@@ -62,6 +80,26 @@ public final class Order {
     }
     public static Order gather(String blocks, BlockPos anchor, int radius, int count) {
         return new Order(Type.GATHER, anchor.immutable(), radius, null, blocks, count, null);
+    }
+
+    String marketDimension;
+    int priceLimit;
+    public boolean banking() { return type==Type.BANK_IN || type==Type.BANK_OUT; }
+    public static Order bank(boolean deposit,BlockPos pos,String dimension,String coin,int count,Order resume) {
+        var order=new Order(deposit?Type.BANK_IN:Type.BANK_OUT,pos.immutable(),0,null,coin,count,resume);
+        order.marketDimension=dimension;
+        return order;
+    }
+
+    public static Order buy(BlockPos pos,String dimension,String item,int count,int budget,Order resume) {
+        return trade(false,pos,dimension,item,count,budget,resume);
+    }
+
+    public static Order trade(boolean selling,BlockPos pos,String dimension,String item,int count,int budget,Order resume) {
+        var order=new Order(selling?Type.SELL:Type.BUY,pos.immutable(),0,null,item,count,resume);
+        order.priceLimit=budget;
+        order.marketDimension=dimension;
+        return order;
     }
 
     public static Order fish(BlockPos pos, int count, Order resume) {
@@ -173,6 +211,9 @@ public final class Order {
             case ME_FLUID -> Component.literal("Request " + count + " mB of " + blocks + " at " + pos.toShortString());
             case INSTALL_PATTERN -> Component.literal("Install " + blocks + " at " + pos.toShortString());
             case ENCODE -> Component.literal("Encode " + blocks + " at " + pos.toShortString());
+            case BANK_IN, BANK_OUT -> Component.literal((type==Type.BANK_IN?"Depositing ":"Withdrawing ")+count+" "+blocks);
+            case SELL -> Component.literal("Selling "+count+" "+blocks+" for at least "+priceLimit+" spurs");
+            case BUY -> Component.literal("Buying "+count+" "+blocks+" for up to "+priceLimit+" spurs");
             case FISH -> Component.literal("Fishing " + progress + "/" + count);
             case BREED -> Component.literal("Breeding " + blocks);
             case CRAFT -> Component.translatable("autisnautics_npc.order.craft", Crafter.goalName(this), progress, count);
@@ -196,6 +237,11 @@ public final class Order {
         if (pos != null) t.putLong("pos", pos.asLong());
         if (radius != 0) t.putInt("radius", radius);
         if (target != null) t.putUUID("target", target);
+        if(banking()) t.putString("marketDimension",marketDimension);
+        if(type==Type.BUY || type==Type.SELL) {
+            t.putString("marketDimension",marketDimension);
+            t.putInt(type==Type.BUY?"maxSpurs":"minSpurs",priceLimit);
+        }
         if (blocks != null) t.putString("blocks", blocks);
         if (count != 0) t.putInt("count", count);
         if (initialStock >= 0) t.putInt("initialStock", initialStock);
@@ -211,6 +257,12 @@ public final class Order {
         if (handheld) t.putBoolean("handheld", true);
         if (automatic) t.putBoolean("automatic", true);
         if (supply) t.putBoolean("supply", true);
+        if (supply && batchFluid>0) t.putInt("batchFluid",batchFluid);
+        if (!mixerSupplies.isEmpty()) {
+            var supplies = new net.minecraft.nbt.ListTag();
+            for (String id : mixerSupplies) supplies.add(net.minecraft.nbt.StringTag.valueOf(id));
+            t.put("mixerSupplies",supplies);
+        }
         if (!supplyAttempts.isEmpty()) {
             var attempted = new net.minecraft.nbt.ListTag();
             for (String id : supplyAttempts) attempted.add(net.minecraft.nbt.StringTag.valueOf(id));
@@ -223,6 +275,14 @@ public final class Order {
         if (toolAttempts > 0) t.putInt("toolAttempts", toolAttempts);
         if (progress != 0) t.putInt("progress", progress);
         if (!placed.isEmpty()) t.putLongArray("placed", placed.stream().mapToLong(BlockPos::asLong).toArray());
+        if (schematic!=null) {
+            t.put("schematic",schematic.save());
+            if(fetchingItem!=null) {
+                t.putString("fetching",fetchingItem);
+                t.putInt("fetchingHave",fetchingHave);
+            }
+            t.putString("unavailable",String.join(",",gaveUp));
+        }
         if (resume != null) t.put("resume", resume.save());
         return t;
     }
@@ -242,6 +302,14 @@ public final class Order {
         Order o = new Order(type, pos, t.getInt("radius"), t.hasUUID("target") ? t.getUUID("target") : null,
             t.contains("blocks") ? t.getString("blocks") : null, t.getInt("count"),
             t.contains("resume") ? load(t.getCompound("resume")) : null);
+        if(type==Type.BUILD && t.contains("schematic")) {
+            o.schematic=CreateSchematic.load(t.getCompound("schematic"));
+            if(t.contains("fetching")) {
+                o.fetchingItem=t.getString("fetching");
+                o.fetchingHave=t.getInt("fetchingHave");
+            }
+            if(!t.getString("unavailable").isBlank()) o.gaveUp.addAll(List.of(t.getString("unavailable").split(",")));
+        }
         if (t.contains("initialStock")) o.initialStock = t.getInt("initialStock");
         o.meCraft = type == Type.WITHDRAW && o.blocks != null && o.count > 0 && t.getBoolean("meCraft");
         o.meSubmitted = o.meCraft && t.getBoolean("meSubmitted");
@@ -258,15 +326,27 @@ public final class Order {
         o.ender = (type==Type.DEPOSIT || type==Type.WITHDRAW) && t.getBoolean("ender");
         o.automatic = type == Type.DEPOSIT && t.getBoolean("automatic");
         o.supply = type == Type.WITHDRAW && t.getBoolean("supply");
+        if (o.supply) o.batchFluid=t.getInt("batchFluid");
         for (var id : t.getList("supplyAttempts", net.minecraft.nbt.Tag.TAG_STRING)) o.supplyAttempts.add(id.getAsString());
         o.scoutAway = (type == Type.CRAFT || type == Type.BUILD || type == Type.BREED) && t.getBoolean("scoutAway");
-        o.scoutStops = Math.clamp(t.getInt("scoutStops"), 0, 64);
-        o.scoutIndex = Math.clamp(t.getInt("scoutIndex"), 0, 80);
+        o.scoutStops = Math.clamp(t.getInt("scoutStops"), 0, ResourceSearch.MAX_POINTS);
+        if (t.contains("mixerBucket")) o.mixerSupplies.add(t.getString("mixerBucket"));
+        for (var id : t.getList("mixerSupplies",net.minecraft.nbt.Tag.TAG_STRING)) o.mixerSupplies.add(id.getAsString());
+        o.scoutIndex = Math.clamp(t.getInt("scoutIndex"), 0, ResourceSearch.MAX_POINTS);
         if (type == Type.CRAFT && t.contains("scoutSite")) {
             BlockPos site = BlockPos.of(t.getLong("scoutSite"));
             if (site.distSqr(pos) <= 140 * 140) o.scoutSite = site;
         }
         o.toolAttempts = t.getInt("toolAttempts");
+        if(type==Type.BUY || type==Type.SELL) {
+            o.priceLimit=t.getInt(type==Type.BUY?"maxSpurs":"minSpurs");
+            if(o.blocks==null || o.count<1 || o.priceLimit<1 || !t.contains("marketDimension")) return follow();
+            o.marketDimension=t.getString("marketDimension");
+        }
+        if(o.banking()) {
+            if(o.blocks==null || o.count<1 || o.count>64 || !t.contains("marketDimension")) return follow();
+            o.marketDimension=t.getString("marketDimension");
+        }
         o.progress = t.getInt("progress");
         for (long p : t.getLongArray("placed")) o.placed.add(BlockPos.of(p));
         return o;

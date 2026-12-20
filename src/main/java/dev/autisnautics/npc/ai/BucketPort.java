@@ -16,7 +16,7 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction;
 final class BucketPort {
     static boolean supports(ResourceLocation id) {
         return switch (id.toString()) {
-            case "create:portable_fluid_interface", "create:fluid_tank", "cookingforblockheads:milk_jar", "cookingforblockheads:cow_jar",
+            case "create:item_drain", "create:portable_fluid_interface", "create:fluid_tank", "cookingforblockheads:milk_jar", "cookingforblockheads:cow_jar",
                  "ae2:sky_stone_tank",
                  "create_connected:fluid_vessel",
                  "railways:fuel_tank",
@@ -34,6 +34,8 @@ final class BucketPort {
     static IFluidHandler accessibleTank(BotPlayer bot,net.minecraft.core.BlockPos pos) {
         if (bot.level().getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity container
                 && !container.canOpen(bot)) return null;
+        if(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(bot.level().getBlockState(pos).getBlock()).toString().equals("create:item_drain"))
+            return bot.level().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,pos,net.minecraft.core.Direction.DOWN);
         return bot.level().getCapability(net.neoforged.neoforge.capabilities.Capabilities.FluidHandler.BLOCK,
             pos,StoragePort.side(bot,pos));
     }
@@ -48,6 +50,43 @@ final class BucketPort {
             if (deposit ? !filter.test(sample) || accepted(tank,sample).isEmpty()
                     : !sample.is(Items.BUCKET) || offered(tank,filter).isEmpty()) continue;
             if (Packs.retrieve(bot,sample,1)==1) return carried(bot,tank,filter,deposit);
+        }
+        return 0;
+    }
+
+    // Only a machine recipe can substitute a measured draw for a missing bucket.
+    static int drawBatch(BotPlayer bot, Order order, Predicate<ItemStack> filter) {
+        var level=bot.serverLevel();
+        var pos=order.pos;
+        if (order.resume==null || order.resume.type!=Order.Type.CRAFT || order.batchFluid<=0
+                || order.batchFluid>FluidType.BUCKET_VOLUME || !bot.canInteractWithBlock(pos,0)
+                || !level.mayInteract(bot,pos) || !level.getWorldBorder().isWithinBounds(pos)
+                || !supports(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()))) return 0;
+        var tank=accessibleTank(bot,pos);
+        if (tank==null) return 0;
+        var inv=bot.getInventory();
+        for (int t=0;t<tank.getTanks();t++) {
+            var stock=tank.getFluidInTank(t);
+            if (stock.isEmpty()) continue;
+            var full=stock.copyWithAmount(FluidType.BUCKET_VOLUME);
+            var bucket=FluidUtil.getFilledBucket(full);
+            if (bucket.isEmpty() || !filter.test(bucket)
+                    || !FluidStack.matches(full,FluidUtil.getFluidContained(bucket.copy()).orElse(FluidStack.EMPTY))) continue;
+            for (int i=0;i<inv.items.size();i++) {
+                var stack=inv.getItem(i);
+                if (!CreateProcessing.jerrycan(stack)) continue;
+                var can=FluidUtil.getFluidHandler(stack).orElse(null);
+                if (can==null) continue;
+                var held=can.drain(full,FluidAction.SIMULATE);
+                int missing=order.batchFluid-held.getAmount();
+                if (missing<=0) continue;
+                var draw=stock.copyWithAmount(missing);
+                if (!FluidStack.matches(draw,FluidUtil.tryFluidTransfer(can,tank,draw,false))) continue;
+                var moved=FluidUtil.tryFluidTransfer(can,tank,draw,true);
+                inv.setItem(i,can.getContainer());
+                inv.setChanged();
+                return moved.getAmount();
+            }
         }
         return 0;
     }

@@ -120,6 +120,41 @@ public final class MeTerminals {
         });
     }
 
+    /** Use the active terminal's powered extraction for a recipe-sized jerrycan refill. */
+    public static int drawBatch(BotPlayer bot,ItemStack filled,int batch) {
+        return Compat.attempt("AE2 metered fluid withdrawal",0,() -> {
+            var m=bot.containerMenu;
+            if (!connected(bot) || !m.getCarried().isEmpty() || !bucket(filled) || batch<=0 || batch>1000) return 0;
+            var fluid=FluidUtil.getFluidContained(filled.copy()).orElseThrow();
+            var key=Class.forName("appeng.api.stacks.AEFluidKey").getMethod("of",FluidStack.class).invoke(null,fluid);
+            var power=energy.get(m);
+            var store=storage.get(m);
+            var actor=source.invoke(m);
+            var inv=bot.getInventory();
+            for (int i=0;i<inv.items.size();i++) {
+                var stack=inv.getItem(i);
+                if (stack.getCount()!=1 || !net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem())
+                        .toString().equals("immersiveengineering:jerrycan")) continue;
+                var trial=FluidUtil.getFluidHandler(stack.copy()).orElse(null);
+                if (trial==null) continue;
+                var action=net.neoforged.neoforge.fluids.capability.IFluidHandler.FluidAction.EXECUTE;
+                int missing=batch-FluidUtil.getFluidContained(stack.copy()).orElse(FluidStack.EMPTY).getAmount();
+                if (missing<=0 || trial.fill(fluid.copyWithAmount(missing),action)!=missing) continue;
+                if ((long)previewExtract.invoke(null,power,store,key,(long)missing,actor,simulate)!=missing) continue;
+                int moved=(int)(long)extract.invoke(null,power,store,key,(long)missing,actor);
+                if (moved<=0) return 0;
+                if (moved!=missing) {
+                    trial=FluidUtil.getFluidHandler(stack.copy()).orElseThrow();
+                    trial.fill(fluid.copyWithAmount(moved),action);
+                }
+                inv.setItem(i,trial.getContainer());
+                inv.setChanged();
+                return moved;
+            }
+            return 0;
+        });
+    }
+
     public static boolean bucket(ItemStack filled) {
         if (filled.isEmpty() || filled.getMaxStackSize()!=1) return false;
         var fluid = FluidUtil.getFluidContained(filled.copy()).orElse(FluidStack.EMPTY);

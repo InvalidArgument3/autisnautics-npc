@@ -26,7 +26,7 @@ public sealed interface Answer {
     record Found(long[] found, int tooHard, int hidden, int level) implements Answer {}
 
     /** @param counts by kind */
-    record Counted(int[] counts) implements Answer {}
+    record Counted(int[] counts,int[] nearestSquared) implements Answer {}
 
     /** The worker failed, or somebody else's answer is wrong. */
     record Broken(String why) implements Answer {}

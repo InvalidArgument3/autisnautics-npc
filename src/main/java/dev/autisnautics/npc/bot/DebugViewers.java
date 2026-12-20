@@ -18,6 +18,7 @@ public final class DebugViewers {
     public void remove(UUID id) { viewers.remove(id); }
 
     private void send(ServerPlayer viewer, List<DebugPayload.Row> rows) {
+        if (!net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(viewer.connection,DebugPayload.TYPE.id())) return;
         PacketDistributor.sendToPlayer(viewer, new DebugPayload(rows));
     }
 

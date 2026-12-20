@@ -32,6 +32,12 @@ public sealed interface Job {
         }
     }
 
+    record Boundary(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {
+        boolean contains(int x,int y,int z) {
+            return x>=minX && x<=maxX && y>=minY && y<=maxY && z>=minZ && z<=maxZ;
+        }
+    }
+
     /**
      * Look for the best few blocks to mine or use.
      *
@@ -46,16 +52,24 @@ public sealed interface Job {
      * @param skip    positions not wanted, packed and sorted
      */
     record Scan(int terrain, long[] sections, boolean last, int[] kinds, int x, int y, int z, int radius, double fromX, double fromY, double fromZ, int tools,
-                boolean column, boolean buried, boolean natural, boolean seen, boolean toUse, long[] skip) implements Job {
+                boolean column, boolean buried, boolean natural, boolean seen, boolean toUse, long[] skip, java.util.List<Boundary> boundaries) implements Job {
+        public Scan(int terrain,long[] sections,boolean last,int[] kinds,int x,int y,int z,int radius,double fromX,double fromY,double fromZ,int tools,
+                    boolean column,boolean buried,boolean natural,boolean seen,boolean toUse,long[] skip) {
+            this(terrain,sections,last,kinds,x,y,z,radius,fromX,fromY,fromZ,tools,column,buried,natural,seen,toUse,skip,java.util.List.of());
+        }
+        boolean protectedAt(int x,int y,int z) {
+            for(var box:boundaries) if(box.contains(x,y,z)) return true;
+            return false;
+        }
         @Override public Scan with(long[] sections, boolean last) {
-            return new Scan(terrain, sections, last, kinds, x, y, z, radius, fromX, fromY, fromZ, tools, column, buried, natural, seen, toUse, skip);
+            return new Scan(terrain, sections, last, kinds, x, y, z, radius, fromX, fromY, fromZ, tools, column, buried, natural, seen, toUse, skip,boundaries);
         }
     }
 
     /** Count the blocks of each kind in whole sections. */
-    record Count(int terrain, long[] sections, boolean last) implements Job {
+    record Count(int terrain, long[] sections, boolean last,int x,int y,int z,int radius) implements Job {
         @Override public Count with(long[] sections, boolean last) {
-            return new Count(terrain, sections, last);
+            return new Count(terrain, sections, last,x,y,z,radius);
         }
     }
 

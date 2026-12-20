@@ -63,6 +63,10 @@ public record BotActionPayload(UUID botId, Action action) implements CustomPacke
                 if (bot.isPassenger()) bot.stopRiding();
                 if (bot.isSleeping()) bot.stopSleeping();
                 bot.teleportTo(spot.x, spot.y, spot.z);
+                dev.autisnautics.npc.compat.Ships.landed(bot,dev.autisnautics.npc.compat.Ships.under(player));
+                bot.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+                bot.fallDistance=0;
+                manager.areas.release(bot.record);
                 bot.brain.accept(Order.follow());
             }
             case DISMISS -> {

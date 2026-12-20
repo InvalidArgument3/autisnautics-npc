@@ -43,7 +43,7 @@ public final class OrderReader {
     }
 
     private static final int MAX_COUNT = 2304;
-    private static final int MAX_RADIUS = 48;
+    private static final int MAX_GUARD_RADIUS = 48;
     private static final int MAX_DISTANCE = 128;
     private static final int ATTACK_RANGE = 32;
     private static final int SAY_MAX = 200;
@@ -126,15 +126,15 @@ public final class OrderReader {
     }
 
     @Nullable
-    private static Integer radius(JsonObject json, int fallback, String[] errOut) {
+    private static Integer radius(JsonObject json, int fallback, int maximum, String[] errOut) {
         if (!json.has("radius")) return fallback;
         Integer n = integer(json, "radius");
         if (n == null) {
             errOut[0] = "radius must be a whole number.";
             return null;
         }
-        if (n < 1 || n > MAX_RADIUS) {
-            errOut[0] = "radius must be between 1 and " + MAX_RADIUS + ".";
+        if (n < 1 || n > maximum) {
+            errOut[0] = "radius must be between 1 and " + maximum + ".";
             return null;
         }
         return n;
@@ -153,7 +153,7 @@ public final class OrderReader {
 
     private static Result guard(JsonObject json, BotPlayer bot) {
         String[] err = new String[1];
-        Integer r = radius(json, 4, err);
+        Integer r = radius(json, 4, MAX_GUARD_RADIUS, err);
         if (r == null) return Result.err(err[0]);
         return Result.ok(Order.guard(bot.blockPosition().immutable(), r));
     }
@@ -161,11 +161,12 @@ public final class OrderReader {
     private static Result gather(JsonObject json, BotPlayer bot) {
         String block = string(json, "block");
         if (block == null) return Result.err(json.has("block") ? "The block must be words." : "block is missing.");
+        block=Gatherer.oreFamily(block);
         if (Gatherer.parse(block) == null) return Result.err("Unknown block: " + block + ".");
         String[] err = new String[1];
         Integer n = count(json, "count", 0, err);
         if (n == null) return Result.err(err[0]);
-        Integer r = radius(json, 16, err);
+        Integer r = radius(json, dev.autisnautics.npc.config.NpcConfig.CRAFT_SEARCH_RADIUS.get(), dev.autisnautics.npc.config.NpcConfig.MAX_RESOURCE_RADIUS, err);
         if (r == null) return Result.err(err[0]);
         return Result.ok(Order.gather(block, bot.blockPosition().immutable(), r, n));
     }

@@ -37,6 +37,10 @@ public final class ClientMod {
             DebugOverlay.clear());
     }
 
+    public static void showRoster(dev.autisnautics.npc.network.Roster roster) {
+        Minecraft.getInstance().setScreen(new RosterScreen(roster));
+    }
+
     private static void tick(ClientTickEvent.Post e) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;

@@ -162,6 +162,7 @@ public final class BotManager {
             id = UUID.randomUUID();
         } while (registry.get(id) != null || Files.exists(playerFile(id, ".dat")));
         BotRecord r = new BotRecord(id, name, owner, ownerName);
+        r.starterTicks = 1200;
         r.alwaysActive = alwaysActive;
         r.dimension = level.dimension();
         r.lastPos = BlockPos.containing(pos);
@@ -605,7 +606,10 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
         return switch (r.order.type) {
+            // A resumed stay order still has to cross chunks to return from a delivery.
+            case STAY -> r.entity != null && r.entity.brain.nav.busy();
             case FOLLOW, GOTO, GUARD, GATHER, ATTACK, BREED, FISH, CRAFT, DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID, BUILD, GIVE -> true;
             default -> false;
         };
@@ -616,6 +620,7 @@ public final class BotManager {
      * currently dormant/unloaded so execution begins as soon as its chunk is ready.
      */
     public void issueOrder(BotRecord r, Order order) {
+        r.trainingPlan=""; r.trainingHome=null; r.trainingMember=null;
         r.idleTicks = 0;
         if (r.entity != null && r.entity.isAlive()) {
             r.entity.brain.accept(order);
@@ -738,6 +743,8 @@ public final class BotManager {
         var fields = MachineFields.forRecall(owner);
         // Crouching, swimming or sleeping bots can stand up immediately after recall.
         box = box.expandTowards(0, Math.max(0,1.8-box.getYsize()),0);
+        var ship=Ships.under(owner);
+        if(ship!=null) return deckSpot(level,owner,box,ship,fields);
         BlockPos origin = owner.blockPosition();
         double cx = (box.minX + box.maxX) * 0.5;
         double cy = box.minY;
@@ -757,6 +764,31 @@ public final class BotManager {
                 }
             }
         }
+        return null;
+    }
+
+    // Search the owner's deck in plot coordinates, then validate the physical landing in the world.
+    private static @Nullable Vec3 deckSpot(ServerLevel level,ServerPlayer owner,net.minecraft.world.phys.AABB box,
+            dev.ryanhcode.sable.companion.SubLevelAccess ship,java.util.List<net.minecraft.world.phys.AABB> fields) {
+        var origin=Ships.nativeBlock(owner);
+        var body=box.move(-box.getCenter().x,-box.minY,-box.getCenter().z);
+        for(int dy:new int[]{0,-1,1,-2,2}) for(int radius:new int[]{2,1,3,4})
+            for(int x=-radius;x<=radius;x++) for(int z=-radius;z<=radius;z++) {
+                if(Math.max(Math.abs(x),Math.abs(z))!=radius) continue;
+                var floor=origin.offset(x,dy-1,z);
+                if(Ships.at(level,floor)!=ship || !level.isLoaded(floor)) continue;
+                var state=level.getBlockState(floor);
+                if(!state.isFaceSturdy(level,floor,net.minecraft.core.Direction.UP)
+                        || !state.getFluidState().isEmpty()) continue;
+                var feet=Vec3.atBottomCenterOf(floor.above());
+                var local=body.move(feet);
+                if(MachineFields.unsafeRecall(level,local,java.util.List.of()) || !level.noCollision(null,local)) continue;
+                var world=Ships.toWorld(ship,feet).add(0,0.08,0);
+                var landing=body.move(world);
+                if(landing.intersects(owner.getBoundingBox()) || MachineFields.unsafeRecall(level,landing,fields)
+                        || !level.noCollision(null,landing) || !level.getEntities(owner,landing,e->e.isAlive() && !e.isSpectator() && e instanceof net.minecraft.world.entity.LivingEntity).isEmpty()) continue;
+                return world;
+            }
         return null;
     }
 

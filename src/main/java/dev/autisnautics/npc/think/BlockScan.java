@@ -16,6 +16,7 @@ final class BlockScan {
     private Terrain terrain;
     private final long[] missing = new long[SnapshotWorld.MAX_MISSING];
     private int missingCount;
+    private boolean requestMissing;
     private long lastKey;
     private Section last;
     private final long[] best = new long[BEST];
@@ -29,6 +30,7 @@ final class BlockScan {
     Answer run(Terrain terrain, Tools tools, Job.Scan j) {
         this.terrain = terrain;
         missingCount = 0;
+        requestMissing = !j.last();
         count = 0;
         last = null;
         int tooHard = -1;
@@ -37,16 +39,23 @@ final class BlockScan {
         view = null;
         int minX = j.x() - j.radius() >> 4, maxX = j.x() + j.radius() >> 4, minZ = j.z() - j.radius() >> 4, maxZ = j.z() + j.radius() >> 4;
         int minY = (j.column() ? terrain.minY : Math.max(terrain.minY, j.y() - j.radius())) >> 4, maxY = Math.min(terrain.maxY - 1, j.y() + j.radius()) >> 4;
-        int n = 0;
-        long[] keys = new long[Math.max(0, (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1))], order = new long[keys.length];
-        for (int sx = minX; sx <= maxX; sx++) {
-            for (int sy = minY; sy <= maxY; sy++) {
-                for (int sz = minZ; sz <= maxZ; sz++) {
-                    double cx = (sx << 4) + 8 - j.fromX(), cy = (sy << 4) + 8 - j.fromY(), cz = (sz << 4) + 8 - j.fromZ();
-                    order[n] = Math.min((long) (cx * cx + cy * cy + cz * cz), (1L << 40) - 1) << 20 | n;
-                    keys[n++] = Section.key(sx, sy, sz);
-                }
-            }
+        // Wide local scans come with a complete list of loaded sections. Do not
+        // allocate or sort the rest of a 65 x 65 chunk square on each request.
+        long[] keys;
+        if (j.radius()>64 && j.last() && j.sections().length>0) {
+            keys=j.sections();
+        } else {
+            keys=new long[Math.max(0,(maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1))];
+            int index=0;
+            for(int sx=minX;sx<=maxX;sx++) for(int sy=minY;sy<=maxY;sy++) for(int sz=minZ;sz<=maxZ;sz++)
+                keys[index++]=Section.key(sx,sy,sz);
+        }
+        int n=keys.length;
+        long[] order=new long[n];
+        for(int i=0;i<n;i++) {
+            long key=keys[i];
+            double cx=(Section.x(key)<<4)+8-j.fromX(),cy=(Section.y(key)<<4)+8-j.fromY(),cz=(Section.z(key)<<4)+8-j.fromZ();
+            order[i]=Math.min((long)(cx*cx+cy*cy+cz*cz),(1L<<40)-1)<<20 | i;
         }
         Arrays.sort(order);
         long r2 = (long) j.radius() * j.radius();
@@ -74,7 +83,7 @@ final class BlockScan {
                 if (ax * ax + ay * ay + az * az > r2) continue;
                 double dx = x + 0.5 - j.fromX(), dy = y + 0.5 - j.fromY(), dz = z + 0.5 - j.fromZ();
                 double d = dx * dx + dy * dy * 2 + dz * dz; // prefer blocks at eye level over digging down
-                if (d >= limit()) continue;
+                if (d >= limit() || j.protectedAt(x,y,z)) continue;
                 int kind = cells.palette()[p];
                 if (!j.toUse() && !tools.harvests(kind)) {
                     tooHard = kind;
@@ -154,9 +163,11 @@ final class BlockScan {
             ez = j.z();
         }
         for (int up = 0; up < 24 && !kinds.is(kind(ex, ey, ez), Kinds.OPEN); up++) ey++;
-        vx = j.x() - r;
-        vz = j.z() - r;
-        vw = vd = 2 * r + 1;
+        // The visibility flood cannot travel farther than VIEW from its seed.
+        vx = Math.max(j.x()-r,ex-VIEW);
+        vz = Math.max(j.z()-r,ez-VIEW);
+        vw = Math.min(j.x()+r,ex+VIEW)-vx+1;
+        vd = Math.min(j.z()+r,ez+VIEW)-vz+1;
         vy = j.column() ? terrain.minY : Math.max(terrain.minY, j.y() - r);
         vh = Math.max(1, Math.min(terrain.maxY, Math.max(ey, Math.min(j.y() + r, ey + VIEW_UP)) + VIEW_UP) - vy);
         view = new java.util.BitSet(vw * vd * vh);
@@ -209,7 +220,7 @@ final class BlockScan {
         Section s = terrain.get(key);
         if (s == null) {
             s = Section.UNLOADED;
-            boolean asked = missingCount == missing.length;
+            boolean asked = !requestMissing || missingCount == missing.length;
             for (int i = missingCount - 1; i >= 0 && !asked; i--) asked = missing[i] == key;
             if (!asked) missing[missingCount++] = key;
         } else {

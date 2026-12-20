@@ -22,14 +22,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * Custom container menu for a BotPlayer's inventory, armor, offhand, and wearable slots.
  * Slot indices: 0..3 = armor (head..feet), 4 = offhand, 5..8 = extra wearables/blank,
- * 9..35 = main inventory, 36..44 = hotbar (36 = mainhand), 45..53 = overflow wearables (if >4).
+ * 9..35 = main inventory, 36..44 = hotbar (36 = mainhand), 45 onward = paged wearable slots.
  */
 public class BotInventoryMenu extends AbstractContainerMenu {
     private static final int BASE = 45;
@@ -52,7 +51,13 @@ public class BotInventoryMenu extends AbstractContainerMenu {
     private final UUID botUuid;
     private final Component botName;
     private final int botSlots;
-    private final String[] accessories = new String[13];
+    private final String[] accessories;
+    private int page;
+
+    public int pages() { return Math.max(1,(accessories.length-4+8)/9); }
+    public int page() { return page; }
+    public void changePage(int direction) { page=Math.floorMod(page+direction,pages()); }
+    private boolean visible(int index) { return index<BASE || (index-BASE)/9==page; }
 
     public int playerTop() { return sixth ? 149 : 131; }
     public int bagTop() { return sixth ? 65 : 47; }
@@ -92,7 +97,7 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         int wornCount = buf.readVarInt();
         boolean sixth = wornCount > 4;
         var menu = new BotInventoryMenu(id, viewer, null, entityId, uuid, name, null, sixth, wornCount);
-        for (int i=0; i<Math.min(wornCount,13); i++) menu.accessories[i]=buf.readUtf();
+        for (int i=0; i<wornCount; i++) menu.accessories[i]=buf.readUtf();
         return menu;
     }
 
@@ -101,9 +106,9 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         buf.writeUUID(bot.getUUID());
         net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, bot.getName());
         var worn=Wearables.slots(bot);
-        if (worn.size()>13) worn=fullFirst(worn);
+
         buf.writeVarInt(worn.size());
-        for (int i=0;i<Math.min(worn.size(),13);i++) buf.writeUtf(worn.get(i).name());
+        for (int i=0;i<worn.size();i++) buf.writeUtf(worn.get(i).name());
     }
 
     private BotInventoryMenu(int id, Inventory viewer, @Nullable BotPlayer bot, int entityId, UUID uuid,
@@ -119,11 +124,11 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         this.botUuid = uuid;
         this.botName = name;
         this.sixth = sixth;
-        int rows = sixth ? 6 : 5;
-        this.botSlots = rows * 9;
+        accessories = new String[Math.max(4,wornCount)];
+        this.botSlots = BASE + Math.max(0,wornCount-4);
 
-        if (worn != null && worn.size() > 13) worn = fullFirst(worn);
-        if (worn!=null) for (int i=0;i<Math.min(worn.size(),13);i++) accessories[i]=worn.get(i).name();
+
+        if (worn!=null) for (int i=0;i<worn.size();i++) accessories[i]=worn.get(i).name();
         Container view = bot != null ? new View(bot) : new SimpleContainer(BASE);
 
         for (int i = 0; i < botSlots; i++) {
@@ -195,13 +200,6 @@ public class BotInventoryMenu extends AbstractContainerMenu {
         Order.Type[] types = Order.Type.values();
         if (orderOrdinal >= 0 && orderOrdinal < types.length) return types[orderOrdinal].name();
         return "IDLE";
-    }
-
-    /** More slots than cells: those in use must be among the ones shown. */
-    private static List<Wearables.Slot> fullFirst(List<Wearables.Slot> in) {
-        List<Wearables.Slot> out = new ArrayList<>(in);
-        out.sort((a, b) -> Boolean.compare(a.get().isEmpty(), b.get().isEmpty()));
-        return out;
     }
 
     /** Menu slot index -> bot inventory index. */
@@ -279,7 +277,8 @@ public class BotInventoryMenu extends AbstractContainerMenu {
     }
 
     /** Client-side placeholder for a Curios/Accessories slot. */
-    private static final class ClientWornSlot extends Slot {
+    private final class ClientWornSlot extends Slot {
+        @Override public boolean isActive() { return visible(index); }
         ClientWornSlot(int x, int y) {
             super(new SimpleContainer(1), 0, x, y);
         }
@@ -288,7 +287,7 @@ public class BotInventoryMenu extends AbstractContainerMenu {
     }
 
     /** A slot of Curios or Accessories. */
-    private static final class WornSlot extends Slot {
+    private final class WornSlot extends Slot {
         private final Wearables.Slot worn;
 
         WornSlot(Wearables.Slot worn, int x, int y) {

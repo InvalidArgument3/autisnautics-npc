@@ -1,0 +1,169 @@
+package dev.autisnautics.npc.gametest;
+
+import dev.autisnautics.npc.NpcMod;
+import dev.autisnautics.npc.ai.Order;
+import dev.autisnautics.npc.bot.*;
+import dev.autisnautics.npc.compat.Protection;
+import dev.autisnautics.npc.item.CommandStaffItem;
+import dev.autisnautics.npc.network.Roster;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.*;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.*;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+import net.neoforged.neoforge.network.negotiation.*;
+import net.neoforged.neoforge.network.registration.*;
+import java.util.*;
+
+@PrefixGameTestTemplate(false)
+public final class IssueTests {
+    private static void floor(GameTestHelper h) {
+        for(int x=1;x<=22;x++) for(int z=1;z<=9;z++) {
+            h.setBlock(x,0,z,Blocks.STONE);
+            for(int y=1;y<=6;y++) h.setBlock(x,y,z,Blocks.AIR);
+        }
+    }
+
+    private static void click(ServerPlayer player,CommandStaffItem.Mode mode,BlockPos pos) {
+        var stack=player.getMainHandItem();
+        CommandStaffItem.setMode(stack,mode);
+        stack.getItem().useOn(new UseOnContext(player,InteractionHand.MAIN_HAND,
+            new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false)));
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_network")
+    public static void optionalChannels(GameTestHelper h) throws Exception {
+        var field=NetworkRegistry.class.getDeclaredField("PAYLOAD_REGISTRATIONS");
+        field.setAccessible(true);
+        var play=(Map<?,?>)((Map<?,?>)field.get(null)).get(net.minecraft.network.ConnectionProtocol.PLAY);
+        var channels=new ArrayList<NegotiableNetworkComponent>();
+        for(var entry:play.entrySet()) {
+            var key=(ResourceLocation)entry.getKey();
+            if(!key.getNamespace().equals(NpcMod.MODID)) continue;
+            var registration=(PayloadRegistration<?>)entry.getValue();
+            channels.add(new NegotiableNetworkComponent(key,registration.version(),registration.flow(),registration.optional()));
+        }
+        h.assertTrue(channels.size()==5,"channels "+channels);
+        h.assertTrue(NetworkComponentNegotiator.negotiate(List.of(),channels).success(),"server missing NPC channels rejected");
+        var result=NetworkComponentNegotiator.negotiate(channels,channels);
+        h.assertTrue(result.success() && result.components().size()==5,"matching channel negotiation");
+        h.succeed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_staff",timeoutTicks=1400)
+    public static void staffSearch(GameTestHelper h) {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,5);
+        var other=ChunkAndPlanningGameTests.mockOwner(h,8,1,5);
+        var manager=BotManager.get();
+        var mine=manager.hire(owner.getUUID(),"Owner","StaffOne",h.getLevel(),h.absoluteVec(new Vec3(3.5,1,4.5)),null,true);
+        var theirs=manager.hire(other.getUUID(),"Other","StaffTwo",h.getLevel(),h.absoluteVec(new Vec3(10.5,1,4.5)),null,true);
+        var bot=mine.entity;
+        var home=Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        bot.getInventory().clearContent();
+        owner.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(NpcMod.COMMAND_STAFF.get()));
+        var roster=Roster.owned(owner,false);
+        h.assertTrue(roster.bots().size()==1 && roster.bots().getFirst().id().equals(mine.id),"wrong roster");
+        var buf=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),h.getLevel().registryAccess());
+        try {
+            Roster.CODEC.encode(buf,roster);
+            h.assertTrue(Roster.CODEC.decode(buf).equals(roster),"roster codec");
+            Roster.Choose.CODEC.encode(buf,new Roster.Choose(false,mine.id,true));
+            h.assertTrue(Roster.Choose.CODEC.decode(buf).apply(owner) && !new Roster.Choose(false,theirs.id,true).apply(owner),"selection authorization");
+        } finally { buf.release(); }
+        h.assertTrue(Roster.owned(owner,false).bots().getFirst().selected(),"selection lost");
+        var barrel=new BlockPos(6,1,5);
+        h.setBlock(barrel,Blocks.BARREL);
+        var pos=h.absolutePos(barrel);
+        click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+        h.assertTrue(!mine.supplies.describe().equals("[]") && theirs.supplies.describe().equals("[]"),"supply permission");
+        h.assertTrue(BotRecord.load(mine.save()).supplies.describe().equals(mine.supplies.describe()),"mark lost on save");
+        net.minecraft.world.Container storage=h.getBlockEntity(barrel);
+        storage.setItem(0,new ItemStack(Items.DIAMOND,4));
+        var second=new BlockPos(8,1,5);
+        h.setBlock(second,Blocks.CHEST);
+        net.minecraft.world.Container reserve=h.getBlockEntity(second);
+        reserve.setItem(0,new ItemStack(Items.DIAMOND,8));
+        click(owner,CommandStaffItem.Mode.SUPPLY,h.absolutePos(second));
+        h.setBlock(4,1,3,Blocks.CRAFTING_TABLE);
+        bot.brain.accept(Order.craft("minecraft:diamond_block",1,bot.blockPosition(),8,home));
+        h.succeedWhen(()->{
+            h.assertTrue(mine.order==home && bot.getInventory().countItem(Items.DIAMOND_BLOCK)==1,"staff supply "+bot.brain.debugAction());
+            h.assertTrue(storage.getItem(0).isEmpty() && reserve.getItem(0).getCount()==3,"wrong split withdrawal");
+            click(owner,CommandStaffItem.Mode.SUPPLY,h.absolutePos(second));
+            click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+            h.assertTrue(mine.supplies.describe().equals("[]"),"failed to revoke");
+            ChunkAndPlanningGameTests.releaseOwners(owner,other);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
+    public static void protectedWildcard(GameTestHelper h) throws Exception {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,5);
+        var manager=BotManager.get();
+        var bot=manager.hire(owner.getUUID(),"Owner","ZoneWorker",h.getLevel(),h.absoluteVec(new Vec3(4.5,1,4.5)),null,true).entity;
+        owner.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(NpcMod.COMMAND_STAFF.get()));
+        var a=h.absolutePos(new BlockPos(3,1,3));
+        for(int x=1;x<=7;x++) for(int z=1;z<=7;z++) h.setBlock(x,0,z,Blocks.WHITE_WOOL);
+        h.setBlock(3,1,3,Blocks.WHITE_WOOL);
+        h.setBlock(10,1,3,Blocks.RED_WOOL);
+        h.setBlock(11,1,3,Blocks.BLUE_WOOL);
+        click(owner,CommandStaffItem.Mode.PROTECT,h.absolutePos(new BlockPos(1,0,1)));
+        click(owner,CommandStaffItem.Mode.PROTECT,h.absolutePos(new BlockPos(7,0,7)));
+        click(owner,CommandStaffItem.Mode.PROTECT,a.above().east());
+        click(owner,CommandStaffItem.Mode.PROTECT,a);
+        h.assertTrue(!Protection.canBreak(bot,a) && !Protection.canPlace(bot,a.above()) && Protection.canUse(bot,a),"terrain permissions");
+        var registries=h.getLevel().registryAccess();
+        var copy=BotRegistry.load(manager.registry.save(new net.minecraft.nbt.CompoundTag(),registries),registries);
+        h.assertTrue(copy.zones.blocked(bot,a),"zone lost on save");
+        var dispatcher=h.getLevel().getServer().getCommands().getDispatcher();
+        dispatcher.execute("npc protect 2",owner.createCommandSourceStack());
+        h.assertTrue(!Protection.canPlace(bot,owner.blockPosition().above()),"radius ignored");
+        dispatcher.execute("npc protect remove",owner.createCommandSourceStack());
+        h.assertTrue(Protection.canPlace(bot,owner.blockPosition().above()),"radius not removed");
+        dispatcher.execute("npc gather ZoneWorker wildcard minecraft:*_wool 8 2",owner.createCommandSourceStack());
+        h.succeedWhen(()->{
+            h.assertTrue(bot.getInventory().countItem(Items.RED_WOOL)==1 && bot.getInventory().countItem(Items.BLUE_WOOL)==1,
+                "wildcard "+bot.brain.debugAction());
+            h.assertTrue(h.getLevel().getBlockState(a).is(Blocks.WHITE_WOOL),"protected wool broken");
+            manager.registry.zones.edit(owner,a,null);
+            h.assertTrue(Protection.canBreak(bot,a),"zone removal");
+            ChunkAndPlanningGameTests.releaseOwners(owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_logs",timeoutTicks=1300)
+    public static void nearbyTaggedWood(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("regions_unexplored")) { h.succeed(); return; }
+        floor(h);
+        var bot=NpcGameTests.spawn(h,4,1,4);
+        bot.getInventory().clearContent();
+        bot.getInventory().add(new ItemStack(Items.IRON_AXE));
+        for(int x:new int[]{6,17,20}) {
+            var log=x==6?BuiltInRegistries.BLOCK.get(ResourceLocation.parse("regions_unexplored:maple_log")):Blocks.OAK_LOG;
+            var leaves=x==6?BuiltInRegistries.BLOCK.get(ResourceLocation.parse("regions_unexplored:maple_leaves")):Blocks.OAK_LEAVES;
+            h.setBlock(x,0,4,Blocks.GRASS_BLOCK);
+            for(int y=1;y<=4;y++) h.setBlock(x,y,4,log);
+            for(int z=3;z<=5;z++) for(int dx=-1;dx<=1;dx++)
+                h.setBlock(x+dx,5,z,leaves.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1));
+        }
+        var home=Order.stay(bot.blockPosition());
+        bot.brain.accept(Order.craft("minecraft:stick",4,bot.blockPosition(),18,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && bot.getInventory().countItem(Items.STICK)>=4,"wood "+bot.brain.debugAction());
+            h.assertTrue(java.util.stream.IntStream.rangeClosed(1,4).anyMatch(y->h.getBlockState(new BlockPos(6,y,4)).isAir()),"near maple ignored");
+            for(int x:new int[]{17,20}) for(int y=1;y<=4;y++) h.assertTrue(h.getBlockState(new BlockPos(x,y,4)).is(Blocks.OAK_LOG),"distant oak used");
+            NpcGameTests.done(bot);
+        });
+    }
+}

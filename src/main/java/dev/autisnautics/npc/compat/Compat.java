@@ -23,6 +23,8 @@ public final class Compat {
     }
 
     public static void init() {
+        if (loaded("createornithopterglider")) enable("Ornithopter", Ornithopter::init);
+        if (loaded("polymorph")) enable("Polymorph", Polymorph::init);
         if (loaded("caelus")) enable("Caelus", CaelusFlight::init);
         if (loaded("immersiveengineering")) enable("Immersive Engineering toolbox", EngineeringToolbox::init);
         if (loaded("cobblemon")) enable("Cobblemon", Cobble::init);

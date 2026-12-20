@@ -1,0 +1,33 @@
+# Building deployed Create schematics
+
+The [previous build](fullpack-schematics.sha256) passed 132 unit tests and [218 targeted checks](fullpack-schematics.md). See [earlier results](fullpack-fan-zones-history.md).
+
+The [pattern schematic build](fullpack-patterns.sha256) passed [three focused schematic tests](fullpack-patterns.md).
+
+The [coin storage build](fullpack-numismatics.sha256) passed 132 unit tests and [three storage checks](fullpack-numismatics.md).
+
+The [vendor purchase build](fullpack-vendor.sha256) passed 132 unit tests and [four purchase and storage checks](fullpack-vendor.md).
+
+The [vendor sale build](fullpack-sale.sha256) passed 132 unit tests and [five trade and storage checks](fullpack-sale.md).
+
+The [banking build](fullpack-bank.sha256) passed 132 unit tests and [six banking, trade and storage checks](fullpack-bank.md).
+
+The [turtle cargo build](fullpack-turtles.sha256) passed 132 unit tests and [ten cargo, banking and trade checks](fullpack-turtles.md).
+
+The [printer build](fullpack-printer.sha256) passed 132 unit tests and [eleven printer, cargo, banking and trade checks](fullpack-printer.md).
+
+The [disk drive build](fullpack-disks.sha256) passed 132 unit tests and [twelve disk, printer, cargo, banking and trade checks](fullpack-disks.md).
+
+The [solid keg build](fullpack-keg.sha256) passed 132 unit tests and [fifteen fermentation, disk, printer, cargo, banking and trade checks](fullpack-keg.md).
+
+The [water fermentation build](fullpack-drinks.sha256) passed 132 unit tests and [eighteen fermentation, disk, printer, cargo, banking and trade checks](fullpack-drinks.md).
+
+The [liquid fermentation build](fullpack-bases.sha256) passed 132 unit tests and [22 fermentation, disk, printer, cargo, banking and trade checks](fullpack-bases.md).
+
+The [Sable boarding build](fullpack-boarding.sha256) passed 132 unit tests and [13 headless checks](fullpack-boarding.md) covering paged accessories, mixed ores, Sable boarding, teleportation, owner filtering, recall and schematic prerequisites.
+
+The [search radius build](fullpack-radius.sha256) passed 132 unit tests and [9 headless checks](fullpack-radius.md) including a loaded target at 512 blocks and a compass-guided sand trip to the search boundary.
+
+The [staff and gathering build](fullpack-issues.sha256) passed 132 unit tests and [20 headless checks](fullpack-issues.md) covering optional networking, staff selection and supplies, protected wildcard gathering, nearby wood, ores, schematics, harnesses and exploration.
+
+The [installed build](fullpack-jar.sha256) passed 132 unit tests and [56 headless checks](fullpack-autonomous.md) covering autonomous training, trading, evolution, EVs, ability items, team optimization, mounts, travel and other NPC regressions.

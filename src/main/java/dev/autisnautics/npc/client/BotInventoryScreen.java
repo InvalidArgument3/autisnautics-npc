@@ -77,6 +77,13 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
             b -> sendAction(BotActionPayload.Action.RECALL), 0,
             Tooltip.create(Component.literal("Teleport the bot to you (Touhou Little Maid style)"))));
 
+        if(menu.pages()>1) {
+            for(int dir : new int[]{-1,1}) {
+                addRenderableWidget(Button.builder(Component.literal(dir<0?"<":">"), b -> menu.changePage(dir))
+                    .bounds(bx+(dir<0?0:52),by+56,18,18)
+                    .tooltip(Tooltip.create(Component.literal(dir<0?"Previous accessories":"Next accessories"))).build());
+            }
+        }
         updateOrderButtons();
     }
 
@@ -109,6 +116,7 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
     }
 
     private void sendAction(BotActionPayload.Action action) {
+        if(minecraft.getConnection()==null || !net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(minecraft.getConnection(),BotActionPayload.TYPE.id())) return;
         PacketDistributor.sendToServer(new BotActionPayload(this.menu.getBotUuid(), action));
     }
 
@@ -165,6 +173,7 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
 
         // Slot recesses from (0, 228) in the sheet
         for (Slot slot : this.menu.slots) {
+            if(!slot.isActive()) continue;
             g.blit(TEXTURE, x + slot.x - 1, y + slot.y - 1, 0, 228, 18, 18);
         }
     }
@@ -183,6 +192,7 @@ public class BotInventoryScreen extends AbstractContainerScreen<BotInventoryMenu
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
         g.drawString(font,font.plainSubstrByWidth(menu.getBotName().getString(),70),8,6,0xFF303030,false);
         heading(g,"Equipment",86,6,0xFF344355);
+        if(menu.pages()>1) g.drawCenteredString(font,(menu.page()+1)+"/"+menu.pages(),43,205,0xFFFFFFFF);
         heading(g,"Accessories",176,6,0xFF593962);
         heading(g,"Bot inventory",86,menu.bagTop()-11,0xFF204E60);
         heading(g,"Your inventory",86,inventoryLabelY,0xFF305438);

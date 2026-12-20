@@ -30,18 +30,29 @@ public final class Protection {
     }
 
     public static boolean active() {
-        return rules != null;
+        var m=dev.autisnautics.npc.bot.BotManager.getOrNull();
+        return rules!=null || m!=null && !m.registry.zones.empty();
+    }
+
+    public static boolean protectedTerrain(BotPlayer bot, BlockPos pos) {
+        var m=dev.autisnautics.npc.bot.BotManager.getOrNull();
+        return m!=null && m.registry.zones.blocked(bot,pos);
     }
 
     public static boolean fullAccess(BotPlayer bot, int chunkX, int chunkZ) {
+        var m=dev.autisnautics.npc.bot.BotManager.getOrNull();
+        if(m!=null && m.registry.zones.intersects(bot,chunkX,chunkZ)) return false;
         return rules == null || rules.fullAccess(bot, chunkX, chunkZ);
     }
 
     public static boolean canBreak(BotPlayer bot, BlockPos pos) {
+        if(bot.record!=null && bot.record.order!=null && bot.record.order.reservedForBuild(pos)) return false;
+        if(protectedTerrain(bot,pos)) return false;
         return rules == null || rules.canBreak(bot, pos);
     }
 
     public static boolean canPlace(BotPlayer bot, BlockPos pos) {
+        if(protectedTerrain(bot,pos)) return false;
         return rules == null || rules.canPlace(bot, pos);
     }
 

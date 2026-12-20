@@ -8,7 +8,7 @@ All integrations are optional; bots still work with only NeoForge installed. Sup
 Sable and Create / Create Aeronautics (ship and contraption frames), Open Parties and Claims (owner's claim rights),
 FTB Teams (parties), Iron's Arms & Artifice (guns), Iron's Spellbooks (attack spells), Better Combat and Simply Swords
 (combat), Curios / Accessories (accessory slots), Sophisticated Backpacks (storage), Adventure's Harness and Yo Hooks
-(grapple travel), Patchouli (field manual). Cobblemon supports nearby capture attempts and party inspection. Full matrix and details: docs/architecture.md §6.
+(grapple travel), Patchouli (field manual). Cobblemon supports team building, training, storage and battles. Full matrix and details: docs/architecture.md §6.
 
 ## Dedicated server quickstart
 
@@ -26,15 +26,33 @@ Staff from a gold ingot above two sticks, or use `/npc stay all`,
 your allies and `/npc dismiss <name>` to dismiss one. Owners can command
 their own allies; server operators can also command named allies.
 
+### Teleporting and following
+
+Use `/npc tp Cora` to call one of your own bots immediately. This wakes a dormant bot, replaces its current order with Follow and requires a clear destination in the same dimension. For a group, use `/npc recall all confirm`. Command suggestions show your own bot names even if you are an operator.
+
+When you board a Sable craft, a following bot checks for a clear, supported deck position near you even inside the usual follow distance. If there is no safe landing it keeps trying. The bot replans walking routes when crossing between the deck and surrounding terrain.
+
+### Staff selection, supplies and terrain
+
+Release R over **Select**, choose your bots and click **Done** before giving an order. Use **Supply** on a loaded inventory to let selected bots search its current contents for ingredients. Use it again to revoke access. Bots can combine supplies from multiple marked inventories.
+
+Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. They can still walk through and use storage there. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it.
+
+### Gathering ores
+
+Use `/npc gather Cora wildcard *_log 32 8` for eight matching blocks within 32 blocks across namespaces. Use a namespace such as `minecraft:*_wool` to restrict matches. For recipes with interchangeable inputs, bots prefer nearby compatible resources.
+
+`/npc gather Cora minecraft:diamond 24 8` asks Cora to mine eight ore blocks within 24 blocks. Selecting a specific diamond ore with the command or staff also searches the whole `c:ores/diamond` family. This applies to other ores with a common family tag. Use `/npc craft Cora minecraft:diamond 8` to request eight diamonds by drop count. Requests for an exact block as a building material still require that block.
+
 ### Private bot messages
 
 Task updates, replies and respawn notices appear as incoming whispers for the bot's online owner. Bot deaths also go privately to the owner when death messages are enabled. Messages are dropped if the owner is offline. A player's own `@BotName` messages typed in public chat remain public.
 
 ### Inventory and processing
 
-The bot menu separates equipment, accessories, bot storage and your own inventory. Hover over a slot to see its role, even when it is empty. Install matching builds on the client and server so both sides agree on accessory slots.
+Right-click your bot with an empty main hand or use `/npc inventory Cora`. The first four accessories stay visible. Use the arrows under the action buttons to page through the remaining slots, nine at a time. Reopen the menu if equipment changes the number of available slots. Hover over a slot to see its role, even when it is empty. Install matching builds on the client and server so both sides agree on accessory slots.
 
-If a craft order needs a machine the bot cannot operate, the bot can still gather and make materials for that step. This works partway through a recipe too. For a Create rotation speed controller, the bot can prepare the brass casing and the parts for the precision mechanism. Each assembly attempt needs one golden sheet, five cogwheels, five large cogwheels and five iron nuggets.
+If a craft order needs a machine the bot cannot operate, the bot can still gather and make materials for that step. This works partway through a recipe too. Without a usable deployer for a Create rotation speed controller, the bot can prepare the brass casing and the parts for the precision mechanism. Each assembly attempt needs one golden sheet, five cogwheels, five large cogwheels and five iron nuggets.
 
 The bot whispers what still needs work and keeps the prepared items. Complete the machine step, give the result to the bot and repeat the order. Counts cover recipe item inputs the bot can identify. Check the machine recipe for fluids, special tools and additional attempts if the output is random.
 
@@ -49,9 +67,18 @@ Start a bot at the farm. Substitute its name for Cora.
 
 For a reliable first cake, place a crafting table, an adult cow, a chicken, a wheat field and growing sugar cane near the bot. Give it three buckets or nine iron ingots, seeds and optional bone meal. For the fastest results, keep fields within 16 blocks horizontally and four vertically, and animals within 24 blocks (16 for breeding). Animals and crops must be accessible. Natural growth and egg laying can take several minutes.
 
-When a crafting, baking or harvest order needs a resource the bot cannot find locally, it can walk out to search, gather what it needs and return to the order location. Use `/npc info Cora` to follow its progress. The server setting `[crafting] exploreRadius` controls how far search points can be from the job (96 blocks by default, 0 disables scouting). Collection can extend another 32 blocks around a search point. Direct gathering and breeding orders keep their local limits.
+When a crafting, baking or harvest order needs a resource the bot cannot find locally, it can walk out to search, gather what it needs and return to the order location. Use `/npc info Cora` to follow its progress. Under `[crafting]`, `searchRadius` and `exploreRadius` both default to 512 blocks. Existing servers with saved values can set both to 512 in `autisnautics_npc-server.toml`. Set `exploreRadius` to 0 to disable scouting.
+
+Crafting surveys, command staff gathering and `/npc gather` use `searchRadius` for loaded terrain. To limit a job, use an explicit radius and count such as `/npc gather Cora minecraft:sand 64 16`. Without a count, gathering continues while matching blocks remain available. Crafting scouts can travel up to `exploreRadius` from the order location and collect within another 32 blocks of each search point. Breeding, combat, machine interaction and ore visibility keep their own limits.
 
 Remote work requires an online owner. When local supplies run out, resource scouts can generate new terrain as they walk. Set `generateWhileScouting = false` under `[crafting]` to restrict trips to existing terrain. Other orders keep their existing terrain checks. Generated chunks stay in the world save, including the surrounding terrain Minecraft needs to generate them. The default shared budget is 81 block-ticking chunks. Generation and exhausted budgets can delay work. A paused single-player world stops all simulation.
+
+### Nature’s Compass
+
+Give the bot a Nature’s Compass with a completed search in its inventory or a compatible backpack. When a crafting order needs a scouting trip in the Overworld, a known resource location takes priority. Otherwise the bot tries the nearest relevant compass result inside the exploration radius, then resumes its usual search if needed. The bot leaves saved results unchanged and does not start new compass searches.
+
+Supported leads include sand, red sand, cactus, terracotta, clay, mud, bamboo, cocoa beans, pink petals, sweet berries and jungle, mangrove, cherry, spruce, dark oak and acacia logs. A biome is a lead, so the bot still has to find and gather the material.
+Regions Unexplored tree features provide leads for 27 log types. Sand and cactus also use the biome tags `c:is_sandy` and `c:is_desert`. These are possible locations, so the bot still checks for a natural tree or deposit.
 
 ## Equipment and deliveries
 
@@ -64,11 +91,96 @@ Use `/npc autoequip Cora true` to let Cora fill empty wearable slots while follo
 - Give the bot an Adventurer's Harness. Every 20 game ticks while awake, the bot checks its fuel reserve. Below 800 power, it tries to load one plain coal or charcoal from inventory or a compatible pack. It skips customized fuel. Keep crafting fuel in separate storage if you need to reserve it. With grapple travel enabled, a powered harness looks for a vertical route before the ordinary ground search. The bot can approach a cliff, climb up or down using its legs, then plan again from the landing. It can also use rope swings, quick pulls and charged single-hook launches. It needs a suitable hold and landing. For a swing, provide a solid overhead anchor near the midpoint of a clear gap. The bot considers landing targets 6 to 12 blocks away at roughly the same height. The harness swing setting must also be enabled. Passive artifacts use the equipped item's normal behavior. Some active items require client controls the bot does not implement.
 - Before starting a tower or bridge on ordinary terrain, a bot wearing the harness tries to climb, swing or grapple to the next solid landing. Keep grapple travel enabled and supply fuel. When the harness cannot make the crossing, the bot can still use scaffolding if block placement is allowed. High gathering targets also get a navigation attempt before the bot goes looking for dirt.
 
+### Underwater navigation
+
+When air runs low under a roof, the bot searches nearby connected passages for a breathable opening. It avoids digging or placing blocks on the escape route and waits to recover its air before returning to work. A long flooded tunnel can still exceed the bot’s air supply.
+
+### Floating island travel
+
+For a departure fuel supply, use `/npc supply Cora set 100 64 200 minecraft:coal` or `/npc supply Cora set 101 64 200 minecraft:charcoal` with the coordinates of your fuel containers. Before a go-to or gathering order, a bot wearing a harness below 800 power checks carried fuel and backpacks first. It can request one plain coal, then try charcoal if the coal supply was empty. If the inventory is full, it first tries to stow one complete plain cargo stack in the harness or a backpack. It leaves named items, arrows, gear and the reserved scaffold stack in place during this fuel check. Keep the supply within interaction range and stand on the selected side of a face-specific terminal. Wireless and Ender supply rules are eligible too. The bot skips rules marked `autocraft` and does not travel to distant fuel stores.
+
+For remote mining, use `/npc supply Cora wireless 100 64 200 minecraft:coal` with your AE2 wireless access point coordinates. Give Cora a charged linked terminal or stow it in a compatible backpack. Keep her within network range. During a gathering order she checks fuel again on the ground between mining batches. A successful supply can be reused, while an empty source is skipped for the rest of that order. During go-to and gathering orders, Cora also checks for an accessible fuel supply when a grapple ends on solid ground with more than three blocks left to travel. To supply a chain of islands, place a designated barrel within reach of the landing. An empty barrel is tried once per order. Cora can continue with her remaining charge if it covers the next swing. These checks cannot rescue a bot that runs out mid-climb or in the air.
+
+When gathering on another island, Cora checks for reachable fuel again after dismounting. If a dry harness is her only suitable mining tool, she can first fly to a designated coal or charcoal container at the dig site. Use a plain `supply set` rule, keep the container loaded and place it within the gathering radius and less than eight blocks from the order center. Leave a clear landing nearby. The drill still needs the right harvest tier, such as diamond for obsidian.
+
+Give the bot a fueled Adventurer’s Harness. It checks nearby footholds before launching across a deep gap. Swinging needs an overhead anchor near the middle of the gap. The bot checks adjacent anchor columns if the center is empty. For successive swings it looks for intermediate landing spots up to two blocks to either side, with room to slow down after release. Each swing needs a suitable overhead anchor and a landing 6–12 blocks away. If the landing disappears or becomes dangerous in midair, the bot tries to steer toward solid ground up to three blocks farther ahead and one block to either side at the same height. Recovery depends on remaining momentum and a clear path. A gathering order can combine a short harness swing with a flight to a higher island. The bot checks room to slow down on intermediate platforms even when trying a fallback grapple. Climbing, pulls and ordinary pathfinding remain available.
+
+A healthy party Pokémon with an AIR riding behavior, a seat and at least one third of its maximum health can carry the bot across an open gap when the short harness crossing is unavailable. Keep the mount recalled. When riding stamina is limited, the bot waits for at least 25% stamina before riding. Flyer training seeks a nearby healing machine for critically injured mounts, including level 100 Pokémon. The bot looks for standing room with a clear view of the machine and tries up to four approaches. When no machine is reachable or the machine cannot start, training can use Cobblemon potions for injured Pokémon and Revives for fainted ones. Stock the bot inventory or a compatible backpack. Treatment happens outside battle. Give the bot a normal movement order to a solid landing with clear space around and overhead. A planned short flight covers loaded terrain, horizontal distances of 6–64 blocks and height differences of up to 24 blocks. For destinations up to 1,024 blocks away, the bot can make several flights by landing on intermediate islands and checking the next leg from the ground. It samples loaded landing sites up to eight blocks to either side of the route. If no intermediate landing is available, the bot can fly directly to a feet target up to 1,024 blocks away and 64 blocks higher or lower. It requests the next chunk as it moves, checks collisions and turns back if the route or landing becomes unsafe. Normal server terrain-generation limits still apply. This does not give ordinary movement orders permission to generate unexplored terrain. It checks the climb, crossing and descent. It can fly above a ridge or make a sideways detour around a spire. If a low roof blocks descent, the bot checks for a nearby landing with a straight, level walk of up to three blocks to the destination. Flying mounts avoid hazardous landing blocks such as magma. If the destination becomes unsafe in flight, the bot returns to its launch point. If that landing also disappears or becomes unsafe, the bot checks for a clear descent to another spot at the same height within three blocks of the launch point. If the return is also obstructed, clear a path when the bot asks for help.
+
+For gathering orders across a gap, the bot searches within three blocks of the target for a landing with clear sight and enough room to descend. It avoids standing on the block it plans to mine. After a successful landing the bot can immediately plan the return trip once grounded. For example, it can gather sand on a lower island and fly back to a furnace to make glass. The same loaded terrain and flight distance limits apply. During remote flights the bot requests the next chunk along its route, including turns and returns, within the existing work area budget. If terrain unloads ahead, it waits up to three seconds before attempting to return.
+
+Use `/npc train Cora flyer` to look for a rideable flyer or train a party member with a suitable passive evolution. With a party slot open, this command checks the PC once for a healthy, recalled flying mount ready to ride. If the party has no candidate, it can also withdraw a Pokémon that can evolve into a flyer. It leaves pastured Pokémon and existing party members in place. Stock ordinary Poké Balls or append a ball ID for repeated attempts. The search uses the same time and distance limits as team building. Leave a party slot free when recruiting from the wild.
+
+With a full party, use `/npc train Cora flyer swap 4` to let Cora store the teammate in slot 4 if she finds a suitable replacement in her PC. Choose a slot from 1 through 6. The teammate must be recalled and the PC needs one free space. Cora keeps the team intact if she already has a ready flyer or finds no suitable replacement. With an open party slot she uses it without depositing anyone. The plain `flyer` command never deposits a teammate.
+
+Flight training checks passive evolution paths up to two stages ahead. At level 100, Cora can still evolve a teammate or a PC candidate if Cobblemon allows the next step immediately. She skips branches that do not lead to a rideable flyer.
+
+Standard balanced team building and level training also favor flying mounts and their precursors until the party has one. A type specialization still applies to normal team building.
+
+A straight, level movement order across 12–64 blocks of clear ground or water can use a LAND or LIQUID Pokémon with a seat. Start and finish on dry ground. The bot checks support along the route, recalls its mount at the destination and falls back to navigation if a ride cannot start.
+
 ### Cobblemon
 
-Use `/npc catch Cora` to throw one ordinary Poké Ball at the nearest visible, eligible wild Pokémon within six blocks. Cora checks her main inventory first, then retrieves one matching ball from a compatible pack. If her inventory is full, she can stow a stack of cargo to make room. She checks the target, line of fire and ball cooldown before unpacking. For a different ball, specify the item, for example `/npc catch Cora cobblemon:great_ball`. The default command will never spend a Master Ball. A throw can miss or fail. Cobblemon decides the result and stores catches under the bot’s identity. Use `/npc pokemon Cora` to see its party, levels and HP. The bot skips Pokémon already in battle or owned by a trainer. Use `/npc train Cora` to start one nearby wild battle. Give the bot at least one healthy Pokémon. Cobblemon chooses moves and switches through its battle AI, awards experience and handles the result. The bot pauses ordinary work during the battle and can still defend itself. This command does not start trainer or player battles.
+New hires with an empty party choose one random level 5 regional starter after 1,200 active ticks (about one minute). Choose earlier with `/npc starter Cora squirtle` or `/npc starter Cora random`. The same commands work on older bots with an empty party and no prior starter. The 27 choices are the grass, fire and water starters from generations 1–9. Starters are untradeable.
 
-Use `/npc healparty Cora` beside a visible Cobblemon healing machine. The bot needs a free inventory slot and permission to use the block. Cobblemon checks charge, party health and battle status. Use `/npc pokemon Cora` after the healing cycle to check HP.
+| Command | Behavior |
+|---|---|
+| `/npc pokemon Cora` | Show party levels and HP. |
+| `/npc catch Cora` | Throw an ordinary Poké Ball at the nearest visible eligible wild Pokémon within six blocks. Append a ball ID for one specific ball. |
+| `/npc catch Cora cobblemon:dratini` | Search for a species missing from the party and try to catch it. |
+| `/npc buildteam Cora balanced` | Fill up to six party slots, preferring new types and skipping species already on the team. Replace balanced with a type to recruit only that type. |
+| `/npc specialize Cora dragon` | Change the saved type filter. Use balanced to remove it. |
+| `/npc team Cora favorite dratini` | Prioritize a species during recruitment. Use none to clear. |
+| `/npc team Cora style cautious` | Prefer lower-level opponents. Balanced is the default. Bold targets stronger opponents. |
+| `/npc train Cora` | Start a single nearby wild battle. |
+| `/npc train Cora 50` | Train the lowest-level fit party member, rotate leads, check for passive evolution, learn available moves and seek healing until the team reaches the target. |
+| `/npc healparty Cora` | Use a nearby visible charged healing machine. Leave a free inventory slot. |
+| `/npc train Cora stop` | Stop the ongoing trainer goal. A current battle can finish. |
+
+For a species search or team building, append an explicit ball ID to authorize that ball for repeated attempts, e.g. `/npc catch Cora cobblemon:dratini cobblemon:great_ball`. Ordinary Poké Balls are the default. Stock balls in the bot inventory or a compatible pack. A throw can miss or fail. The bot avoids owned Pokémon and those already battling.
+
+Training and recruiting search visible wild Pokémon within 40 blocks and patrol near the starting point. Place a charged healer within 16 blocks horizontally and five vertically of the start. Combat defense takes priority. Training, recruitment and species searches resume after unloading. Training has no 20-minute cutoff. Single recruitment and species searches still time out after 20 active minutes per session. New movement or work orders and `/npc train Cora stop` cancel the saved goal. Server limits on remote bots and owner availability still apply.
+
+#### Autonomous training and evolution
+
+- `/npc train Cora auto` alternates recruitment and training, prioritizes a flyer, checks eligible passive evolutions, optimizes the team and retries when supplies are missing. Supply ordinary Poké Balls, healing supplies and a nearby healer. The bot can spend balls and equip items in this mode.
+- `/npc team Cora optimize` reviews legal relearnable attacks for power, accuracy, ability, type coverage and physical or special fit. It preserves utility moves and occupied held-item slots. Supply Muscle Band, Wise Glasses, Life Orb for Magic Guard, Leftovers or Sitrus Berry. Training favors opponents yielding useful offensive, Speed and HP EVs. The optimizer never edits stats or abilities.
+- `/npc train Cora ev 1 speed` trains the selected member only against opponents with a matching EV yield. Choose `hp`, `attack`, `special_attack`, `defence`, `special_defence` or `speed`. Cobblemon awards EVs normally, including any other stats a defeated opponent yields. The bot stops at the chosen stat cap or the overall cap.
+- `/npc team Cora ability 1` shows the ability. Append `patch` or `capsule` to spend an Ability Patch or Ability Capsule on a compatible, recalled Pokémon.
+- `/npc train Cora evolve 1 umbreon` focuses on the selected passive evolution, moving the trainee to the lead. It reports unmet conditions, battles to build level or friendship and waits for environmental requirements. Guide the bot to a required biome before issuing the order.
+- `/npc team Cora evolve 1 cobblemon:thunder_stone` uses one compatible item from the bot inventory.
+- `/npc team Cora trade 1 Alice 2` permanently exchanges Cora's first Pokémon for Alice's second. Both bots must be yours, within eight blocks of one another, with recalled, tradeable Pokémon. Check each party first. Native trade evolutions apply and the bots do not automatically trade back.
+
+#### Battles
+
+- `/npc battle Cora Alice` starts a duel against another active bot you own. Both bots use Cobblemon's StrongBattleAI.
+- `/npc battle Cora Steve` invites a nearby player. Steve must use `/npc acceptbattle Cora` within 60 seconds. Stay in the same dimension within 32 blocks.
+- `/npc team Cora challenges on` lets nearby players initiate a duel with `/npc challenge Cora`. Challenges default to off and reset when the bot unloads. Use `/npc team Cora challenges off` to close them.
+- `/npc tournament Cora Alice Bob Dana` runs a knockout event for your nearby active bots. Winners rejoin the queue. Start with healthy teams. No automatic healing between rounds.
+
+#### Party management
+
+Use one-based slot numbers. The PC list numbers occupied entries in iteration order. Check it again after moving a Pokémon. Storage transfers access the bot's own Cobblemon storage directly.
+
+```text
+/npc team Cora lead 2
+/npc team Cora moves 1
+/npc team Cora learn 1 2 growl
+/npc team Cora hold 1 cobblemon:leftovers
+/npc team Cora hold 1 none
+/npc team Cora evolve 1
+/npc team Cora hatch
+/npc team Cora collect
+/npc team Cora deposit 2
+/npc team Cora pc
+/npc team Cora withdraw 1
+```
+
+Use `/npc team Cora collect` beside a Cobbreeding pasture to collect one egg for incubation. The bot must be able to see and reach the bottom block. The pasture must belong to the bot or its owner. Leave an inventory slot and a party slot free.
+
+Use `/npc team Cora hatch` to unpack one Cobbreeding egg from a compatible backpack. Leave a free inventory slot and a free party slot. If an egg is already incubating in inventory, the bot leaves further eggs packed. Cobbreeding handles the timer during normal player ticks. An ordinary bulk deposit or stow leaves eggs alone. Explicit item filters still apply.
+
+Learning exchanges an occupied move slot for an eligible relearnable move. Held items come from the bot inventory. Evolution selects the first eligible passive evolution. Trade and special interaction evolutions need separate handling. Deposits leave at least one party member.
 
 ### Bundles and Supplementaries sacks
 
@@ -128,6 +240,46 @@ Use a powered Warrior harness set to hostile targeting. Load equipment while ran
 ### Choosing a spellbook
 
 With `/npc autoequip Cora true`, Cora can fill an empty spellbook slot from inventory or a compatible pack. When multiple eligible books are available, she waits for a reason to choose one. Supported spells include personal healing during work, nearby party healing, protection against a threat and attacks at a suitable distance. Selection checks spell tags, mana and cooldowns. Cora leaves an equipped book in place. Unequip it first to allow another choice.
+
+### Building a deployed Create schematic
+
+Create Pattern Schematics also works with this command. The bot counts materials across the repeated positions after rotation. The size limits apply to the expanded pattern.
+
+1. Upload the schematic through Create and deploy it at the desired position, rotation and mirror. Keep the target area loaded and leave space for the bot to walk.
+2. Hold the deployed schematic and run `/npc schematic Cora`. Cora checks your main hand, your offhand and then her own main inventory. For a schematic stored in a nearby barrel or other compatible inventory, stand within reach and use `/npc schematic Cora 100 64 200`. The coordinates identify the **source inventory**. The build goes at the anchor saved on the item.
+3. Cora snapshots the transformed targets and leaves the schematic in place. Moving the preview afterwards does not move the job. To continue after supplying missing parts, issue the order again. Matching blocks cost nothing.
+
+Choose one active bot in the same dimension. An operator command source can use the same commands with an inventory position or a deployed item in the bot's inventory. Server integrations can call `CreateSchematic.order(level, stack)` and pass the returned order through the bot manager after checking ownership. A client-only preview without a deployed item on the server cannot be read.
+
+Cora places carried blocks first, uses designated supplies, and requests gathering or crafting in batches. If a recipe or intermediate process is unavailable, she prepares the ingredients the planner can obtain, keeps them and continues with other blocks. For special placements she can also gather plain materials listed by Create. The final private report counts matching blocks, unsupported targets and unavailable items.
+
+Existing structures and protected positions are left alone. A matching single slab can be completed using a second slab. Ordinary block placement and orientation are supported. Entities, stored contents, custom block entity settings, fluids and complex machine configuration are not copied. Split large builds into loaded sections below 16,384 targets and 262,144 scanned cells, with no dimension longer than 512 blocks.
+
+### Brewin’ and Chewin’ fermentation
+
+Use `/npc craft Cora brewinandchewin:jerky 3` or `/npc craft Cora brewinandchewin:kippers 2` near an empty heated keg. The bot checks the recipe temperature, loads one batch and waits for the real output. Water-based drinks also work when the recipe takes one bucket of water and produces 1,000 mB with a compatible serving recipe. For example, use `/npc craft Cora brewinandchewin:beer 4` or `/npc craft Cora brewinandchewin:vodka 4`. Each batch uses four empty tankards. The bot recovers the water bucket and waits for fermentation before serving. Start with an empty keg. The planner also matches milk, honey and intermediate drinks to installed filling and serving recipes. Try `/npc craft Cora brewinandchewin:egg_grog 4`, `/npc craft Cora brewinandchewin:mead 4` or `/npc craft Cora brewinandchewin:strongroot_ale 4`. A strongroot ale order can brew the beer first and reuse its four tankards. The liquid base must be available in containers that measure the required volume exactly. Unfiltered withdrawals leave ingredients and serving containers in the keg.
+
+### CC: Tweaked disk drives
+
+Use deposit and withdrawal orders at a disk drive. Bots consult the installed media providers and load one accepted item into an empty drive. An unfiltered deposit skips ordinary cargo. To select a specific medium use an item filter such as `computercraft:disk` or `minecraft:music_disc_cat`. Withdraw the existing disk before requesting a replacement.
+
+### CC: Tweaked printers
+
+Deposit dye and paper using normal item filters. An unfiltered withdrawal collects finished pages while leaving the ink and source trays stocked. Request paper or dye explicitly to retrieve supplies. Printing itself is controlled by the attached computer.
+
+### CC: Tweaked turtle cargo
+
+Normal and advanced turtles work as inventory destinations for deposits, withdrawals and storage routes. Park the turtle at the configured coordinates. Once the bot sees it during a haul, replacing it interrupts that transfer. Future orders still use the configured coordinates. Cargo access uses the sided item handler without opening a computer session.
+
+### Create Numismatics
+
+At a bank terminal, use `/npc bankdeposit Cora 100 64 200 numismatics:spur 6` or `/npc bankwithdraw Cora 100 64 200 numismatics:spur 2`. The count refers to coins of the named denomination. Cora uses her own account, leaves bank cards alone and needs a free inventory slot. Deposits require a single plain stack with enough coins. The bot verifies the account and inventory changes after each transfer.
+
+Use `/npc sell Cora 100 64 200 minecraft:brick 2 3` to sell exactly two bricks for at least three spurs total. The vendor must buy that exact lot. Give Cora the goods in one plain inventory stack and space for the payout. She checks the coins and goods after one transaction. Check both inventories before repeating an unconfirmed trade.
+
+Use `/npc buy Cora 100 64 200 minecraft:brick 2 3` to buy one lot of exactly two bricks at that vendor for at most three spurs total. The bot checks the fixed sale offer on arrival and clicks once with loose coins. Give it the required denominations and a free inventory slot. Bank cards, special filters, coin purchases and creative vendors are excluded. Check the result before repeating an unconfirmed purchase.
+
+Use `#numismatics:coins` as a destination filter for all six coin denominations. Unfiltered deposits leave bank, authorized and ID cards with the bot. Explicit item and tag filters can still move cards.
 
 ### Building from packs
 
@@ -243,7 +395,7 @@ One-time transfers also accept item tags. The count is a total across all matchi
 /npc metake Cora #c:ores 9
 ```
 
-For category routes to configured drawers and partitioned AE2 cells, the bot skips rejected items and checks its backpack for accepted ones. When the main inventory is full, the bot can stow one plain cargo stack in an accessible backpack to make room for a transfer. This leaves gear, arrows, food and the reserved scaffold stack alone. If no eligible stack fits, free a slot or add pack capacity. For a nearly full barrel, the bot unpacks only what fits. The bot makes deliveries between jobs or when gathering fills its inventory. It checks carried stacks and backpack contents, keeps backpacks themselves and resumes its previous order. It waits 30 seconds before attempting the same rule again. A standing delivery rule can also return items you manually withdraw. Use `/npc deposit Cora 100 64 200 minecraft:iron_ingot 16` or `/npc withdraw Cora 100 64 200 minecraft:iron_ingot 16` for a single transfer.
+For category routes to configured drawers and partitioned AE2 cells, the bot skips rejected items and checks its backpack for accepted ones. When the main inventory is full, the bot can stow one plain cargo stack in an accessible backpack to make room for a transfer. This leaves gear, arrows, food and the reserved scaffold stack alone. If no eligible stack fits, free a slot or add pack capacity. For a nearly full barrel, the bot unpacks only what fits. The bot makes deliveries between jobs or when gathering fills its inventory. It checks carried stacks and backpack contents, keeps backpacks themselves and resumes its previous order. A bot returning to its post after delivery keeps its remote area active while navigating, including on a flying Pokémon. After a complete delivery, the same route is available on the next storage check, normally within two seconds. Failed and partial deliveries keep the 30-second retry delay measured from dispatch. When gathering fills the inventory, the bot checks immediately for eligible routes. On a remote island, Cora uses available harness or backpack space before flying cargo home. When both are full, she can unload matching items at a designated barrel and fly back to finish the remaining blocks in the same order. A standing delivery rule can also return items you manually withdraw. Use `/npc deposit Cora 100 64 200 minecraft:iron_ingot 16` or `/npc withdraw Cora 100 64 200 minecraft:iron_ingot 16` for a single transfer.
 
 Use reachable storage in the same dimension. Containers use ordinary menu transfers. AE2 ME and crafting terminals require a connected powered grid and an accessible terminal face. Normal withdrawals use stored items only. An ME interface exposes its automation buffer. This includes a cable-mounted ME interface on the face nearest the bot. With `set`, the bot uses the face it approaches. Use `face` to specify an ME terminal, crafting terminal, pattern encoding terminal or cable interface on a shared cable.
 
@@ -257,6 +409,8 @@ The bot needs room to approach the selected side. The rule saves the direction a
 For a connected Sophisticated Storage network, target the controller or Storage I/O for both directions. Use Storage Input for deposits and routes, and Storage Output for withdrawals and crafting supplies. For example, with input at 100 64 200 and output at 102 64 200, use `/npc route Cora set 100 64 200 #c:ores` and `/npc supply Cora set 102 64 200 minecraft:iron_ingot`.
 
  Functional Storage drawers and Create vaults use their sided item handlers. Only add intentionally automatable storage to the `autisnautics_npc:storage_ports` block tag. This grants bots access through its automation face instead of a player menu.
+
+Bots check the floor again before stepping onto a planned route or landing from a flight. The block tag `autisnautics_npc:contact_hazards` covers hazards such as Alex’s Caves primal magma, exposed volcanic cores and Regions Unexplored barrel cactus. The tag `autisnautics_npc:hot_when_lit` covers stoves and fire pits. Bots avoid them while lit and treat a missing lit property as unsafe. Other obstacles can still prevent a landing on a cold stove.
 
 Pathfinding avoids blocks tagged `autisnautics_npc:dangerous_machines`, including Create crushing wheels, the space between active wheels, drills, saws, millstones and blaze burners. Stopped machines still count as hazards. Ground routes and combat steps also avoid the discharge area of nearby Create Crafts & Additions Tesla coils, using the configured range and facing. The bot checks loaded chunks every ten ticks. This does not guarantee escape if the bot starts inside the field. The hazard tag also covers barbed wire, mechanical grindstones, additional burners, submarine mines and Abyss magma. When swimming or walking in the world, bots also detour around the three-block trigger area of nearby Sable-mounted Create Deep Seas mines. They project mine movement six ticks ahead and leave an extra block of clearance. Jetpack flight checks both mine and coil areas. These checks cannot guarantee protection against sudden turns, explosions triggered by another entity or a bot starting inside the danger area. Grounded bots also check nearby Create contraptions for tagged parts moving into their path over the next six ticks. They try to step aside or stop, then resume the order. This short projection can miss fast turns, long reach effects and hazards on ships.
 
@@ -329,9 +483,98 @@ Use `/npc harvest Cora farmersdelight:cabbage 1`, `/npc harvest Cora farmersdeli
 
 For rice, provide a water source one block deep over dirt with air above it and one grain of rice. Use `/npc harvest Cora farmersdelight:rice_panicle 2` to grow and harvest the upper stems while leaving the root in water. With a planted paddy, two bowls and a cooking pot over a lit stove, `/npc craft Cora farmersdelight:cooked_rice 2` lets the worker harvest, process and cook the rice.
 
+Cooking for Blockheads fridges can supply ingredients and receive finished food. For example, put beef in the first fridge and set these rules using your own fridge coordinates. Keep an empty inventory slot or an empty offhand available so Cora can open the fridge without using a held dye or inserting the wrong stack.
+
+```mcfunction
+/npc supply Cora set 100 64 200 minecraft:beef
+/npc route Cora set 108 64 200 minecraft:cooked_beef
+/npc craft Cora minecraft:cooked_beef 3
+```
+
+For direct cooking, place a lit Farmer’s Delight, End’s Delight or Dungeon’s Delight stove with air above it and room to stand beside it. Give Cora raw beef and use `/npc craft Cora minecraft:cooked_beef 7`. She checks the stove’s campfire recipe, loads up to six pieces at a time, collects the cooked food and reloads for the remaining piece. Ordinary and soul campfires also work, with four slots per batch. Leave clear ground around a campfire so she can retrieve scattered food. She skips cold, occupied or covered stations. If cooking stops after loading, check the stove and nearby drops for the ingredients or output.
+
+For Dungeon’s Delight, set an empty Monster Pot on a lit Dungeon Stove. Run `/npc craft Cora dungeonsdelight:ghoulash 2` with two each of slime noodles, rotten flesh, rotten tomatoes and bowls. The bot checks the pot’s own heat rules and skips cold or occupied pots.
+
+For `/npc craft Cora dungeonsdelight:echo_rock_candy 2`, supply two echo shards, two sugar, two glow berries and two Slicorice. The candy uses Slicorice as a serving item. To make those sticks as part of the order, substitute two wormroot tendrils, two extra sugar and two slime balls for the Slicorice.
+
 Use the usual crafting order for a pot recipe, for example `/npc craft Cora farmersdelight:cooked_rice 2`. Provide a heated pot in the work area. The bot skips cold or occupied pots and plans for serving items such as bowls and bottles. It loads one batch at a time and collects the result through the menu. If a job is interrupted, check the pot for ingredients or finished meals before starting over.
 
 Crafting checks carried ingredients first and retrieves missing plain ingredients from backpacks. Each recipe slot needs its own unit, even when several slots accept the same item. Smithing and cooking pot orders leave named or enchanted variants alone. Put plain serving bowls in the backpack for meals.
+
+### Create assembly
+
+Give the bot a dedicated powered deployer facing straight down in Use mode, two blocks above an empty depot. Leave air in the gap. Leave the hand empty and the deployer unlocked. Remove filters or allow every ingredient. Keep automatic loaders and extractors off both machines and give the bot room to walk up to them.
+
+- `/npc craft Cora create:precision_mechanism 1` uses one golden sheet and five each of cogwheels, large cogwheels and iron nuggets. Cora feeds the same deployer in order for all five loops. Create rolls the actual output. A byproduct ends the order so you can decide whether to spend another set of materials.
+- `/npc craft Cora create:rotation_speed_controller 1` can make the mechanism as an intermediate step and use it with a brass casing.
+- `/npc craft Cora create:track 2` needs a separate powered mechanical press over its own empty depot. Try two stone slabs and four iron nuggets. Cora checks the press first, applies two nuggets per slab, carries each incomplete track to the press and collects the finished track.
+
+The bot can use consumable deployer inputs, repeated deployer sequences, and a single final pressing step on a deterministic, single-loop sequence. It cannot build or power a production line. Mixed sequences involving spouts, reusable tools or multiple presses still use material preparation where possible. If work stops mid-cycle, check both the machine and depot for items before issuing another order.
+
+### Create basin mixing
+
+With automatic equipment enabled and an empty offhand, a bot can borrow a Create Extendo Grip from inventory or a backpack. It tries the grip for visible blocks beyond ordinary mining reach when no harness is available, and for outlying mechanical crafter slots. Create supplies the reach bonus. The bot returns the grip to inventory when changing orders or entering combat if space is available. A shield already in the offhand stays there.
+
+For Create emptying, put one dedicated empty depot directly beside an item drain at the same height. Keep both within reach, leave the space above the depot clear, and disconnect competing automation. A crafting order for empty containers can consume filled ones. The bot checks tank capacity and fluid compatibility before each item. The fluid stays in the drain until withdrawn.
+
+With four honey bottles, try `/npc craft Cora minecraft:glass_bottle 4`. The drain receives 1,000 mB of honey. Give the bot an empty bucket and use `/npc withdraw Cora 100 64 200 create:honey_bucket 1`, substituting the drain coordinates. A full 1,500 mB drain holds six bottles of honey. Empty it before asking for more.
+
+To supply a spout from bottles, use `/npc supply Cora set 100 64 200 create:honey_bucket` with the coordinates of a dedicated item drain. Give Cora an Immersive Engineering jerrycan, two apples and two honey bottles. Place a spout two blocks above a separate empty depot. Run `/npc craft Cora create:honeyed_apple 2`. Cora can fetch bottles from her backpack, collect the glass, and carry 250 mB per apple. She uses fluid already in the drain first. Keep pumps disconnected. If the tank does not gain fluid after a bottle, Cora stops. Ordinary withdrawals do not empty carried bottles.
+
+To restock bottles during a recipe, keep the drain rule and add `/npc supply Cora set 108 64 200 minecraft:honey_bottle` at the bottle barrel or AE2 terminal. For a linked wireless terminal use `/npc supply Cora wireless 108 64 200 minecraft:honey_bottle` with the access point coordinates instead. The bot checks carried bottles and backpacks first, fetches the shortfall for the current batch, and returns to the drain. It tries each missing bottle type once per drain visit.
+
+To collect honey directly, give Cora two plain glass bottles and run `/npc craft Cora minecraft:honey_bottle 2`. She uses full beehives or bee nests with campfire smoke and needs a clear view of each hive. She skips unsmoked hives.
+
+For honeyed apples, keep the honey drain rule, jerrycan and spout setup above. If bottled honey runs out, Cora can harvest full smoked hives within eight blocks horizontally of the empty drain, up to four blocks below or six above. One plain glass bottle can serve multiple apples because Cora collects it after each drain cycle. Each refill needs a full hive.
+
+For Create polishing, give the bot rose quartz and regular or red sandpaper. It can reuse worn sandpaper or make a sheet from paper and sand. It uses the tool in its main hand and restores the original offhand item after starting each polish. When the hand or table grid offers a competing output, the bot asks Polymorph to select the planned recipe if the ingredients match. It checks the result before taking it.
+
+Try `/npc craft Cora create:electron_tube 2` with two rose quartz, two iron ingots, paper, sand, and a powered press above an empty depot. The bot makes sandpaper, polishes the quartz, presses the ingots into sheets, and crafts the tubes.
+
+Bots inspect powered Create encased fans within the search radius (up to 32 blocks). They read the actual current and the processing type at the item. Pulling fans and vertical fans can work too. Use water for washing, soul fire for haunting, ordinary fire for smoking, or lava for blasting. The bot checks the heat recipe before committing an ingredient. Keep the approach dry and give each line a dedicated input and output.
+
+- **Depot** — Place an empty depot in the current or directly under a horizontal stream. For washing, contain the water with side walls and iron bars.
+- **Belt** — Use an empty straight horizontal belt. A stack must spend at least the configured processing time plus four ticks in the current. The test rig runs at 2 RPM across one processing block. Leave the ends accessible and block the far end to prevent ejection.
+- **Enclosed belt** — Put a downward hopper over the first segment and a hopper under the last segment pointing into an empty barrel or chest. Leave both ports accessible. The bot follows this connection, without inferring arbitrary logistics networks.
+- **Loose items** — For washing or haunting, provide a solid, safe surface with a backstop in the flow direction so the item stays put. Leave room for the bot to approach and pick up the drops. Use a depot or belt for hot streams.
+
+Keep other automation and loose items out of the work area. If the machine stops or changes during a job, inspect it for the ingredient or products before retrying.
+
+Try `/npc craft Cora minecraft:iron_nugget 18` with two crushed raw iron for washing, or `/npc craft Cora minecraft:soul_sand 2` with two sand for haunting. Bots use single-input recipes and collect rolled extras. Washing can target a plain primary or secondary item with at least a 1 in 64 chance per unit. Try `/npc craft Cora minecraft:clay_ball 1` with sand or `/npc craft Cora minecraft:quartz 4` with soul sand. Each batch budgets the expected input per item rounded up. The bot checks actual drops after every wash, keeps surplus, and stops as soon as it has enough. A short batch triggers replanning for the missing items, with up to three retries. Random drops are never guaranteed. For secondary outputs, try `/npc craft Cora minecraft:redstone 1` with crushed raw iron or `/npc craft Cora minecraft:gunpowder 1` with crushed raw zinc. Autisnautics changes the gravel recipe to roll two iron nuggets and one flint independently. Only the requested item counts toward completion.
+
+For Create crushing, use a powered pair of wheels turning inward and downward. Place a straight downward chute directly under the gap and an empty barrel directly under the chute. Keep this line dedicated to the bot, with a clear approach and no other feeds or extraction. With gravel in inventory, try `/npc craft Cora minecraft:sand 2`. The bot waits for each batch and collects the main output and any bonus drops. It skips occupied crushers and recipes without a guaranteed primary output.
+
+For Create mechanical crafting, provide a powered grid matching the recipe silhouette, with up to 25 crafters facing the same way. Install Crafter Slot Covers on unused cells. The bot reads the open slots and leaves the covers in place. Leave the front clear and give the bot room to stand two blocks in front of the center. Every cell and the output barrel must be within reach from one spot. All arrows must converge on one empty, dedicated barrel. Keep other inputs and extraction disconnected.
+
+Try `/npc craft Cora create:crushing_wheel 2` with 16 andesite alloy, four oak planks and one stone. The tested grid is five blocks square with the four corners omitted or covered. Point each row inward and the middle column down into a barrel directly beneath it. Cora loads the ingredients and collects both wheels after Create finishes. The bot leaves a busy barrel alone.
+
+For `/npc craft Cora create:extendo_grip 1` on a full 5×5 grid, leave the center column open. On rows three and four from the top, also leave the two cells immediately beside the center open. Cover the other 16 cells. Supply one brass ingot, one precision mechanism, six sticks and one brass hand.
+
+For filling, place a Create spout two blocks above an empty depot with air between them. Keep automatic extraction off. The bot can use compatible fluid already in the spout, meter fluid from a jerrycan, or empty a matching bucket if it fits. A bucket can leave unused fluid in the spout.
+
+For a partially filled spout or mixer basin, give the bot an Immersive Engineering jerrycan and an empty bucket. Set a tank supply route for the matching filled bucket, for example `/npc supply Cora set 100 64 200 create:chocolate_bucket`. The bot can refill the can one bucket at a time, add only the missing amount for each batch and carry the rest forward. For batches needing less than a bucket, if a whole bucket transfer fails, the bot can draw directly from a designated fluid tank into a compatible jerrycan. It subtracts the fluid already in the can and only draws if the tank can cover the rest of the next batch. The supply route still uses the filled bucket item ID. Ordinary withdrawal commands continue to use whole buckets.
+
+For AE2 fluid storage, use `/npc supply Cora set 100 64 200 create:chocolate_bucket` at the terminal coordinates or `/npc supply Cora wireless 100 64 200 create:chocolate_bucket` at the linked access point coordinates. Supply a linked wireless terminal for the second route. When a filled bucket is unavailable and a whole bucket exchange fails, Cora can use a jerrycan to withdraw the missing amount for a sub-bucket batch through the powered terminal. A test with 625 mB in an ME fluid cell made two glazed berries and left 125 mB in the network. The bot leaves incompatible machine fluid alone. Supported filling recipes take one item and one fluid and have a single guaranteed plain item output.
+
+Try `/npc craft Cora create:blaze_cake 2` with two eggs, two sugar, two cinder flour and a lava bucket. With both stations nearby, Cora compacts two bases and fills them at the spout, leaving 500 mB of lava. For `/npc craft Cora create:chocolate_glazed_berries 2`, use two sweet berries and 500 mB of chocolate in a jerrycan with a clear spout.
+
+For compacting, put a powered mechanical press two blocks above an empty downward-facing basin with air between them. Leave automatic extraction off. Try `/npc craft Cora minecraft:ice 2` with 18 snow blocks or `/npc craft Cora create:blaze_cake_base 2` with two each of eggs, sugar and cinder flour. The bot processes one batch at a time. Supported compacting recipes use up to nine item inputs, at most one fluid input, one guaranteed plain item result and no fluid output.
+
+For fluid-only pressing, start with an empty basin. A press can start immediately when fluid arrives, so the bot meters one batch from an Immersive Engineering jerrycan. It only empties a bucket directly into the basin when the recipe calls for exactly one bucket. For smaller amounts, give the bot a jerrycan in its inventory or backpack. It can refill the can from a compatible full bucket and keep the excess for later batches. Use `/npc supply Cora set 100 64 200 create:chocolate_bucket` with your tank coordinates and give Cora an empty bucket for repeated trips. Try `/npc craft Cora create:bar_of_chocolate 2` with 500 mB of chocolate in a jerrycan. For `/npc craft Cora minecraft:diorite 2`, supply four flint, two calcite and 200 mB of lava in a jerrycan.
+
+Try `/npc craft Cora create:brass_ingot 4` with two copper and two zinc ingots. Place a mechanical mixer two blocks above an empty basin with air between them. Supply at least 32 RPM and keep a blaze burner heated below the basin. Leave the basin facing down, with no automatic extraction or competing inputs. Any filter must accept the result. The bot checks heat and collects each batch before loading the next. For ordinary heated recipes the bot can feed a reachable, visible smouldering blaze burner using plain coal or charcoal from inventory or a compatible backpack. For superheated recipes such as `create:shadow_steel`, supply plain blaze cakes. The bot checks the burner before each batch and saves the next cake while the burner is still hot enough. Direct mixing supports one to nine item ingredients, up to one fluid ingredient, one guaranteed item output, no fluid outputs and no crafting remainders.
+
+Try `/npc craft Cora ae2:fluix_crystal 4` with two each of charged Certus Quartz crystals, nether quartz and redstone dust. The two batches use 500 mB of water. Supply the fluid in the basin, a filled Immersive Engineering jerrycan or a bucket. The bot can retrieve containers from a compatible backpack. It uses existing basin fluid first and draws just the missing amount from a jerrycan. Buckets transfer only when the entire bucket fits. Remove leftover fluid before switching to a dry recipe. A heated recipe may leave supplied fluid in the basin if the burner cannot start.
+
+For automatic refills, use `/npc supply Cora set 100 64 200 minecraft:water_bucket` with the coordinates of a barrel containing water buckets or a compatible water tank. The bot checks whether a whole bucket fits before requesting one. With a tank, it can craft a missing bucket using three iron ingots and a crafting table, then reuse it for later batches. An empty source stops the request without spending the mixer ingredients.
+
+To supply a mixer burner, use `/npc supply Cora set 100 64 200 minecraft:charcoal` or replace the item ID with `minecraft:coal` or `create:blaze_cake`. After checking inventory and backpacks, Cora requests one fuel item when the burner needs it. Ordinary heat uses coal or charcoal. Superheat uses a blaze cake. The bot checks the basin and burner again after returning from storage.
+
+### Create mechanical saw
+
+Try `/npc craft Cora regions_unexplored:stripped_maple_log 2` with two maple logs. Power an upward-facing mechanical saw through its horizontal shaft. Set its filter to the exact finished item and put an empty depot directly beside the saw in the direction items move. Leave the tops of both blocks clear and provide a safe place within reach of both. The bot handles one input at a time and collects each batch before starting another. Use a dedicated setup without funnels or competing automation. Recipes must have one ingredient and one guaranteed output.
+
+### Create milling and pressing
 
 For Create milling, provide an empty powered millstone without automatic input or extraction. Try `/npc craft Cora create:wheat_flour 3` with three wheat, or `/npc craft Cora minecraft:gravel 3` with three cobblestone. The planner counts the guaranteed first result of single-input recipes. The bot collects bonus items and stops when it has produced the planned amount. It skips stopped or occupied mills and still avoids walking on them. Check the machine for items if the job is interrupted.
 
@@ -523,19 +766,20 @@ Stand Cora beside the output on a protected, level platform with a suitable pick
 
 Cora can also retrieve an Alex's Caves diving helmet for water breathing, diving leggings for swim speed, or Artifacts flippers. A vanilla turtle shell provides temporary breathing when put on before submerging. Occupied armor slots stay equipped.
 
-With `/npc autoequip Cora true`, Cora checks carried and packed gear near deep water and submerged targets during work. She can put on an Artifacts snorkel before a dive or equip a Create copper or netherite diving helmet with a charged backtank. Leave the relevant slots empty. For a tank and helmet, leave chest and head free. The snorkel needs time above water to charge and has a limited duration. Cora retains her normal low-air escape behavior.
+With `/npc autoequip Cora true`, Cora checks carried and packed gear near deep water and submerged targets during work. She can put on an Artifacts snorkel before a dive or equip a Create copper or netherite diving helmet with a charged backtank. Leave the relevant slots empty. For a tank and helmet, leave chest and head free. For long dives, carry a charged copper or netherite backtank in inventory or a backpack. With auto-equip enabled and a compatible helmet, Cora can swap a depleted Create backtank for the spare and keep the empty tank in inventory. She leaves binding-cursed tanks and other chest armor in place. The snorkel needs time above water to charge and has a limited duration. Cora retains her normal low-air escape behavior.
 
 ### Active gear
 
 - Use `/npc equip Cora artifacts:helium_flamingo` for emergency support during steep falls. Cora activates air swimming if wings have not opened and no charged Create Jetpack is ready. Artifacts controls the charge, cooldown and landing. Long drops can exhaust the charge before landing.
 
-- Use `/npc equip Cora minecraft:elytra` with an available back or chest slot. Working wings, including Modern Foundry Slimelytra, prefer an empty chest slot to leave room for a backpack. With armor already on, compatible wings can use Elytra Slot. During a steep fall, Cora checks flight permission through Caelus and opens her wings automatically. She aims toward the launch column and looks for a safer landing nearby if the floor is hazardous. Leave room for steering. A charged jetpack takes priority. This is an emergency glide and uses no rockets.
+- Equip the Create Ornithopter Glider with `/npc equip Cora createornithopterglider:ornithopterglider` and an empty chest slot. The bot prefers an ordinary glide. When falling over a deep gap with a nearby shelf too high to reach, it can charge a vertical boost for 30 ticks and wait another eight ticks before lifting. It checks for 22 blocks of overhead clearance and respects the configured cooldown. This requires enough time in the air to charge. The bot reproduces the full-charge impulse on the server without calling the packet handler, which sleeps for 400 milliseconds.
+- Use `/npc equip Cora minecraft:elytra` with an available back or chest slot. Working wings, including Modern Foundry Slimelytra, prefer an empty chest slot to leave room for a backpack. With armor already on, compatible wings can use Elytra Slot. During a steep fall, Cora checks flight permission through Caelus and opens her wings automatically. She aims toward the launch column and looks for a safer landing nearby if the floor is hazardous. Over a gap, she checks eight directions for a nearby exposed ledge and aims inland where possible. The search samples up to eight blocks along each axis and twelve blocks down. Leave room for steering. A charged jetpack takes priority. This is an emergency glide and uses no rockets.
 
 - Use `/npc toggle Cora artifacts:night_vision_goggles` to switch equipped goggles on or off. Other equipped Artifacts items with a toggle key work through the same command, including the Universal Attractor and Scarf of Invisibility.
 - Equip `artifacts:cloud_in_a_bottle` for a two-block ledge or `enigmaticlegacyplus:angel_blessing` for a five- or six-block ledge. Send the bot to the top from the foot of the wall, about one block horizontally from the destination. Leave open space above both positions. The bot tries a midair boost when walking fails or takes a long detour. Angel's Blessing requires normal gravity, the default acceleration setting, no Jump Boost and a ready spellstone.
 - Cloud in a Bottle gives the bot a single midair jump on a steep fall near the ground. The mod applies its own fall damage rules. Leave overhead clearance.
 - Tool Belt works with `/npc equip Cora toolbelt:belt`, `/npc stow Cora minecraft:iron_pickaxe` and `/npc unstow Cora minecraft:iron_pickaxe`. A gathering bot that cannot harvest a block can retrieve a suitable tool from its belt or backpack if it has inventory space.
-- Equip a charged Create Jetpack with `/npc equip Cora create_jetpack:jetpack`. Flight Lib handles hover and compressed air. If hover is off, the bot pulses thrust to brake a steep fall. When walking fails or requires a long detour, the navigator can lift over an obstacle, cross a gap and descend to a safe platform. It checks the route in loaded terrain, with a maximum horizontal distance of 28 blocks, rise of 16 blocks and drop of 7 blocks. It needs at least 35 units of air in an available tank for takeoff. Moving ship targets and routes under low ceilings use other navigation options.
+- Equip a charged Create Jetpack with `/npc equip Cora create_jetpack:jetpack`. Flight Lib handles hover and compressed air. If hover is off, the bot pulses thrust to brake a steep fall. When walking fails or requires a long detour, the navigator can lift over an obstacle, cross a gap and descend to a safe platform. It checks the route in loaded terrain, with a maximum horizontal distance of 28 blocks, rise of 16 blocks and drop of 7 blocks. If the direct route is obstructed at every available altitude, the bot checks both sides for a one-turn detour up to nine blocks off the centerline. Both legs together must fit within the 28-block horizontal limit. The bot brakes earlier during planned descents. If a landing becomes unsafe or an obstacle blocks the planned crossing, the bot checks whether it can fly back to the launch point. It retraces a completed turn when needed. Recovery requires a clear return path, safe takeoff area and enough air. After a successful return, a go-to order ends at the launch area. It needs at least 35 units of air in an available tank for takeoff. With auto-equip enabled, a grounded bot can retrieve a charged Create Jetpack or Netherite Jetpack from inventory or a backpack after checking the route. It can fill an empty chest slot or exchange a low-air jetpack for the spare, retaining the original. It leaves unrelated chest equipment and binding-cursed jetpacks in place. With Create Jetpack Curios installed, a bot wearing a chestplate or an Adventurer’s Harness can use a free compatible back slot for the jetpack. It checks that Flight Lib recognizes the equipped jetpack and that Create reports enough air. On the ground, it can also swap a removable back-slot jetpack below the takeoff reserve for a charged spare, keeping the old jetpack in inventory. It leaves locked jetpacks and other back equipment in place. The reserve check happens before launch and does not guarantee enough air for an entire trip. Moving ship targets and routes under low ceilings use other navigation options. For gathering and workstation orders, the bot can land beside a block with clear sight and room to descend. It avoids standing on the target block. In the headless island test, a single glass order took the bot down to a sand deposit and back to an upper-island furnace with a shovel, coal and a charged jetpack.
 - Equip a VC Gliders paraglider with `/npc equip Cora vc_gliders:paraglider_diamond`. Leave the chest slot free for reliable deployment. The bot opens it automatically during a steep fall and folds it on landing. VC Gliders controls durability and flight physics.
 
 

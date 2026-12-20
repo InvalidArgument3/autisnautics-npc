@@ -62,6 +62,7 @@ public final class Navigator {
 
     private final BotPlayer bot;
     private final Miner miner;
+    final IslandTravel island = new IslandTravel();
     private final GrappleTravel grapple;
     private final PoweredFlight flight;
     private boolean attemptedFlight;
@@ -117,7 +118,7 @@ public final class Navigator {
                 || state == State.GRAPPLING || state == State.FLYING) return false;
         if (shortcut == null) {
             if (bot.blockPosition().distSqr(destination) < 16 * 16 || Ships.at(bot.level(), destination) != null
-                    || Ships.at(bot.level(), bot.position()) != null) return false;
+                    || Ships.under(bot) != null) return false;
             retryShortcut = bot.tickCount + 40;
             var route = WaystoneTravel.find(bot, destination);
             if (route == null) return false;
@@ -194,7 +195,8 @@ public final class Navigator {
      */
     @Nullable
     public ChunkPos lookaheadChunk() {
-        if (frame != null || (state != State.MOVING && state != State.SEARCHING)) return null;
+        if (island.active()) return island.lookahead(bot);
+        if (frame != null || (state != State.MOVING && state != State.SEARCHING && state != State.FLYING)) return null;
         ChunkPos cur = bot.chunkPosition();
         if (path != null && idx < path.length()) {
             int end = Math.min(path.length(), idx + 16);
@@ -208,13 +210,17 @@ public final class Navigator {
             if (!bot.record.order.scouting()) return null;
         }
         if (target != null) {
-            Vec3 dest = target.pos();
+            Vec3 dest = Ships.toWorld(bot.level(),target.pos());
             int cx = net.minecraft.util.Mth.floor(dest.x) >> 4, cz = net.minecraft.util.Mth.floor(dest.z) >> 4;
             if (cx != cur.x || cz != cur.z) {
                 return new ChunkPos(cur.x + Integer.signum(cx - cur.x), cur.z + Integer.signum(cz - cur.z));
             }
         }
         return null;
+    }
+
+    boolean flyingToWork() {
+        return state==State.FLYING && target!=null && target.reach() && !island.active();
     }
 
     public State state() {
@@ -300,6 +306,10 @@ public final class Navigator {
         waitTicks = 0;
         miner.reset(bot);
         backingOff = false;
+        if (Ships.under(bot)==null && Ships.at(bot.level(),target.pos())==null && island.start(bot,target,grapple,hasHarness())) {
+            state = island.active()?State.FLYING:State.GRAPPLING;
+            return;
+        }
         HarnessRoute pending = wallRoute;
         wallRoute = null;
         if (pending!=null) {
@@ -366,10 +376,14 @@ public final class Navigator {
     }
 
     public void tick() {
+        if (island.active()) return;
         if (state == State.FLYING) {
             if (!flight.tick(target)) {
                 bot.jetpacks.climb(false);
-                if (bot.onGround() && !target.reach() && bot.position().distanceTo(target.pos()) <= target.range()) {
+                if (flight.returned()) {
+                    failureReason="flight route became unsafe";
+                    state=State.FAILED;
+                } else if (bot.onGround() && (target.reach() ? bot.getEyePosition() : bot.position()).distanceTo(Ships.toWorld(bot.level(),target.pos())) <= target.range()) {
                     state = State.ARRIVED;
                 } else search();
             }
@@ -378,11 +392,31 @@ public final class Navigator {
         if (state == State.GRAPPLING) {
             if (!grapple.tick()) {
                 failures = 0;
+                // Let the brain service a low reserve before committing to the next crossing.
+                var trip=bot.record.order;
+                if(bot.onGround() && !bot.isPassenger() && trip!=null
+                        && (trip.type==Order.Type.GOTO || trip.type==Order.Type.GATHER)
+                        && target!=null && Ships.toWorld(bot.level(),target.pos()).distanceToSqr(bot.position())>9
+                        && bot.record.supplies.canRefuelHere(bot,trip)) {
+                    trip.checkedHarnessSupply=false;
+                    stop();
+                    return;
+                }
                 search();
             }
             return;
         }
         if (state != State.SEARCHING && state != State.MOVING) return;
+        // Never execute even one step from a search in the previous coordinate frame.
+        if(Ships.under(bot)!=frame && (bot.onGround() || bot.isInWater() || Ships.under(bot)!=null)) {
+            if(request!=null) BotManager.get().paths.cancel(bot);
+            request=null;
+            wallRoute=null;
+            badSteps.clear();
+            failures=partials=0;
+            search();
+            return;
+        }
         pos = Ships.toLocal(frame, bot.position());
         if (waitTicks > 0) {
             if (--waitTicks == 0) search();
@@ -455,10 +489,6 @@ public final class Navigator {
     /** Searches again, without stopping, when the target has moved or the bot has stepped onto or off a ship. */
     private void followTarget() {
         if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround() && !bot.isInWater() || miner.busy() || backingOff) return;
-        if (Ships.under(bot) != frame) {
-            search();
-            return;
-        }
         Move m = path.move(idx);
         if (m == Move.PARKOUR || m == Move.PILLAR || m == Move.BRIDGE) return;
         if (strategic && sinceSearch >= 20 && bot.serverLevel().isLoaded(mpos.set(path.x[idx], path.y[idx], path.z[idx]))) {
@@ -598,7 +628,7 @@ public final class Navigator {
         if (frame == null && (MachineFields.unsafeStep(bot, tx, ty, tz)
                 || Snapshots.isDanger(bot.serverLevel().getBlockState(mpos.set(tx, ty, tz)))
                 || Snapshots.isDanger(bot.serverLevel().getBlockState(mpos.set(tx, ty + 1, tz)))
-                || bot.serverLevel().getBlockState(mpos.set(tx, ty - 1, tz)).is(dev.autisnautics.npc.NpcTags.MACHINES))) {
+                || Snapshots.isDanger(bot.serverLevel().getBlockState(mpos.set(tx, ty - 1, tz))))) {
             failureReason = "live hazard";
             search();
             return;
@@ -998,6 +1028,7 @@ public final class Navigator {
     }
 
     private boolean place(BlockPos against, Direction face) {
+        if(!dev.autisnautics.npc.compat.Protection.canPlace(bot,against.relative(face))) return false;
         ItemStackRef held = new ItemStackRef(bot);
         Vec3 hit = Vec3.atCenterOf(against).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
         boolean wasSneaking = bot.isShiftKeyDown();

@@ -27,6 +27,10 @@ final class RecipeSupplies {
                 for (int i = 0; i < portions; i++) slots.add(s -> s.is(bowl.getItem()));
             }
         }
+        return allocate(bot, slots, fetch);
+    }
+
+    static List<Item> allocate(BotPlayer bot, List<? extends Predicate<ItemStack>> slots, boolean fetch) {
         var stacks = new ArrayList<ItemStack>();
         for (var s : bot.getInventory().items) if (plain(s)) stacks.add(s);
         int carried = stacks.size();

@@ -25,6 +25,7 @@ public final class Ships {
     interface Physics {
         void tick(BotPlayer bot, Runnable playerTick);
         void moved(BotPlayer bot);
+        void landed(BotPlayer bot,@Nullable SubLevelAccess deck);
     }
 
     @Nullable static Physics physics;
@@ -35,6 +36,10 @@ public final class Ships {
     public static void tick(BotPlayer bot, Runnable playerTick) {
         if (physics == null) playerTick.run();
         else physics.tick(bot, playerTick);
+    }
+
+    public static void landed(BotPlayer bot,@Nullable SubLevelAccess deck) {
+        if(physics!=null) physics.landed(bot,deck);
     }
 
     /** After the bot's body has moved. */

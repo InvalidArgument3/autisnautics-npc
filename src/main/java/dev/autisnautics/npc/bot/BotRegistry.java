@@ -14,6 +14,7 @@ import java.util.UUID;
 /** All bots on the server, stored in data/autisnautics_npc_bots.dat of the overworld. */
 public final class BotRegistry extends SavedData {
     public static final String ID = "autisnautics_npc_bots";
+    public final TerrainZones zones=new TerrainZones();
     private final Map<UUID, BotRecord> bots = new LinkedHashMap<>();
 
     public static final SavedData.Factory<BotRegistry> FACTORY = new SavedData.Factory<>(BotRegistry::new, BotRegistry::load, null);
@@ -25,6 +26,7 @@ public final class BotRegistry extends SavedData {
             BotRecord rec = BotRecord.load(list.getCompound(i));
             r.bots.put(rec.id, rec);
         }
+        r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
         return r;
     }
 
@@ -33,6 +35,7 @@ public final class BotRegistry extends SavedData {
         ListTag list = new ListTag();
         for (BotRecord r : bots.values()) list.add(r.save());
         tag.put("bots", list);
+        tag.put("terrainZones",zones.save());
         return tag;
     }
 

@@ -9,6 +9,37 @@ import net.minecraft.server.level.ServerPlayer;
 public final class Training {
     private static final String ROOT = "com.cobblemon.mod.common.";
     private Object battle, actor, ai;
+    public final Trainer trainer = new Trainer();
+    boolean won;
+    private void join(BotPlayer bot, Object match) throws ReflectiveOperationException {
+        actor = match.getClass().getMethod("getActor", ServerPlayer.class).invoke(match, bot);
+        ai = Class.forName(ROOT+"battles.ai.StrongBattleAI").getConstructor(int.class).newInstance(3);
+        battle = match;
+        won = false;
+        errors = 0;
+        lastChoice = bot.level().getGameTime();
+    }
+
+    static String duel(BotPlayer bot, ServerPlayer other) throws ReflectiveOperationException {
+        if (bot == other || other.level()!=bot.level() || bot.distanceToSqr(other)>1024 || !other.isAlive()
+                || bot.brain.fighting() || bot.brain.training.active()
+                || other instanceof BotPlayer b && (b.brain.fighting() || b.brain.training.active())) return "cannot battle right now.";
+        var registry = Class.forName(ROOT+"battles.BattleRegistry").getMethod("getBattleByParticipatingPlayer",ServerPlayer.class);
+        if (registry.invoke(null,bot)!=null || registry.invoke(null,other)!=null) return "already in battle.";
+        var builder = Class.forName(ROOT+"battles.BattleBuilder");
+        var result = builder.getMethod("pvp1v1",ServerPlayer.class,ServerPlayer.class)
+            .invoke(builder.getField("INSTANCE").get(null),bot,other);
+        if (!Class.forName(ROOT+"battles.SuccessfulBattleStart").isInstance(result)) return "couldn't start the duel.";
+        var match = result.getClass().getMethod("getBattle").invoke(result);
+        try {
+            bot.brain.training.join(bot,match);
+            if (other instanceof BotPlayer b) b.brain.training.join(b,match);
+        } catch (ReflectiveOperationException e) {
+            match.getClass().getMethod("stop").invoke(match);
+            throw e;
+        }
+        return "started a duel.";
+    }
     private long lastChoice;
     private int errors;
 
@@ -17,7 +48,9 @@ public final class Training {
     public String start(BotPlayer bot) {
         if (battle != null || bot.brain.fighting() || bot.isUsingItem() || bot.containerMenu != bot.inventoryMenu)
             return "is busy.";
-        var target = Cobble.nearby(bot);
+        return start(bot,Cobble.nearby(bot));
+    }
+    String start(BotPlayer bot, net.minecraft.world.entity.LivingEntity target) {
         if (target == null) return "can't see an eligible wild Pokémon within six blocks.";
         return Compat.attempt("Cobblemon training", "couldn't start training.", () -> {
             var registry = Class.forName(ROOT + "battles.BattleRegistry");
@@ -34,6 +67,7 @@ public final class Training {
                 .invoke(builder.getField("INSTANCE").get(null), bot, target);
             if (!Class.forName(ROOT + "battles.SuccessfulBattleStart").isInstance(result))
                 return "couldn't start a wild battle.";
+            won = false;
             battle = result.getClass().getMethod("getBattle").invoke(result);
             actor = battle.getClass().getMethod("getActor", ServerPlayer.class).invoke(battle, bot);
             ai = engine;
@@ -49,6 +83,7 @@ public final class Training {
         if (now - lastChoice < 4 || now % 4 != 0) return true;
         boolean ok = Compat.attempt("Cobblemon turn", false, () -> {
             if ((boolean)battle.getClass().getMethod("getEnded").invoke(battle)) {
+                won = ((List<?>)battle.getClass().getMethod("getWinners").invoke(battle)).contains(actor);
                 battle = actor = ai = null;
                 bot.brain.say(net.minecraft.network.chat.Component.literal("Training finished. My party " + Cobble.roster(bot)));
                 return true;

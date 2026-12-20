@@ -19,6 +19,11 @@ final class StoragePort {
         return Direction.getNearest(Ships.toLocal(Ships.at(bot.level(), pos), bot.getEyePosition()).subtract(Vec3.atCenterOf(pos)));
     }
 
+    static boolean turtle(net.minecraft.resources.ResourceLocation id) {
+        return id.getNamespace().equals("computercraft")
+            && (id.getPath().equals("turtle_normal") || id.getPath().equals("turtle_advanced"));
+    }
+
     static boolean supports(BotPlayer bot, BlockPos pos) {
         var state = bot.level().getBlockState(pos);
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
@@ -28,7 +33,7 @@ final class StoragePort {
             var face = CableFace.find(bot.level(), pos, side(bot, pos));
             return face != null && face.buffer();
         }
-        return BucketPort.supports(id) || state.is(NpcTags.PORTS) || id.getNamespace().equals("functionalstorage")
+        return turtle(id) || BucketPort.supports(id) || state.is(NpcTags.PORTS) || id.getNamespace().equals("functionalstorage")
             && (id.getPath().matches(".*_[124]") || id.getPath().equals("storage_controller"));
     }
 
@@ -109,6 +114,9 @@ final class StoragePort {
         var level = bot.serverLevel();
         if (limit <= 0 || !bot.canInteractWithBlock(pos, 0) || !level.mayInteract(bot, pos)
                 || !level.getWorldBorder().isWithinBounds(pos) || !supports(bot, pos)) return 0;
+        if(turtle(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()))
+                && (!(level.getBlockEntity(pos) instanceof net.minecraft.world.Container cargo) || !cargo.stillValid(bot)
+                    || !dev.autisnautics.npc.compat.Protection.canUse(bot,pos))) return 0;
         Direction side = side(bot, pos);
         if (BucketPort.supports(BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock())))
             return BucketPort.transfer(bot,BucketPort.accessibleTank(bot,pos),filter,deposit);

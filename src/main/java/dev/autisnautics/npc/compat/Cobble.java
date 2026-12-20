@@ -62,6 +62,35 @@ public final class Cobble {
         });
     }
 
+    /** Find a standing position with a clear interaction ray to a permitted machine. */
+    static BlockPos healerApproach(BotPlayer bot,BlockPos origin,java.util.Set<BlockPos> rejected) {
+        var level=bot.serverLevel();
+        var machine=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("cobblemon:healing_machine"));
+        if(machine==net.minecraft.world.level.block.Blocks.AIR) return null;
+        BlockPos best=null;
+        double distance=Double.POSITIVE_INFINITY;
+        for(var pos:BlockPos.withinManhattan(origin,16,5,16)) {
+            if(!level.isLoaded(pos) || !level.getBlockState(pos).is(machine)
+                || !level.mayInteract(bot,pos) || !Protection.canUse(bot,pos)) continue;
+            for(var p:BlockPos.withinManhattan(pos,3,2,3)) {
+                if(rejected.contains(p) || !level.isLoaded(p) || !level.getWorldBorder().isWithinBounds(p)) continue;
+                var feet=net.minecraft.world.phys.Vec3.atBottomCenterOf(p);
+                var eye=feet.add(0,bot.getEyeHeight(),0);
+                double d=bot.distanceToSqr(feet);
+                if(d>=distance || eye.distanceTo(pos.getCenter())>bot.blockInteractionRange()-0.5) continue;
+                var ground=level.getBlockState(p.below());
+                if(!ground.isFaceSturdy(level,p.below(),net.minecraft.core.Direction.UP)
+                    || dev.autisnautics.npc.ai.Snapshots.isDanger(ground)
+                    || !level.getFluidState(p).isEmpty() || !level.noCollision(bot,bot.getBoundingBox().move(feet.subtract(bot.position())))) continue;
+                var hit=level.clip(new ClipContext(eye,pos.getCenter(),ClipContext.Block.OUTLINE,ClipContext.Fluid.NONE,bot));
+                if(hit.getType()!=HitResult.Type.BLOCK || !pos.equals(hit.getBlockPos())) continue;
+                best=p.immutable();
+                distance=d;
+            }
+        }
+        return best;
+    }
+
     /** Click a reachable healer. The machine enforces charge, battle and party rules. */
     public static String heal(BotPlayer bot) {
         if (entity == null) return "can't use Cobblemon here.";
@@ -98,8 +127,13 @@ public final class Cobble {
         return "can't reach a visible healing machine.";
     }
 
-    private static boolean eligible(BotPlayer bot, LivingEntity e) {
-        return entity.isInstance(e) && e.isAlive() && bot.distanceToSqr(e) <= 36
+    public static boolean ready() { return entity != null; }
+    static Object member(LivingEntity e) throws ReflectiveOperationException { return pokemon.invoke(e); }
+    static boolean eligible(BotPlayer bot, LivingEntity e) {
+        return bot.distanceToSqr(e) <= 36 && candidate(bot,e);
+    }
+    static boolean candidate(BotPlayer bot, LivingEntity e) {
+        return entity.isInstance(e) && e.isAlive()
             && bot.hasLineOfSight(e) && bot.level().mayInteract(bot, e.blockPosition())
             && Protection.canUse(bot, e.blockPosition()) && Protection.canAttack(bot, e)
             && Compat.attempt("Cobblemon", false, () -> battle.invoke(e) == null
@@ -116,7 +150,10 @@ public final class Cobble {
     public static String capture(BotPlayer bot, Predicate<ItemStack> selection) {
         if (entity == null) return "can't use Cobblemon here.";
         if (bot.brain.training.active() || bot.brain.fighting() || bot.isUsingItem() || bot.containerMenu != bot.inventoryMenu) return "is busy.";
-        var target = nearby(bot);
+        return capture(bot, selection, nearby(bot));
+    }
+
+    static String capture(BotPlayer bot, Predicate<ItemStack> selection, LivingEntity target) {
         if (target == null) return "can't see a catchable wild Pokémon within six blocks.";
         var point = target.getBoundingBox().getCenter();
         if (!bot.brain.combat.clearShot(target, bot.getEyePosition(), point)) return "can't get a clear throw.";

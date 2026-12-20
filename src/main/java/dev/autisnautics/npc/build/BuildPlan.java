@@ -83,6 +83,14 @@ public final class BuildPlan extends ArrayList<BuildPlan.Cell> {
       return plan;
    }
 
+   static BuildPlan targets(Map<BlockPos,BlockState> targets) {
+      BuildPlan result=new BuildPlan();
+      targets.forEach((p,state)->result.add(new Cell(p,state)));
+      result.sort(Comparator.comparingInt((Cell c)->holdsItself(c.state())?0:1)
+         .thenComparingInt(c->c.pos().getY()));
+      return result;
+   }
+
    public Map<Item, Integer> materials() {
       Map<Item, Integer> out = new LinkedHashMap<>();
 
@@ -117,7 +125,7 @@ public final class BuildPlan extends ArrayList<BuildPlan.Cell> {
       }
    }
 
-   private static boolean isUpperHalf(BlockState state) {
+   static boolean isUpperHalf(BlockState state) {
       for (String name : new String[]{"half", "double_half"}) {
          Property<?> property = state.getBlock().getStateDefinition().getProperty(name);
          if (property != null && state.getValue(property) == DoubleBlockHalf.UPPER) {
@@ -128,10 +136,13 @@ public final class BuildPlan extends ArrayList<BuildPlan.Cell> {
       return false;
    }
 
-   private static boolean isBedHead(BlockState state) {
+   static boolean isBedHead(BlockState state) {
       return state.hasProperty(BlockStateProperties.BED_PART) && state.getValue(BlockStateProperties.BED_PART) == BedPart.HEAD;
    }
 
    public static record Cell(BlockPos pos, BlockState state) {
+      public boolean doubleSlab() {
+         return state.hasProperty(BlockStateProperties.SLAB_TYPE) && state.getValue(BlockStateProperties.SLAB_TYPE)==SlabType.DOUBLE;
+      }
    }
 }

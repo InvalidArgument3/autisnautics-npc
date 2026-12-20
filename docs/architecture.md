@@ -113,16 +113,18 @@ The planner emits a `Plan.Farm` step for renewable supplies after accounting for
 
 ### Finding missing resources
 
+BlockFinder checks the first 48 blocks before expanding wide searches near the order origin. For searches beyond 64 blocks it enumerates loaded columns without loading chunks, copies sections under the existing per-tick snapshot budget and uses a local worker to sort the selected sections by distance. The ore visibility flood stays bounded around the bot.
+
 Crafter enters SCOUT for missing gatherable inputs and absent farm sources. ResourceSearch prefers loaded animals, drops or matching surface blocks, then tries waypoints on expanding rings. Navigation uses short walking hops without digging or placing blocks. With an online owner and `generateWhileScouting` enabled (default), the active trip can use normal region tickets to generate terrain. Eligibility is checked separately for the current and adjacent ticket centers within the world border and the waypoint radius plus 32 blocks. Minecraft may generate surrounding chunks beyond these centers. Budget limits and queue admission still apply. A bounded live surface check supplements snapshots near a scout when newly loaded sections are missing from the worker result. Scouting is disabled aboard ships and while mounted.
 
-SITE runs Gatherer or FarmWork around the temporary work center. RETURN walks back to the original order position before replanning with the actual inventory. The order saves the waypoint cursor, stop count and away flag so an interrupted trip can return before replanning. Searches share a limit of 64 site visits per order. An exhausted search or failed return reports the missing item. The server setting `[crafting] exploreRadius` limits search centers to 96 blocks by default (0 disables, maximum 128). Material collection can reach another 32 blocks from each center.
+SITE runs Gatherer or FarmWork around the temporary work center. RETURN walks back to the original order position before replanning with the actual inventory. The order saves the waypoint cursor, stop count and away flag so an interrupted trip can return before replanning. Scouts check the opening corridor, then sample concentric rings up to the configured edge. The waypoint cursor and site visits are bounded at 730 per order. An exhausted search or failed return reports the missing item. The server setting `[crafting] exploreRadius` limits search centers to 512 blocks by default (0 disables, maximum 512). Material collection can reach another 32 blocks from each center.
 
 ### Crafting on request
 
 `/npc craft <bot> <item> [count]` makes the bot gather, smelt and craft whatever the item needs, with real crafting
 tables, furnaces, cutting boards, heated cooking pots, stonecutters and smithing tables. Deciding is separate from acting:
 
-1. **Snapshot** (main thread, spread over ticks): `Survey` counts what can be dug up within `searchRadius` (48), and the bot's stock, tools and nearby stations are copied.
+1. **Snapshot** (main thread, spread over ticks): `Survey` counts what can be dug up within loaded sections of `searchRadius` (512 by default), and the bot's stock, tools and nearby stations are copied.
 2. **Plan** (`Planner`, one low-priority worker thread): pure computation on that snapshot and an immutable `RecipeBook`. It never touches a level or an entity. The result is a plain list of steps.
 3. **Act** (`Crafter`, main thread): does one step at a time through the normal skills and menus, and asks for a new plan when the world turns out different (at most 12 times).
 
@@ -293,7 +295,7 @@ when it is absent or unsupported.
 | Adventure's Harness | `adventurers_harness` | done | Rope swings, quick pulls, charged single-hook launches and climbing using the harness leg solver (`HarnessGrapple`, `HarnessClimb`) |
 | Yo Hooks | `yo_hooks` | done | Grapple travel through reflection (`YoHooksGrapple`) |
 | Patchouli | `patchouli` | done | Field manual book (`PatchouliGuide`) |
-| Cobblemon | `cobblemon` | partial | Wild capture, party status, healing machines and a single bot-controlled wild battle per training command (`Cobble`, `Training`) |
+| Cobblemon | `cobblemon` | partial | Capture, storage, party management, training goals, healing, evolution, bot tournaments and player battles (`Cobble`, `Trainer`, `Training`) |
 | Applied Energistics 2 | `ae2` | item transfers | Wired and wireless ME and crafting terminals, portable cells and interface deposits. Explicit `mecraft` orders submit standalone AE2 jobs for missing items and collect the results |
 | Artifacts | `artifacts` | selected actions | Toggle equipped items and use Cloud in a Bottle on a fall |
 | Tool Belt | `toolbelt` | storage | Store or retrieve tools, including during gathering |
@@ -327,7 +329,7 @@ What is left is planned task by task in [handoff.md](handoff.md).
 - **Phase 4 — combat breadth** (done): Iron's Arms & Artifice guns (aim, reload), Iron's Spellbooks casting, Better Combat / Simply Swords combos; Warhost-style formations and army orders, selection groups.
 - **Phase 5 — building:** AW2 `.aws` template port, hut/house presets, "build shelter" order.
 - **Phase 6 — LLM mode:** natural-language → `Order` calls through an allow-listed task API, consult-on-failure, token budget and caching, per-bot mode switch.
-- **Phase 7 — stretch:** Cobblemon training and battles, radial command wheel UI, bot-to-bot trading.
+- **Phase 7 — stretch:** Radial command wheel UI, bot-to-bot trading.
 
 ### Mod integration test profile
 
@@ -367,3 +369,15 @@ CliffWork chooses a supported approach beside an exposed face. The leg solver ru
 ## Partial craft orders
 
 CraftPlanning captures item ingredients for unsupported recipes on the server thread, including the base and repeated stages of Create sequenced assembly. For a missing single craft goal, Planner.withPreparation can run a second search over that snapshot. It chooses one recipe per blocked step and shares stock across branches. A missing dependency prevents execution of its parent while independent branches can still run. PREPARING carries the executable steps and required materials separately. Crafter can explore for missing resources, then reports the outstanding work privately without counting a machine output as delivered.
+
+## Deployer jobs
+
+CraftPlanning classifies the ordered operations separately from the planner's aggregate item counts. DEPLOY_PRESS requires evidence of both machines. Crafter verifies a reachable idle press before starting a combined job. RecipeSupplies allocates the full set of inputs for one attempt, including repeated stages. CreateDeployment runs on the server thread and uses item handlers for the hand and depot. Each new feed requires the previous input to have been consumed and the recipe ID and step on the workpiece to match. The bot leaves changed or foreign stock alone. The actual final roll determines success. For tracks the bot transfers the original component-bearing stack to CreateProcessing for pressing. Interrupted jobs do not automatically reclaim items from shared machines.
+
+## Cobblemon trainers
+
+BotRecord saves the starter countdown and claim, favorite species, type preference and training style. Cobblemon stores the team under the server player UUID. Trainer runs its search on the server thread once per second, with normal navigation between scans. Combat defense takes precedence. BotRecord saves the training command and patrol origin. The trainer restarts the goal after loading and cancels it on new orders. Invitations and tournament brackets remain temporary. Training owns turns only for battles initiated through these commands. Two NPCs share one native PvP match with a separate AI per actor. Human choices remain with the player.
+
+## Island travel
+
+Navigator checks for a deep gap before walking to a feet target. IslandTravel tries a harness route first. AirMount reads Cobblemon riding properties and follows up to two passive evolution links for trainer priorities. Mounts use native send-out, boarding and recall. The headless rider has no client to drive it, so IslandTravel supplies collision-checked server movement using the applicable AIR, LAND or LIQUID speed stat. Surface rides require a clear corridor. Direct long flights use the existing adjacent work-area ticket and check each segment as terrain loads. It does not simulate client flight controls, individual flight tricks or a custom stamina drain. Movement orders received in flight take effect after landing. Before launch the bot considers four altitudes and lateral waypoints up to ten blocks off the direct line. A blocked flight retraces the route, including a completed turn. It waits for help if the return route is obstructed too.

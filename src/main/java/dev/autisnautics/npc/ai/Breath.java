@@ -34,9 +34,19 @@ final class Breath {
             nextGearCheck = bot.tickCount + (diving ? 40 : 10);
             if (diving) dev.autisnautics.npc.compat.Diving.prepare(bot);
         }
-        if (!bot.isInWater() || bot.isPassenger()) {
-            gasping = false;
-            dry = bot.blockPosition();
+        if (bot.isPassenger()) {
+            gasping=false;
+            return false;
+        }
+        if (!bot.isInWater()) {
+            dry=bot.blockPosition();
+            // Surfacing can launch the player completely clear of the water.
+            // Keep recovering instead of immediately following an underwater order.
+            if (gasping && bot.getAirSupply()<Math.min(ENOUGH,bot.getMaxAirSupply())) {
+                nav.stop();
+                return true;
+            }
+            gasping=false;
             return false;
         }
         boolean under = bot.isEyeInFluid(FluidTags.WATER);
@@ -48,7 +58,7 @@ final class Breath {
             gasping = true;
             dives++;
             look = 0;
-        } else if (supply >= ENOUGH) {
+        } else if (supply >= Math.min(ENOUGH,bot.getMaxAirSupply())) {
             gasping = false;
             return false;
         }
@@ -62,8 +72,12 @@ final class Breath {
             if (air == null) air = dry; // back the way it came
         }
         if (air == null) return false; // getting on is the best it can do
-        nav.moveTo(Target.feet(air.getBottomCenter(), 0.9), air.asLong());
-        nav.tick();
+        // A route to air must not break a tank wall or open a flooded ceiling.
+        if (nav.scoutTo(Target.feet(air.getBottomCenter(), 0.9), air.asLong())==Navigator.State.FAILED) {
+            nav.stop();
+            if (dry!=null && !dry.equals(air)) air=dry;
+            else look=0;
+        }
         return true;
     }
 
@@ -110,12 +124,29 @@ final class Breath {
         return false;
     }
 
-    /** The nearest water cell with air over it. */
+    /** Search connected, player-height passages, ignoring air behind walls. */
     @Nullable
     private BlockPos nearestAir() {
-        for (BlockPos p : BlockPos.withinManhattan(bot.blockPosition(), LOOK_AROUND, LOOK_AROUND, LOOK_AROUND)) {
-            if (!bot.level().isLoaded(p)) continue;
-            if (bot.level().getFluidState(p).is(FluidTags.WATER) && bot.level().isEmptyBlock(p.above())) return p.immutable();
+        var level=bot.level();
+        var origin=bot.blockPosition();
+        var seen=new java.util.HashSet<BlockPos>();
+        var queue=new java.util.ArrayDeque<BlockPos>();
+        queue.add(origin);
+        seen.add(origin);
+        while (!queue.isEmpty()) {
+            var p=queue.remove();
+            for (var direction:net.minecraft.core.Direction.values()) {
+                var next=p.relative(direction);
+                if (!next.closerThan(origin,LOOK_AROUND+1) || !seen.add(next) || !level.isLoaded(next)) continue;
+                var head=next.above();
+                var feetState=level.getBlockState(next);
+                var headState=level.getBlockState(head);
+                if (!feetState.getCollisionShape(level,next).isEmpty() || !headState.getCollisionShape(level,head).isEmpty()) continue;
+                boolean water=feetState.getFluidState().is(FluidTags.WATER);
+                if (headState.isAir() && (water || feetState.isAir() && level.getBlockState(next.below())
+                        .isFaceSturdy(level,next.below(),net.minecraft.core.Direction.UP))) return next;
+                if (water && headState.getFluidState().is(FluidTags.WATER)) queue.add(next);
+            }
         }
         return null;
     }

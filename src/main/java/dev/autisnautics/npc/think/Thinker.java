@@ -92,16 +92,38 @@ public final class Thinker {
         long[] missing = new long[c.sections().length];
         int n = 0;
         int[] counts = new int[kinds.size()];
+        int[] nearest = new int[counts.length];
+        Arrays.fill(nearest,Integer.MAX_VALUE);
         for (long key : c.sections()) {
             Section s = t.get(key);
             if (s == null) {
                 missing[n++] = key;
                 continue;
             }
+            if(!s.live) continue;
             Section.Cells cells = s.cells();
-            if (cells.palette().length == 1) counts[cells.palette()[0]] += 4096;
-            else for (int i = 0; i < 4096; i++) counts[cells.kind(i)]++;
+            int x=(Section.x(key)<<4)-c.x(),y=(Section.y(key)<<4)-c.y(),z=(Section.z(key)<<4)-c.z();
+            int r2=c.radius()*c.radius();
+            if(cells.palette().length==1) {
+                int kind=cells.palette()[0];
+                if(kind<2) continue;
+                int dy=Math.max(0,Math.max(y,-y-15));
+                for(int column=0;column<256;column++) {
+                    int dx=x+(column&15),dz=z+(column>>4),d=dx*dx+dz*dz;
+                    if(d>r2) continue;
+                    counts[kind]+=16;
+                    nearest[kind]=Math.min(nearest[kind],d+dy*dy);
+                }
+            } else for(int i=0;i<4096;i++) {
+                int kind=cells.kind(i);
+                if(kind<2) continue;
+                int dx=x+(i&15),dz=z+(i>>4&15),d=dx*dx+dz*dz;
+                if(d>r2) continue;
+                counts[kind]++;
+                int dy=y+(i>>8);
+                nearest[kind]=Math.min(nearest[kind],d+dy*dy);
+            }
         }
-        return n > 0 && !c.last() ? new Answer.Need(Arrays.copyOf(missing, n), new long[0]) : new Answer.Counted(counts);
+        return n > 0 && !c.last() ? new Answer.Need(Arrays.copyOf(missing, n), new long[0]) : new Answer.Counted(counts,nearest);
     }
 }

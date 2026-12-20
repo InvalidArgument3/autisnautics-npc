@@ -28,12 +28,12 @@ public final class Diving {
         return BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
     }
 
+    static boolean backtank(ItemStack stack) {
+        return id(stack).equals("create:copper_backtank") || id(stack).equals("create:netherite_backtank");
+    }
+
     private static boolean charged(ItemStack s) {
-        return switch (id(s)) {
-            case "create:copper_backtank", "create:netherite_backtank" ->
-                Compat.attempt("Create backtank",false,() -> (boolean)remaining.invoke(null,s));
-            default -> false;
-        };
+        return backtank(s) && Compat.attempt("Create backtank",false,() -> (boolean)remaining.invoke(null,s));
     }
 
     private static boolean available(BotPlayer bot,List<ItemStack> cargo,Predicate<ItemStack> match) {
@@ -66,10 +66,33 @@ public final class Diving {
         if (head.isEmpty() ? !available(bot,cargo,helmet) : !HELMET.test(head)) return;
         Predicate<ItemStack> tank = s -> charged(s) && Wearables.automatic(s);
         if (!supplied(bot)) {
-            if (!bot.getItemBySlot(EquipmentSlot.CHEST).isEmpty() || !available(bot,cargo,tank)) return;
-            Wearables.equipArmor(bot,tank,EquipmentSlot.CHEST);
+            if (!available(bot,cargo,tank)) return;
+            var worn=bot.getItemBySlot(EquipmentSlot.CHEST);
+            if (worn.isEmpty()) Wearables.equipArmor(bot,tank,EquipmentSlot.CHEST);
+            else replaceEmpty(bot,worn,cargo,tank);
         }
         if (head.isEmpty() && supplied(bot)) Wearables.equipArmor(bot,helmet,EquipmentSlot.HEAD);
+    }
+
+    private static void replaceEmpty(BotPlayer bot,ItemStack worn,List<ItemStack> cargo,Predicate<ItemStack> tank) {
+        if (!bot.record.autoEquip || bot.isUsingItem() || bot.containerMenu!=bot.inventoryMenu
+                || !Wearables.automatic(worn) || !backtank(worn)) return;
+        // A missing capability or a failed air check must never authorize removal.
+        if (!Compat.attempt("Create depleted backtank",false,()->!(boolean)remaining.invoke(null,worn))) return;
+        var inv=bot.getInventory();
+        var spare=tank.and(s->s.getCount()==1 && s.canEquip(EquipmentSlot.CHEST,bot));
+        if (inv.items.stream().noneMatch(spare)) {
+            for (var stack:cargo) if (spare.test(stack) && Packs.retrieve(bot,stack,1)==1) break;
+        }
+        for (int i=0;i<inv.items.size();i++) {
+            var next=inv.getItem(i);
+            if (!spare.test(next)) continue;
+            if (bot.getItemBySlot(EquipmentSlot.CHEST)!=worn) return;
+            inv.setItem(i,worn);
+            bot.setItemSlot(EquipmentSlot.CHEST,next);
+            inv.setChanged();
+            return;
+        }
     }
 
     private static boolean supplied(BotPlayer bot) {

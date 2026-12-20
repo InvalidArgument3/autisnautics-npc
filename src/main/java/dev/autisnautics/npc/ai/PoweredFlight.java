@@ -10,7 +10,8 @@ import net.minecraft.world.phys.Vec3;
 /** Short powered crossings in loaded terrain. Fly above the obstruction, then descend onto solid ground. */
 final class PoweredFlight {
     private final BotPlayer bot;
-    private Vec3 landing;
+    private Vec3 landing, requested, bend, launch, passedBend;
+    private boolean returning;
     private double altitude;
     private long until;
     private boolean crossing;
@@ -19,9 +20,19 @@ final class PoweredFlight {
     PoweredFlight(BotPlayer bot) { this.bot = bot; }
 
     boolean start(Target target) {
-        if (target.reach() || !bot.onGround() || bot.isPassenger() || bot.isInWater()
+        if (!bot.onGround() || bot.isPassenger() || bot.isInWater()
                 || Ships.under(bot) != null || Ships.at(bot.level(), target.pos()) != null) return false;
         Vec3 from = bot.position(), to = target.pos();
+        requested=to;
+        returning=false;
+        passedBend=null;
+        if (target.reach()) {
+            double horizontal=to.subtract(from).horizontalDistance();
+            if (horizontal<6 || horizontal>31 || !bot.level().isLoaded(BlockPos.containing(to))
+                    || !bot.jetpacks.ready(bot,35) && !bot.jetpacks.hasSpare(bot,35)) return false;
+            to=IslandTravel.workLanding(bot,target,from);
+            if (to==null) return false;
+        }
         double distance = to.subtract(from).horizontalDistance();
         double rise = to.y - from.y;
         jumping = false;
@@ -44,20 +55,51 @@ final class PoweredFlight {
             }
         }
         if (distance > 28 || rise > 16 || rise < -7 || distance < 3 && rise < 2
-                || !bot.jetpacks.ready(bot, 35) || !safeLanding(to)) return false;
+                || !safeLanding(to)) return false;
+        boolean ready=bot.jetpacks.ready(bot,35);
+        if (!ready && !bot.jetpacks.hasSpare(bot,35)) return false;
         double bottom = Math.max(from.y, to.y) + 0.8;
-        for (double y = bottom; y <= bottom + 6; y++) {
+        bend=null;
+        // Prefer a straight crossing. Only try a lateral waypoint if every
+        // direct altitude is blocked. Keep the entire route within flight range.
+        for (int pass=0; pass<(distance>=6 ? 2 : 1); pass++) {
+          for (double y = bottom; y <= bottom + 6; y++) {
             Vec3 a = new Vec3(from.x, y, from.z), b = new Vec3(to.x, y, to.z);
             if (!clear(from, a) || !clear(to, b)) break;
             // Momentum carries the bot above the release point.
-            if (!clear(a, b) || !clear(a.add(0,1,0), b.add(0,1,0))) continue;
+            if (pass==0) {
+                if (!corridor(a,b)) continue;
+            } else {
+                bend=detour(a,b);
+                if (bend==null) continue;
+            }
+            if (!ready && !bot.jetpacks.equipSpare(bot,35)) return false;
             landing = to;
+            launch=from;
             altitude = y;
             crossing = false;
             until = bot.level().getGameTime() + 850;
             return true;
+          }
         }
         return false;
+    }
+
+    private boolean corridor(Vec3 a,Vec3 b) {
+        return clear(a,b) && clear(a.add(0,1,0),b.add(0,1,0));
+    }
+
+    private Vec3 detour(Vec3 a,Vec3 b) {
+        var side=b.subtract(a).normalize().cross(new Vec3(0,1,0));
+        var center=a.lerp(b,0.5);
+        for (int offset=3;offset<=9;offset+=2) {
+            for (int sign:new int[]{1,-1}) {
+                var via=center.add(side.scale(sign*offset));
+                if (a.distanceTo(via)+via.distanceTo(b)>28) return null;
+                if (corridor(a,via) && corridor(via,b)) return via;
+            }
+        }
+        return null;
     }
 
     private boolean safeLanding(Vec3 to) {
@@ -115,25 +157,55 @@ final class PoweredFlight {
         return true;
     }
 
+    private boolean turnBack(Vec3 p) {
+        if (returning || bot.onGround() || !safeLanding(launch)) return false;
+        var aboveLaunch=new Vec3(launch.x,altitude,launch.z);
+        var aboveHere=new Vec3(p.x,altitude,p.z);
+        if (!clear(launch,aboveLaunch) || !clear(p,aboveHere)) return false;
+        if (passedBend==null ? !corridor(aboveHere,aboveLaunch)
+                : !corridor(aboveHere,passedBend) || !corridor(passedBend,aboveLaunch)) return false;
+        returning=true;
+        bend=passedBend;
+        landing=launch;
+        crossing=p.y>=altitude-0.2;
+        until=bot.level().getGameTime()+850;
+        return true;
+    }
+
+    boolean returned() { return returning && bot.onGround() && bot.position().distanceTo(launch)<1.5; }
+
     boolean tick(Target target) {
         Vec3 p = bot.position();
-        if (bot.level().getGameTime() > until || target.pos().distanceToSqr(landing) > 1
-                || !safeLanding(landing) || bot.isPassenger() || bot.isInWater()) return false;
-        if (jumping) return jump(p);
+        if (bot.level().getGameTime() > until || bot.isPassenger() || bot.isInWater()) return false;
+        if (jumping) return target.pos().distanceToSqr(requested)<=1 && safeLanding(landing) && jump(p);
         if (!bot.jetpacks.ready(bot,2)) return false;
+        if ((!returning && target.pos().distanceToSqr(requested)>1 || !safeLanding(landing)
+                || !clear(landing,landing)) && !turnBack(p)) return false;
+        if (!returning && crossing && bot.tickCount%4==0) {
+            var next=bend==null ? landing : bend;
+            var ahead=new Vec3(next.x,altitude,next.z);
+            if (!clear(new Vec3(p.x,altitude,p.z),ahead) && !turnBack(p)) return false;
+        }
         double distance = p.subtract(landing).horizontalDistance();
         if (NpcDebug.ON && bot.tickCount % 10 == 0) NpcDebug.log("jetpack to {} from {} at {}", landing, p, bot.getDeltaMovement());
         if (crossing && bot.onGround()) return false;
         if (!crossing && p.y >= altitude - 0.2) crossing = true;
-        boolean descend = crossing && distance < 0.5;
+        if (crossing && bend!=null && bend.subtract(p).horizontalDistance()<0.55
+                && clear(p,landing.add(0,p.y-landing.y,0))) {
+            passedBend=bend;
+            bend=null;
+        }
+        boolean descend = crossing && bend==null && distance < 0.5;
         var velocity = bot.getDeltaMovement();
         boolean climb = !descend && p.y + Math.max(0, velocity.y) * 2 < altitude;
         if (climb && !clear(p, p.add(0, 0.65, 0))) return false;
         if (climb && bot.onGround()) bot.setJumping(true);
-        bot.jetpacks.climb(climb);
+        // Brake before the emergency fall threshold on a planned descent.
+        boolean brake=descend && p.y-landing.y>0.35 && velocity.y < -0.38;
+        bot.jetpacks.climb(climb || brake);
         if (crossing) {
             // Counter horizontal momentum before the landing pad.
-            Vec3 steer = landing.subtract(p).subtract(velocity.scale(5));
+            Vec3 steer = (bend==null ? landing : bend).subtract(p).subtract(velocity.scale(5));
             double error = steer.horizontalDistance();
             if (error > 0.09) {
                 Look.face(bot, p.x + steer.x, p.z + steer.z);

@@ -17,6 +17,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -52,6 +54,9 @@ final class Builder {
     private int watchSince;
     private int cursor, wait, fails, stage;
     private boolean cleanup;
+    private boolean schematic;
+    private int initialRight;
+    private Set<Item> carried=Set.of();
     private final Set<Integer> deferred = new LinkedHashSet<>();
     private final Set<BlockPos> placedByUs = new HashSet<>();
     private final Set<BlockPos> scaffold = new LinkedHashSet<>();
@@ -75,8 +80,8 @@ final class Builder {
         plan = null;
         current = null;
         watchPos = null;
-        cursor = wait = fails = stage = 0;
-        cleanup = false;
+        initialRight = cursor = wait = fails = stage = 0;
+        cleanup = schematic = false;
         deferred.clear();
         placedByUs.clear();
         scaffold.clear();
@@ -96,8 +101,13 @@ final class Builder {
 
     /** Loads the template (off thread) and runs the before-starting checks. True once building may begin. */
     private boolean start(Order o) {
+        schematic=o.schematic!=null;
+        if(schematic && !bot.serverLevel().dimension().location().toString().equals(o.schematic.dimension())) {
+            brain.finish(Component.literal("The schematic is in another dimension."));
+            return false;
+        }
         // A physical supply run may have left the build site outside loaded chunks.
-        if (o.scoutAway) {
+        if (o.scoutAway || schematic && !bot.blockPosition().closerThan(o.pos,24)) {
             var result = nav.moveTo(Target.near(Vec3.atCenterOf(o.pos),6),o.pos.asLong());
             if (result == Navigator.State.FAILED) {
                 brain.finish(Component.translatable("autisnautics_npc.msg.cant_reach",o.pos.toShortString()));
@@ -106,6 +116,10 @@ final class Builder {
             if (result != Navigator.State.ARRIVED) { nav.tick(); return false; }
             nav.stop();
             o.scoutAway = false;
+        }
+        if(schematic) {
+            plan=o.schematic.plan();
+            return prepare(o);
         }
         if (loading == null) loading = TemplateStore.load(o.blocks);
         if (!loading.isDone()) return false;
@@ -121,20 +135,32 @@ final class Builder {
         }
         Direction facing = Direction.from2DDataValue(Math.floorMod(o.count, 4));
         plan = BuildPlan.of(loaded.template(), loaded.byRule(), o.pos, facing);
-        planPositions.clear();
-        for (BuildPlan.Cell cell : plan) planPositions.add(cell.pos());
+        return prepare(o);
+    }
 
-        for (BuildPlan.Cell cell : plan) {
-            if (!level.hasChunkAt(cell.pos())) {
-                brain.finish(Component.translatable("autisnautics_npc.msg.build_chunk", cell.pos().toShortString()));
+    private boolean prepare(Order o) {
+        var level=bot.serverLevel();
+        planPositions.clear();
+        if(schematic) planPositions.addAll(o.schematic.targets());
+        else for (BuildPlan.Cell cell : plan) planPositions.add(cell.pos());
+
+        for (var p : planPositions) {
+            if (!level.hasChunkAt(p)) {
+                brain.finish(Component.translatable("autisnautics_npc.msg.build_chunk",p.toShortString()));
                 return false;
+            }
+        }
+        for (BuildPlan.Cell cell : plan) {
+            if(schematic) {
+                if(level.getBlockState(cell.pos()).equals(cell.state())) initialRight++;
+                continue;
             }
             if (!Protection.canPlace(bot, cell.pos())) {
                 brain.finish(Component.translatable("autisnautics_npc.msg.build_claimed", cell.pos().toShortString()));
                 return false;
             }
         }
-        if (hasBlockEntityInside()) {
+        if (!schematic && hasBlockEntityInside()) {
             brain.finish(Component.translatable("autisnautics_npc.msg.build_block_entity"));
             return false;
         }
@@ -156,10 +182,25 @@ final class Builder {
         return false;
     }
 
+    private int cost(BuildPlan.Cell cell) {
+        if(!cell.doubleSlab()) return 1;
+        return bot.level().getBlockState(cell.pos()).isAir()?2:1;
+    }
+
+    private boolean available(BuildPlan.Cell cell) {
+        var p=cell.pos();
+        var level=bot.serverLevel();
+        return level.isLoaded(p) && level.isInWorldBounds(p) && level.getWorldBorder().isWithinBounds(p)
+            && Ships.at(level,p)==null && (level.getBlockState(p).isAir()
+                || cell.doubleSlab() && level.getBlockState(p).is(cell.state().getBlock())
+                    && level.getBlockState(p).getValue(BlockStateProperties.SLAB_TYPE)!=SlabType.DOUBLE)
+            && level.mayInteract(bot,p) && Protection.canPlace(bot,p);
+    }
+
     /**
      * Settles any fetch trip that just came back, then either sends the next one (a craft order for the largest
      * shortage, at most 64, resuming this build order), or lets building start: nothing is short, or everything
-     * short has been given up on and at least 80% is carried. False when a trip was sent or the order finished.
+     * short has been given up on and at least 80% is carried. Schematic batches use any available stock.
      */
     private boolean fetchMaterials(Order o) {
         var stock = CarriedSupplies.counts(bot);
@@ -168,7 +209,14 @@ final class Builder {
             if (fetched == null || stock.getOrDefault(fetched,0) <= o.fetchingHave) o.gaveUp.add(o.fetchingItem);
             o.fetchingItem = null;
         }
-        Map<Item, Integer> needed = plan.materials();
+        Map<Item, Integer> needed;
+        if(schematic) {
+            needed=new java.util.LinkedHashMap<>();
+            for(var cell:plan) if(available(cell))
+                needed.merge(cell.state().getBlock().asItem(),cost(cell),Integer::sum);
+            // Use carried stock before fetching more. This frees slots on long builds.
+            if(needed.keySet().stream().anyMatch(i->stock.getOrDefault(i,0)>0)) return true;
+        } else needed=plan.materials();
         int total = 0, have = 0;
         Item largest = null;
         int largestShort = 0;
@@ -189,13 +237,17 @@ final class Builder {
             }
         }
         if (largestShort == 0) {
-            if (total == 0 || have >= total * 0.8 || missing.isEmpty()) return true;
+            if (schematic || total == 0 || have >= total * 0.8 || missing.isEmpty()) return true;
             brain.finish(Component.translatable("autisnautics_npc.msg.build_missing", missing.toString()));
             return false;
         }
         // A build can use finished goods. The crafting planner intentionally excludes
         // its own requested output, so try a designated supplier before asking it.
         String id = BuiltInRegistries.ITEM.getKey(largest).toString();
+        return request(o,largest,id,largestShort,stock);
+    }
+
+    private boolean request(Order o,Item largest,String id,int largestShort,Map<Item,Integer> stock) {
         Order supply = bot.record.supplies.supply(bot,o,largest.getDefaultInstance(),id,largestShort);
         if (supply != null) {
             brain.accept(supply);
@@ -210,6 +262,7 @@ final class Builder {
 
     private void work(Order o) {
         ServerLevel level = bot.serverLevel();
+        if(schematic) carried=CarriedSupplies.counts(bot).keySet();
         if (bot.tickCount % 20 == 0) {
             int right = 0;
             for (BuildPlan.Cell cell : plan) if (level.getBlockState(cell.pos()).equals(cell.state())) right++;
@@ -232,8 +285,13 @@ final class Builder {
                 current = null;
                 continue;
             }
-            if (here.getBlock() == wanted.getBlock()) {
-                if (placedByUs.contains(cell.pos())) level.setBlock(cell.pos(), wanted, 3); // our own block, wrong way round
+            if(schematic && !available(cell)) {
+                cursor=idx+1;
+                current=null;
+                continue;
+            }
+            if (!schematic && here.getBlock() == wanted.getBlock()) {
+                if (placedByUs.contains(cell.pos()) && Protection.canPlace(bot,cell.pos())) level.setBlock(cell.pos(), wanted, 3); // our own block, wrong way round
                 cursor = idx + 1;
                 current = null;
                 continue;
@@ -245,6 +303,19 @@ final class Builder {
             } else if (bot.tickCount - watchSince > 200) {
                 deferCurrent(); // wedged on this cell (reach, digging, placing): later stages get another try
                 continue;
+            }
+            if(schematic && cell.doubleSlab() && here.is(wanted.getBlock())) {
+                if(!carried.contains(wanted.getBlock().asItem())) { cursor=idx+1; continue; }
+                if(!reach(cell)) return;
+                if(--wait>0) return;
+                wait=PLACE_EVERY;
+                int slot=CarriedSupplies.slot(bot,s->s.is(wanted.getBlock().asItem()),()->1);
+                if(slot>=0) {
+                    InventoryHelper.select(bot,slot);
+                    Clicks.use(bot,cell.pos(),here.getValue(BlockStateProperties.SLAB_TYPE)==SlabType.BOTTOM?Direction.UP:Direction.DOWN);
+                }
+                cursor=idx+1;
+                return;
             }
             if (!here.isAir() && !here.canBeReplaced()) {
                 if (!diggable(here, cell)) {
@@ -283,7 +354,7 @@ final class Builder {
             stage = 1;
         } else if (stage == 1) {
             stage = 2;
-            nav.mayBreak = true;
+            nav.mayBreak = !schematic;
         } else {
             return false;
         }
@@ -396,6 +467,11 @@ final class Builder {
 
     /** One placement attempt. True while still working on the cell (walking, waiting, retrying). */
     private boolean place(BuildPlan.Cell cell, int idx) {
+        if(schematic && !carried.contains(cell.state().getBlock().asItem())) {
+            cursor=idx+1;
+            current=null;
+            return false;
+        }
         if (!reach(cell)) return true;
         if (current != cell) {
             current = cell;
@@ -411,6 +487,7 @@ final class Builder {
         Item item = cell.state().getBlock().asItem();
         int slot = CarriedSupplies.slot(bot,s -> s.is(item),() -> remaining(item));
         if (slot < 0) {
+            if(schematic) { cursor=idx+1; current=null; return false; }
             brain.finish(Component.translatable("autisnautics_npc.msg.build_missing", describe(item, remaining(item))));
             return true;
         }
@@ -445,7 +522,19 @@ final class Builder {
         BlockState now = level.getBlockState(cell.pos());
         if (now.getBlock() == cell.state().getBlock()) {
             placedByUs.add(cell.pos());
-            if (!now.equals(cell.state())) level.setBlock(cell.pos(), cell.state(), 3); // same tick, same block: the one allowed direct change
+            if(schematic) {
+                // Only correct orientation. Never copy inventories, fluids, growth or stored resources.
+                var oriented=now;
+                for(var property:now.getProperties())
+                    if(Set.of("axis","facing","rotation","horizontal_facing").contains(property.getName()))
+                        oriented=copyOrientation(oriented,cell.state(),property);
+                if(now.getBlock() instanceof StairBlock)
+                    oriented=copyOrientation(oriented,cell.state(),BlockStateProperties.HALF);
+                if(now.getBlock() instanceof net.minecraft.world.level.block.SlabBlock && !cell.doubleSlab())
+                    oriented=copyOrientation(oriented,cell.state(),BlockStateProperties.SLAB_TYPE);
+                if(!oriented.equals(now) && oriented.canSurvive(level,cell.pos())) level.setBlock(cell.pos(),oriented,3);
+                if(cell.doubleSlab()) { current=null; return true; }
+            } else if (!now.equals(cell.state())) level.setBlock(cell.pos(), cell.state(), 3); // same tick, same block: the one allowed direct change
             cursor = idx + 1;
             current = null;
             fails = 0;
@@ -462,6 +551,7 @@ final class Builder {
     private boolean scaffoldBeneath(BuildPlan.Cell cell) {
         ServerLevel level = bot.serverLevel();
         BlockPos below = cell.pos().below();
+        if(schematic && planPositions.contains(below)) return false;
         if (!level.getBlockState(below).isAir() && !level.getBlockState(below).canBeReplaced()) return false;
         if (!Protection.canPlace(bot, below)) return false;
         int slot = CarriedSupplies.slot(bot,s -> s.is(NpcTags.SCAFFOLD),() -> 1);
@@ -484,10 +574,16 @@ final class Builder {
         return false;
     }
 
+    private static <T extends Comparable<T>> BlockState copyOrientation(BlockState actual,BlockState wanted,
+            net.minecraft.world.level.block.state.properties.Property<T> property) {
+        return actual.setValue(property,wanted.getValue(property));
+    }
+
     private int remaining(Item item) {
         int n = 0;
         for (BuildPlan.Cell cell : plan)
-            if (cell.state().getBlock().asItem() == item && !bot.serverLevel().getBlockState(cell.pos()).equals(cell.state())) n++;
+            if (cell.state().getBlock().asItem() == item && (schematic ? available(cell)
+                    : !bot.serverLevel().getBlockState(cell.pos()).equals(cell.state()))) n+=schematic?cost(cell):1;
         return n;
     }
 
@@ -510,6 +606,42 @@ final class Builder {
             if (bot.serverLevel().getBlockState(cell.pos()).equals(cell.state())) right++;
         nav.mayBreak = true;
         gatherer.reset();
+        if(schematic) {
+            o.progress=right;
+            var stock=CarriedSupplies.counts(bot);
+            for(var cell:plan) {
+                if(!available(cell)) continue;
+                var item=cell.state().getBlock().asItem();
+                String id=BuiltInRegistries.ITEM.getKey(item).toString();
+                if(stock.getOrDefault(item,0)>0) {
+                    if(right>initialRight) { brain.accept(o); return; }
+                    continue;
+                }
+                if(!o.gaveUp.contains(id)) {
+                    request(o,item,id,remaining(item),stock); return;
+                }
+            }
+            var parts=new java.util.LinkedHashMap<Item,Integer>();
+            for(var part:o.schematic.parts()) {
+                var p=part.pos();
+                var level=bot.serverLevel();
+                if(level.isLoaded(p) && level.isInWorldBounds(p) && level.getWorldBorder().isWithinBounds(p)
+                        && level.isEmptyBlock(p) && Ships.at(level,p)==null && level.mayInteract(bot,p) && Protection.canPlace(bot,p))
+                    parts.merge(part.item(),part.count(),Integer::sum);
+            }
+            for(var e:parts.entrySet()) {
+                var item=e.getKey();
+                int missing=e.getValue()-stock.getOrDefault(item,0);
+                String id=BuiltInRegistries.ITEM.getKey(item).toString();
+                if(missing>0 && !o.gaveUp.contains(id)) {
+                    request(o,item,id,missing,stock);
+                    return;
+                }
+            }
+            brain.finish(Component.literal("Schematic: "+right+"/"+plan.size()+" blocks matched, "+o.schematic.skipped()
+                +" unsupported targets. Unavailable: "+(o.gaveUp.isEmpty()?"none":String.join(", ",o.gaveUp))));
+            return;
+        }
         brain.finish(Component.translatable("autisnautics_npc.msg.build_done", right, plan.size(), plan.size() - right));
     }
 }

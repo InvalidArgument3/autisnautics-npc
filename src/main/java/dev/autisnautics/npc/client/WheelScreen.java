@@ -14,7 +14,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * closes without sending anything.
  */
 final class WheelScreen extends Screen {
-    private static final int RADIUS = 78;
+
 
     private final CommandStaffItem.Mode[] modes = CommandStaffItem.Mode.values();
     private final int current;
@@ -48,7 +48,7 @@ final class WheelScreen extends Screen {
 
     private boolean confirm(double x, double y) {
         int selected = WheelSelection.pick(x - width / 2.0, y - height / 2.0, modes.length);
-        if (selected >= 0) PacketDistributor.sendToServer(new WheelPayload(selected, offhand));
+        if (selected >= 0 && minecraft.getConnection()!=null && net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(minecraft.getConnection(),WheelPayload.TYPE.id())) PacketDistributor.sendToServer(new WheelPayload(selected, offhand));
         onClose();
         return true;
     }
@@ -58,11 +58,12 @@ final class WheelScreen extends Screen {
         super.render(gfx, mouseX, mouseY, partialTick);
         int selected = WheelSelection.pick(mouseX - width / 2.0, mouseY - height / 2.0, modes.length);
         int cx = width / 2, cy = height / 2;
-        int step = 360 / modes.length;
+        double step = 360.0 / modes.length;
         for (int i = 0; i < modes.length; i++) {
+            int radius=Math.min(height/2-10,(i&1)==0?68:105);
             double mid = Math.toRadians(-90 + i * step + step / 2.0);
-            int lx = cx + (int) (Math.cos(mid) * RADIUS);
-            int ly = cy + (int) (Math.sin(mid) * RADIUS);
+            int lx = cx + (int) (Math.cos(mid) * radius);
+            int ly = cy + (int) (Math.sin(mid) * radius);
             boolean chosen = i == selected;
             Component label = Component.translatable(
                 "autisnautics_npc.wheel." + modes[i].name().toLowerCase(java.util.Locale.ROOT));
@@ -70,7 +71,7 @@ final class WheelScreen extends Screen {
             if (chosen) {
                 for (int s = 0; s < step; s += 3) {
                     double a = Math.toRadians(-90 + i * step + s);
-                    int px = cx + (int) (Math.cos(a) * (RADIUS - 13)), py = cy + (int) (Math.sin(a) * (RADIUS - 13));
+                    int px = cx + (int) (Math.cos(a) * (radius - 13)), py = cy + (int) (Math.sin(a) * (radius - 13));
                     gfx.fill(px - 1, py - 1, px + 2, py + 2, 0x66FFD75E);
                 }
             }

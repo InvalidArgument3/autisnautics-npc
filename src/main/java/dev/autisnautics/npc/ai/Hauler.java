@@ -31,6 +31,9 @@ final class Hauler {
     private final Navigator nav;
     private final BotBrain brain;
     private boolean open;
+    @Nullable private CreateProcessing draining;
+    private int drainStock;
+    private HoneyHarvest honey;
     private ItemStack borrowed = ItemStack.EMPTY;
     private Wearables.Slot worn;
     private AbstractContainerMenu handheldMenu;
@@ -38,6 +41,7 @@ final class Hauler {
     private final dev.autisnautics.npc.compat.MeCrafting crafting = new dev.autisnautics.npc.compat.MeCrafting();
     private int wait, tries, dockChecks;
     @Nullable private Object dock;
+    @Nullable private net.minecraft.world.level.block.entity.BlockEntity turtle;
     @Nullable private Target drawerApproach;
 
     Hauler(BotPlayer bot, Navigator nav, BotBrain brain) {
@@ -48,12 +52,15 @@ final class Hauler {
 
     void reset() {
         crafting.reset();
+        draining=null;
+        honey=null;
         if (open) Clicks.close(bot);
         returnDevice();
         open = false;
         wait = 0;
         tries = dockChecks = 0;
         dock = null;
+        turtle = null;
         drawerApproach = null;
     }
 
@@ -94,6 +101,25 @@ final class Hauler {
         if (!Protection.canUse(bot, o.pos)) {
             brain.finish(Component.translatable("autisnautics_npc.msg.container_claimed", o.pos.toShortString()), true);
             return;
+        }
+        if(honey!=null) {
+            if(!which.test(BuiltInRegistries.ITEM.get(ResourceLocation.parse("create:honey_bucket")).getDefaultInstance())) {
+                brain.finish(Component.literal("My honey supply changed."),true);
+                return;
+            }
+            var result=honey.tick(bot,nav);
+            if(result==HoneyHarvest.Result.WAIT) return;
+            honey=null;
+            if(result==HoneyHarvest.Result.FAILED) brain.finish(Component.literal("I need a reachable full hive with campfire smoke."),true);
+            return;
+        }
+        if (bot.level().isLoaded(o.pos)) {
+            if (turtle!=null && (turtle.isRemoved() || bot.level().getBlockEntity(o.pos)!=turtle)) {
+                brain.finish(Component.literal("The turtle moved or was replaced. I stopped the transfer."),true);
+                return;
+            }
+            if (turtle==null && StoragePort.turtle(BuiltInRegistries.BLOCK.getKey(bot.level().getBlockState(o.pos).getBlock())))
+                turtle=bot.level().getBlockEntity(o.pos);
         }
         if (o.face != null && bot.level().isLoaded(o.pos)
                 && !o.face.equals(CableFace.find(bot.level(), o.pos, o.face.side(),o.remoteProvider!=null))) {
@@ -150,7 +176,56 @@ final class Hauler {
             if (!install && !o.meBucket && o.type != Order.Type.ME_FLUID && !o.meCraft && bot.level().isLoaded(o.pos) && StoragePort.supports(bot, o.pos)) {
                 int left = o.count > 0 ? o.count - o.progress : Integer.MAX_VALUE;
                 if (left>0 && !readyAtDock(o)) return;
-                int moved = StoragePort.transfer(bot, o.pos, which, in, left);
+                if(draining!=null) {
+                    int result=draining.collect(bot);
+                    if(result==0) { wait=CLICK_EVERY; return; }
+                    draining=null;
+                    if(result<0) {
+                        brain.finish(Component.literal("I couldn't collect the bottle from the drain."),true);
+                        return;
+                    }
+                    var tank=BucketPort.accessibleTank(bot,o.pos);
+                    if(tank==null || tank.getFluidInTank(0).getAmount()<=drainStock) {
+                        brain.finish(Component.literal("The drain lost fluid. Check the connected pipes."),true);
+                        return;
+                    }
+                }
+                boolean measuredDrain=!in && left==1 && o.supply && o.batchFluid>0
+                    && BuiltInRegistries.BLOCK.getKey(bot.level().getBlockState(o.pos).getBlock()).toString().equals("create:item_drain");
+                int moved = measuredDrain ? 0 : StoragePort.transfer(bot, o.pos, which, in, left);
+                if (moved==0 && !in && left==1 && o.supply && o.batchFluid>0) {
+                    int amount=BucketPort.drawBatch(bot,o,which);
+                    if (amount>0) {
+                        brain.finish(Component.literal("Drew "+amount+" mB into my jerrycan."),false);
+                        return;
+                    }
+                }
+                if(measuredDrain) {
+                    var tank=BucketPort.accessibleTank(bot,o.pos);
+                    if(tank!=null && tank.getTanks()==1) {
+                        drainStock=tank.getFluidInTank(0).getAmount();
+                        var fetch=new java.util.ArrayList<Order>(1);
+                        draining=CreateProcessing.supplyDrain(bot,o,which,fetch);
+                        if(!fetch.isEmpty()) {
+                            brain.accept(fetch.getFirst());
+                            return;
+                        }
+                    }
+                    if(draining!=null) { wait=CLICK_EVERY; return; }
+                    if(o.batchFluid<=250 && "create:honey_bucket".equals(o.blocks)
+                            && tank!=null && tank.getTanks()==1 && tank.getFluidInTank(0).isEmpty()
+                            && CreateProcessing.empty(bot,o.pos,dev.autisnautics.npc.craft.RecipeBook.Station.DRAIN)
+                            && bot.getInventory().countItem(net.minecraft.world.item.Items.HONEY_BOTTLE)==0
+                            && (bot.getInventory().countItem(net.minecraft.world.item.Items.GLASS_BOTTLE)>0
+                                || Packs.contents(bot).stream().anyMatch(s->s.is(net.minecraft.world.item.Items.GLASS_BOTTLE)))
+                            && Packs.contents(bot).stream().noneMatch(s->s.is(net.minecraft.world.item.Items.HONEY_BOTTLE))
+                            && CreateProcessing.canCarryHoney(bot,o.batchFluid)
+                            && o.toolAttempts++==0) {
+                        honey=new HoneyHarvest(o.pos,8);
+                        return;
+                    }
+                    moved=StoragePort.transfer(bot,o.pos,which,false,left);
+                }
                 o.progress += moved;
                 if (moved > 0) { wait = CLICK_EVERY; return; }
                 if (o.supply && left>0) {
@@ -244,6 +319,14 @@ final class Hauler {
 
     private boolean requestBuckets(Order o,Predicate<ItemStack> filter,int left) {
         if (!o.supply || !MeTerminals.supports(bot.containerMenu)) return false;
+        if (left==1 && o.batchFluid>0 && o.resume!=null && o.resume.type==Order.Type.CRAFT) {
+            var filled=BuiltInRegistries.ITEM.get(ResourceLocation.parse(o.blocks)).getDefaultInstance();
+            int drawn=filter.test(filled) ? MeTerminals.drawBatch(bot,filled,o.batchFluid) : 0;
+            if (drawn>0) {
+                finishCraft("Drew "+drawn+" mB into my jerrycan.",false);
+                return true;
+            }
+        }
         var buckets = BucketPort.missingBuckets(bot,o,filter,left);
         if (buckets==null) return false;
         brain.accept(buckets);
@@ -502,7 +585,27 @@ final class Hauler {
         return !Tackle.menu(menu) || slot.index==0 || slot.index>=5 && slot.index<21;
     }
 
+    private static boolean printer(AbstractContainerMenu menu) {
+        return menu.getClass().getName().equals("dan200.computercraft.shared.peripheral.printer.PrinterMenu");
+    }
+
+    // DiskDriveMenu exposes an unrestricted slot. Ask the same media providers as the drive.
+    private static boolean media(ItemStack stack) {
+        try {
+            var api=Class.forName("dan200.computercraft.shared.platform.PlatformHelper");
+            var platform=api.getMethod("get").invoke(null);
+            return api.getMethod("getMedia",ItemStack.class).invoke(platform,stack.copy())!=null;
+        } catch(ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
     private int putOne(Predicate<ItemStack> which, int left) {
+        if(bot.containerMenu.getClass().getName().equals("dan200.computercraft.shared.peripheral.diskdrive.DiskDriveMenu")) {
+            if(bot.containerMenu.getSlot(0).hasItem()) return 0;
+            which=which.and(Hauler::media);
+            left=Math.min(left,1);
+        }
         int moved = putCarried(which, left);
         if (moved > 0) return moved;
         // Check the destination before unpacking. Never recursively unpack rejected cargo.
@@ -527,7 +630,7 @@ final class Hauler {
         for (Slot s : menu.slots) {
             if (!Clicks.own(bot, s) || !s.hasItem() || !which.test(s.getItem())) continue;
             int moved;
-            if (!Tackle.menu(menu) && s.getItem().getCount() <= left) {
+            if (!printer(menu) && !Tackle.menu(menu) && s.getItem().getCount() <= left) {
                 moved = Clicks.shift(bot, menu, s);
             } else {
                 moved = 0;
@@ -549,8 +652,16 @@ final class Hauler {
         AbstractContainerMenu menu = bot.containerMenu;
         // Create refills a compartment's visible slot during quick-move. Bound each pickup
         // to one stack so a second stack cannot follow it past the order limit.
+        // CC printers keep ink in slot 0 and source paper in 1..6. Only empty the output tray by default.
+        int firstOutput=0;
+        if(bot.record.order.blocks==null) {
+            if(printer(menu)) firstOutput=7;
+            if(menu.getClass().getName().equals("umpaz.brewinandchewin.common.block.entity.container.KegMenu"))
+                firstOutput=5; // reserve the four fermentation inputs and the serving container
+        }
         boolean toolbox = menu.getClass().getName().equals("com.simibubi.create.content.equipment.toolbox.ToolboxMenu");
         for (Slot s : menu.slots) {
+            if (s.index<firstOutput) continue;
             if (!cargoSlot(menu,s) || !s.hasItem() || !which.test(s.getItem()) || !s.mayPickup(bot)) continue;
             if (Packs.room(bot.getInventory(), s.getItem()) == 0 && !Packs.freeOneSlot(bot)) continue;
             int moved;
