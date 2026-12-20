@@ -786,3 +786,15 @@ With `/npc autoequip Cora true`, Cora checks carried and packed gear near deep w
 ### Headless integration testing
 
 See [the test setup and equipment audit](docs/fullpack-testing.md) for the isolated creative server, mod inventory and limits of the checks. Storage tests cover deposits and partial withdrawals in Functional Storage drawers, Sophisticated Storage, Create toolboxes and depots, Immersive Engineering crates, Farmer’s Delight cabinets, Storage Delight drawers and Quark chests. Face-operated compacting drawers need an accessible front.
+
+## Releases
+
+Releases are built by GitHub Actions. Every push to `main` and every pull request runs [Build](.github/workflows/build.yml): Java 21, `./gradlew build` (including tests), and uploads `autisnautics-npc-<version>.jar` as a workflow artifact.
+
+To publish a release:
+
+1. Set `mod_version` in `gradle.properties` to the new version.
+2. Commit the change and tag it `v<version>` (the tag must match `mod_version`).
+3. Push the tag: `git push origin v<version>`. The [Release](.github/workflows/release.yml) workflow builds and tests the mod, then publishes a GitHub Release named `v<version>` with `autisnautics-npc-<version>.jar` attached and generated release notes.
+
+A release can also be re-run from the Actions tab (Release → Run workflow) with its existing tag.

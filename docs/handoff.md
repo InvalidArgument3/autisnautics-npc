@@ -524,6 +524,8 @@ Also return null for a block of another mod that is not installed (the result is
 
 A language model turns what a player says into the same `Order`s as everyone else gives. It never moves a bot, runs a command or sees code. Off by default.
 
+**Reference for this work:** [Mindcraft](https://github.com/mindcraft-bots/mindcraft) — an open-source framework for LLM-driven Minecraft bots. Useful for prompt/context layout, the task loop, and how to turn model intent into validated game actions; read it before implementing L1–L4. (See also the Mindcraft CE fork noted in `docs/cognito-report.md`.)
+
 ### L1. Orders from checked JSON
 
 **Design.** `llm/OrderReader.read(JsonObject, BotPlayer, ServerPlayer asker) -> Result(Order order, String error)`.
