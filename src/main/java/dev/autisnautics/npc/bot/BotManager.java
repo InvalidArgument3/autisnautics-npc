@@ -606,6 +606,7 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
         return switch (r.order.type) {
             // A resumed stay order still has to cross chunks to return from a delivery.
             case STAY -> r.entity != null && r.entity.brain.nav.busy();
@@ -619,6 +620,7 @@ public final class BotManager {
      * currently dormant/unloaded so execution begins as soon as its chunk is ready.
      */
     public void issueOrder(BotRecord r, Order order) {
+        r.trainingPlan=""; r.trainingHome=null; r.trainingMember=null;
         r.idleTicks = 0;
         if (r.entity != null && r.entity.isAlive()) {
             r.entity.brain.accept(order);

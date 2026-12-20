@@ -9,7 +9,7 @@ import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
 
-/** Loaded island crossings only. The server supplies motion for a rider without a client. */
+/** Island crossings and safe surface rides. The server supplies motion for a rider without a client. */
 final class IslandTravel {
     private LivingEntity mount;
     private Vec3 home,goal,bend;
@@ -20,6 +20,32 @@ final class IslandTravel {
     private int age,blocked,settle;
     private boolean intermediate;
     private double speed;
+    private String mode="AIR";
+    private boolean surface(BlockPos p,BotPlayer bot) {
+        return mode.equals("LIQUID") && bot.level().getFluidState(p.below()).is(net.minecraft.tags.FluidTags.WATER)
+            || pad(bot,p);
+    }
+
+    // Only ride a straight, supported corridor. Stop on land and replan at either end.
+    private boolean surfaceRide(BotPlayer bot,Vec3 from,Vec3 to,double distance) {
+        if(!dev.autisnautics.npc.compat.Cobble.ready() || distance<12 || distance>64 || Math.abs(from.y-to.y)>0.1 || !pad(bot,BlockPos.containing(to))) return false;
+        boolean water=false;
+        for(int i=0;i<=Math.ceil(distance);i++) {
+            var p=BlockPos.containing(from.lerp(to,Math.min(1,i/distance)));
+            if(!bot.level().isLoaded(p)) return false;
+            if(bot.level().getFluidState(p.below()).is(net.minecraft.tags.FluidTags.WATER)) water=true;
+            else if(!pad(bot,p)) return false;
+        }
+        if(!clear(bot,from.add(0,0.41,0),to.add(0,0.41,0),MachineFields.nearby(bot))) return false;
+        mode=water?"LIQUID":"LAND";
+        retry=bot.tickCount+60;
+        mount=AirMount.launch(bot,mode);
+        if(mount==null) return false;
+        home=from; goal=to; age=blocked=0; mounted=returning=false;
+        bend=null; phase=1;
+        return true;
+    }
+
     private static void debug(String s) {
         if(Boolean.getBoolean("autisnautics_npc.fullPackTest")) System.out.println("NPC_AIR "+s);
     }
@@ -38,6 +64,7 @@ final class IslandTravel {
         Vec3 from=bot.position(), to=Vec3.atBottomCenterOf(BlockPos.containing(t.pos()));
         double dist=to.subtract(from).horizontalDistance();
         if(dist<6 || dist>1024 || !bot.level().getWorldBorder().isWithinBounds(BlockPos.containing(to))) return false;
+        mode="AIR";
         intermediate=dist>64 || Math.abs(to.y-from.y)>24 || !bot.level().isLoaded(BlockPos.containing(to));
         if(!intermediate && !t.reach() && !pad(bot,BlockPos.containing(to))) return false;
         int gap=0;
@@ -50,16 +77,24 @@ final class IslandTravel {
             gap=drop?gap+1:0;
             if(gap>=4) break;
         }
-        if(gap<4 || !pad(bot,bot.blockPosition())) return false;
+        if(!pad(bot,bot.blockPosition())) return false;
+        if(gap<4) return !t.reach() && !intermediate && surfaceRide(bot,from,to,dist);
         if(harness && swingAcross(bot,grapple,from,to,t.reach())) {
             retry=bot.tickCount;
             return true;
         }
         retry=bot.tickCount+30;
+        boolean stream=false;
         if(intermediate) {
             if(!AirMount.available(bot)) return false;
-            to=waypoint(bot,from,to);
-            if(to==null) return false;
+            Vec3 stop=waypoint(bot,from,to);
+            if(stop!=null) to=stop;
+            else {
+                // Fly toward a known coordinate, checking each newly ticketed segment in flight.
+                if(t.reach() || Math.abs(to.y-from.y)>64 || bot.record.lookaheadBlocked) return false;
+                if(bot.level().isLoaded(BlockPos.containing(to)) && !pad(bot,BlockPos.containing(to))) return false;
+                stream=true;
+            }
             dist=to.subtract(from).horizontalDistance();
         } else if(t.reach()) {
             if(!harness && !AirMount.available(bot)) return false;
@@ -79,9 +114,14 @@ final class IslandTravel {
         if(!AirMount.available(bot)) return false;
         home=from; goal=to;
         phase=0; returning=passedBend=false;
-        if(!route(bot,from,to) && !nearbyLanding(bot,from,to)) return false;
+        if(stream) {
+            altitude=Math.max(from.y,to.y)+8;
+            bend=null;
+            if(altitude+5>=bot.level().getMaxBuildHeight()
+                || !clear(bot,from,new Vec3(from.x,altitude,from.z),MachineFields.nearby(bot))) return false;
+        } else if(!route(bot,from,to) && !nearbyLanding(bot,from,to)) return false;
         age=blocked=0; mounted=false;
-        mount=AirMount.launch(bot);
+        mount=AirMount.launch(bot,mode);
         debug("launch "+mount);
         return mount!=null;
     }
@@ -269,6 +309,25 @@ final class IslandTravel {
 
     boolean active() { return mount!=null || settle>0; }
 
+    private boolean rideSurface(BotPlayer bot,Vec3 here) {
+        var delta=goal.subtract(here).multiply(1,0,1);
+        var step=delta.normalize().scale(Math.min(speed,delta.length()));
+        var ahead=BlockPos.containing(here.x+step.x,goal.y,here.z+step.z);
+        var box=mount.getBoundingBox().expandTowards(step).expandTowards(0,2,0).deflate(0.02);
+        mount.setDeltaMovement(Vec3.ZERO);
+        if(delta.length()<0.35 || age>450 || !bot.level().isLoaded(ahead) || !surface(ahead,bot)
+            || !bot.level().noCollision(mount,box) || MachineFields.unsafeVolume(bot,box,MachineFields.nearby(bot))) {
+            bot.stopRiding();
+            AirMount.recall(mount);
+            mount=null; settle=10;
+            return true;
+        }
+        Look.face(bot,goal.x,goal.z); mount.setYRot(bot.getYRot());
+        double lift=mode.equals("LIQUID")?Math.clamp(goal.y-here.y,-0.12,0.18):0;
+        mount.move(MoverType.SELF,step.add(0,lift,0));
+        return true;
+    }
+
     boolean tick(BotPlayer bot) {
         if(mount==null) {
             if(settle>0 && --settle>0 && !bot.onGround()) return true;
@@ -280,7 +339,7 @@ final class IslandTravel {
             if(age<5) return true;
             if(age%5==0 && AirMount.ride(bot,mount)) {
                 mounted=true;
-                speed=AirMount.speed(mount);
+                speed=AirMount.speed(mount,mode);
                 debug("mounted");
                 return true;
             }
@@ -289,9 +348,13 @@ final class IslandTravel {
             AirMount.recall(mount);
         }
         if(age%40==0) debug("phase "+phase+" "+mount.position());
-        if(bot.getVehicle()!=mount || !mount.isAlive()) { mount=null; return false; }
+        if(bot.getVehicle()!=mount || !mount.isAlive()) {
+            if(mount.isAlive()) AirMount.recall(mount);
+            mount=null; return false;
+        }
         Vec3 here=mount.position();
-        if(age>600 && !returning) turnBack();
+        if(!mode.equals("AIR")) return rideSurface(bot,here);
+        if(age>600+Math.ceil(goal.distanceTo(home)/0.24) && !returning) turnBack();
         Vec3 waypoint=phase==0?new Vec3(here.x,altitude,here.z):phase==1?new Vec3(goal.x,altitude,goal.z):goal;
         boolean turning=phase==1 && bend!=null && !passedBend;
         if(turning) waypoint=bend;

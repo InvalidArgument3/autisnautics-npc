@@ -92,6 +92,7 @@ public final class BotBrain {
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
     public void accept(Order order) {
         training.trainer.cancel();
+        rec().trainingPlan=""; rec().trainingHome=null; rec().trainingMember=null;
         action = "order accepted";
         activeTarget = null;
         stuckPending = false;
@@ -271,7 +272,7 @@ public final class BotBrain {
         bot.setSprinting(false);
 
         if (nav.island.active()) {
-            action = "riding to island";
+            action = "riding Pokémon";
             if (!nav.island.tick(bot)) {
                 nav.stop();
                 var trip=rec().order;

@@ -127,7 +127,7 @@ public final class Cobble {
         return "can't reach a visible healing machine.";
     }
 
-    static boolean ready() { return entity != null; }
+    public static boolean ready() { return entity != null; }
     static Object member(LivingEntity e) throws ReflectiveOperationException { return pokemon.invoke(e); }
     static boolean eligible(BotPlayer bot, LivingEntity e) {
         return bot.distanceToSqr(e) <= 36 && candidate(bot,e);

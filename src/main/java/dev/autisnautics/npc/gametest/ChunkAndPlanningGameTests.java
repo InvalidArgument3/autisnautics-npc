@@ -289,14 +289,21 @@ public final class ChunkAndPlanningGameTests {
     }
 
     private static void remoteFlight(GameTestHelper h,boolean chain,boolean delivery) throws Exception {
+        remoteFlight(h,chain,delivery,false);
+    }
+
+    @GameTest(template="arena",timeoutTicks=1600,batch="npc_gap_flight")
+    public static void remoteGapFlight(GameTestHelper h) throws Exception { remoteFlight(h,false,false,true); }
+
+    private static void remoteFlight(GameTestHelper h,boolean chain,boolean delivery,boolean gap) throws Exception {
         if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
         resetForBatch();
         var level=h.getLevel();
         var owner=mockOwner(h,4,1,4);
-        var base=new ChunkPos(owner.chunkPosition().x+(delivery?510:chain?440:380),owner.chunkPosition().z+340);
-        pregenerate(level,base,chain?6:2,0);
+        var base=new ChunkPos(owner.chunkPosition().x+(gap?570:delivery?510:chain?440:380),owner.chunkPosition().z+340);
+        pregenerate(level,base,gap?9:chain?6:2,0);
         var start=new BlockPos(base.getMinBlockX()+8,36,base.getMinBlockZ()+8);
-        var dest=start.offset(chain?96:32,4,0);
+        var dest=start.offset(gap?144:chain?96:32,4,0);
         var stops=chain ? List.of(start,start.offset(32,5,4),start.offset(64,1,0),dest) : List.of(start,dest);
         for(var pad:stops) for(int x=-3;x<=3;x++) for(int z=-3;z<=3;z++)
             level.setBlock(pad.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);

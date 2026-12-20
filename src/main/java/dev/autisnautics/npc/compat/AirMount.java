@@ -11,9 +11,12 @@ public final class AirMount {
         return obj.getClass().getMethod("get"+key).invoke(obj);
     }
     private static boolean air(Object mon) throws ReflectiveOperationException {
+        return supports(mon,"AIR");
+    }
+    private static boolean supports(Object mon,String style) throws ReflectiveOperationException {
         var riding=get(mon,"Riding");
         return riding!=null && !((List<?>)get(riding,"Seats")).isEmpty()
-            && ((Map<?,?>)get(riding,"Behaviours")).keySet().stream().anyMatch(k->((Enum<?>)k).name().equals("AIR"));
+            && ((Map<?,?>)get(riding,"Behaviours")).keySet().stream().anyMatch(k->((Enum<?>)k).name().equals(style));
     }
     static int potential(Object mon,int depth) throws ReflectiveOperationException {
         if(air(mon)) return 3;
@@ -40,7 +43,10 @@ public final class AirMount {
     }
 
     static boolean ready(Object mon) throws ReflectiveOperationException {
-        return air(mon) && 3*(int)get(mon,"CurrentHealth")>=(int)get(mon,"MaxHealth") && get(mon,"Entity")==null
+        return ready(mon,"AIR");
+    }
+    private static boolean ready(Object mon,String style) throws ReflectiveOperationException {
+        return supports(mon,style) && 3*(int)get(mon,"CurrentHealth")>=(int)get(mon,"MaxHealth") && get(mon,"Entity")==null
             && get(mon,"TetheringId")==null && rested(mon);
     }
     public static boolean available(BotPlayer bot) {
@@ -50,22 +56,22 @@ public final class AirMount {
         });
     }
 
-    public static double speed(LivingEntity mount) {
+    public static double speed(LivingEntity mount,String mode) {
         return Compat.attempt("Mount speed",0.3,()->{
             Object mon=Cobble.member(mount);
             var style=Class.forName("com.cobblemon.mod.common.api.riding.RidingStyle");
             var stat=Class.forName("com.cobblemon.mod.common.api.riding.stats.RidingStat");
             var speed=(float)mon.getClass().getMethod("getRideStat",style,stat)
-                .invoke(mon,style.getField("AIR").get(null),stat.getField("SPEED").get(null));
+                .invoke(mon,style.getField(mode).get(null),stat.getField("SPEED").get(null));
             return Math.clamp(0.24+speed*0.003,0.24,0.52);
         });
     }
 
-    public static LivingEntity launch(BotPlayer bot) {
+    public static LivingEntity launch(BotPlayer bot,String mode) {
         if(!Cobble.ready() || bot.brain.training.active()) return null;
         return Compat.attempt("Air mount",null,()->{
             for(Object mon:Cobble.team(bot)) {
-                if(!ready(mon)) continue;
+                if(!ready(mon,mode)) continue;
                 var send=Arrays.stream(mon.getClass().getMethods()).filter(m->m.getName().equals("sendOut$default")).findFirst().orElseThrow();
                 var e=(LivingEntity)send.invoke(null,mon,bot.serverLevel(),bot.position(),null,null,12,null);
                 if(e!=null) return e;

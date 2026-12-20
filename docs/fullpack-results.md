@@ -28,4 +28,6 @@ The [Sable boarding build](fullpack-boarding.sha256) passed 132 unit tests and [
 
 The [search radius build](fullpack-radius.sha256) passed 132 unit tests and [9 headless checks](fullpack-radius.md) including a loaded target at 512 blocks and a compass-guided sand trip to the search boundary.
 
-The [installed build](fullpack-jar.sha256) passed 132 unit tests and [20 headless checks](fullpack-issues.md) covering optional networking, staff selection and supplies, protected wildcard gathering, nearby wood, ores, schematics, harnesses and exploration.
+The [staff and gathering build](fullpack-issues.sha256) passed 132 unit tests and [20 headless checks](fullpack-issues.md) covering optional networking, staff selection and supplies, protected wildcard gathering, nearby wood, ores, schematics, harnesses and exploration.
+
+The [installed build](fullpack-jar.sha256) passed 132 unit tests and [56 headless checks](fullpack-autonomous.md) covering autonomous training, trading, evolution, EVs, ability items, team optimization, mounts, travel and other NPC regressions.

@@ -37,6 +37,9 @@ public final class BotRecord {
     public int starterTicks;
     public boolean gotStarter;
     public String trainerStyle = "balanced", favorite = "";
+    public String trainingPlan="";
+    public BlockPos trainingHome;
+    public UUID trainingMember;
     public String specialty = "balanced";
     public boolean autoWaystones;
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
@@ -88,6 +91,9 @@ public final class BotRecord {
         }
         t.putInt("starterTicks", starterTicks);
         t.putBoolean("gotStarter", gotStarter);
+        t.putString("trainingPlan",trainingPlan);
+        if(trainingMember!=null) t.putUUID("trainingMember",trainingMember);
+        if(trainingHome!=null) t.putLong("trainingHome",trainingHome.asLong());
         t.putString("trainerStyle",trainerStyle);
         t.putString("favorite",favorite);
         t.putString("specialty", specialty);
@@ -119,6 +125,9 @@ public final class BotRecord {
         }
         r.starterTicks = t.getInt("starterTicks");
         r.gotStarter = t.getBoolean("gotStarter");
+        r.trainingPlan=t.getString("trainingPlan");
+        if(t.hasUUID("trainingMember")) r.trainingMember=t.getUUID("trainingMember");
+        if(t.contains("trainingHome")) r.trainingHome=BlockPos.of(t.getLong("trainingHome"));
         if (t.contains("trainerStyle")) r.trainerStyle=t.getString("trainerStyle");
         r.favorite=t.getString("favorite");
         if (t.contains("specialty")) r.specialty = t.getString("specialty");
