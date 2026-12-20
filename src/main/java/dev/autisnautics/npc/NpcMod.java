@@ -99,13 +99,21 @@ public final class NpcMod {
             if (m != null && e.getUpdateCause() == TagsUpdatedEvent.UpdateCause.SERVER_DATA_LOAD) m.server.execute(m::reloaded);
         });
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent e) -> NpcCommands.register(e.getDispatcher(), e.getBuildContext()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) -> {
+            if(!(e.getEntity() instanceof BotPlayer bot)) return;
+            if(dev.autisnautics.npc.compat.Protection.protectedTerrain(bot,e.getPos())) e.setCanceled(true);
+            if(e instanceof net.neoforged.neoforge.event.level.BlockEvent.EntityMultiPlaceEvent multiple)
+                for(var block:multiple.getReplacedBlockSnapshots())
+                    if(dev.autisnautics.npc.compat.Protection.protectedTerrain(bot,block.getPos())) e.setCanceled(true);
+        });
         // Vanilla may finish a delayed STOP on a later tick, after the tool was lost.
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST,
             (net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) -> {
                 if (!(e.getPlayer() instanceof BotPlayer bot)) return;
                 // The harness applies its own tool to loot and wear, leaving the hand empty.
                 var drill = bot.brain.activeDrill;
-                if (e.getState().getDestroySpeed(bot.level(), e.getPos()) < 0 ||
+                if (dev.autisnautics.npc.compat.Protection.protectedTerrain(bot,e.getPos())
+                        || e.getState().getDestroySpeed(bot.level(), e.getPos()) < 0 ||
                         !(drill == null ? e.getState().canHarvestBlock(bot.level(), e.getPos(), bot)
                             : drill.permits(bot,e.getPos(),e.getState()))) {
                     e.setCanceled(true);
@@ -131,16 +139,23 @@ public final class NpcMod {
     }
 
     private static void payloads(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) {
-        e.registrar("1").playToClient(dev.autisnautics.npc.network.DebugPayload.TYPE,
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.Roster.TYPE,
+            dev.autisnautics.npc.network.Roster.CODEC,(payload,ctx)->ctx.enqueueWork(() ->
+                dev.autisnautics.npc.client.ClientMod.showRoster(payload)));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Roster.Choose.TYPE,
+            dev.autisnautics.npc.network.Roster.Choose.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
+                if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
+            }));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.DebugPayload.TYPE,
             dev.autisnautics.npc.network.DebugPayload.CODEC,
             (payload, ctx) -> dev.autisnautics.npc.client.DebugOverlay.accept(payload));
-        e.registrar("1").playToServer(dev.autisnautics.npc.network.WheelPayload.TYPE,
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.WheelPayload.TYPE,
             dev.autisnautics.npc.network.WheelPayload.STREAM_CODEC,
             (payload, ctx) -> ctx.enqueueWork(() -> {
                 if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
                     dev.autisnautics.npc.network.WheelPayload.handle(payload, player);
             }));
-        e.registrar("1").playToServer(dev.autisnautics.npc.network.BotActionPayload.TYPE,
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.BotActionPayload.TYPE,
             dev.autisnautics.npc.network.BotActionPayload.STREAM_CODEC,
             (payload, ctx) -> ctx.enqueueWork(() -> {
                 if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
@@ -167,6 +182,7 @@ public final class NpcMod {
         e.register(dev.autisnautics.npc.gametest.CreeperTests.class);
         e.register(dev.autisnautics.npc.gametest.GiveTests.class);
         e.register(dev.autisnautics.npc.gametest.WheelTests.class);
+        e.register(dev.autisnautics.npc.gametest.IssueTests.class);
         e.register(dev.autisnautics.npc.gametest.RecallAndLeashTests.class);
         if (net.neoforged.fml.ModList.get().isLoaded("simplyswords")) {
             e.register(dev.autisnautics.npc.gametest.SwordAbilityTests.class);

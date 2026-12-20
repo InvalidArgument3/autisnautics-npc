@@ -89,9 +89,11 @@ public final class Planner {
         setTotal = toolBase + q.toolSets.size();
         extraSets = new int[setTotal - stationBase][];
         for (Station s : Station.values()) {
-            // A loose pot cannot cook without a prepared heat source.
-            int i = s.item == null || s == Station.COOKING_POT || s == Station.PRESS || s == Station.MILL ? -1 : book.id(s.item);
+            // Loose machines cannot supply their own power or heat.
+            int i = s.item == null || s.installedOnly() ? -1 : book.id(s.item);
             extraSets[s.ordinal()] = i < 0 ? new int[0] : new int[]{i};
+            if(s==Station.POLISH && book.id("create:red_sand_paper")>=0)
+                extraSets[s.ordinal()]=java.util.stream.IntStream.of(i,book.id("create:red_sand_paper")).filter(v->v>=0).toArray();
         }
         IntArrayList fuels = new IntArrayList();
         for (int i = 0; i < book.fuel.length; i++) if (book.fuel[i] > 0) fuels.add(i);
@@ -124,7 +126,7 @@ public final class Planner {
     private boolean unavailable(RecipeBook.RecipeInfo r) {
         Station s=r.station();
         return s==null || q.banned.contains(r.id())
-            || (s==Station.MILL || s==Station.PRESS || s==Station.COOKING_POT) && !q.near.contains(s);
+            || s.installedOnly() && !q.near.contains(s);
     }
 
     private Plan prepare(Plan normal) {
@@ -461,7 +463,10 @@ public final class Planner {
                 }
             }
             if (best==null) return;
-            blocked.put(item,best.type());
+            String machine = best.type();
+            if (best.station() == Station.DEPLOYER) machine = "create:deployer";
+            if (best.station() == Station.DEPLOY_PRESS) machine = "create:deployer+press";
+            blocked.put(item,machine);
             for (int i=0;i<best.sets().length && !stop();i++) {
                 long total=Math.ceilDiv((long)n,best.count())*best.counts()[i];
                 if (total>1_000_000) { tooBig=true; return; }
@@ -501,7 +506,7 @@ public final class Planner {
 
         void station(Station st, int depth) {
             if (st == Station.HAND || stations.contains(st)) return;
-            int item = book.id(st.item);
+            int item = st==Station.POLISH ? setBest[stationBase+st.ordinal()] : book.id(st.item);
             int before=failures;
             if (!held.contains(item)) need(item, 1, depth + 1);
             if (preparing && before!=failures) return;
@@ -534,7 +539,8 @@ public final class Planner {
                 if (stop() || preparing && failures!=before) return;
                 steps.add(new Plan.Smelt(r.id(), r.station(), times, out, times * r.count(), book.items[f], count));
             } else {
-                steps.add(new Plan.Craft(r.id(), r.station(), times, out, times * r.count()));
+                int attempts=r.station()==Station.CHANCE_WASH ? times*r.counts()[0] : times;
+                steps.add(new Plan.Craft(r.id(), r.station(), attempts, out, times * r.count()));
             }
             stock.addTo(r.output(), times * r.count() - n);
         }

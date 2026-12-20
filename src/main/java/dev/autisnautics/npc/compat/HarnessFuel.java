@@ -20,6 +20,18 @@ public final class HarnessFuel {
         });
     }
 
+    /** Only request fuel if one ordinary item can actually restore the reserve. */
+    public static boolean needsSupply(BotPlayer bot) {
+        if(find==null || bot.containerMenu!=bot.inventoryMenu) return false;
+        return Compat.attempt("Harness reserve",false,()->{
+            var harness=(ItemStack)find.invoke(null,bot);
+            if(harness.isEmpty() || (boolean)canPay.invoke(null,bot,RESERVE)) return false;
+            if(prepare(bot,RESERVE,true)) return false;
+            return (int)insert.invoke(null,harness.copy(),new ItemStack(Items.COAL))==1
+                && Packs.freeOneSlot(bot);
+        });
+    }
+
     private static Method find, canPay, insert, funded;
 
     static void init() throws ReflectiveOperationException {

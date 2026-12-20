@@ -224,4 +224,110 @@ public final class RecallAndLeashTests {
             .thenExecute(() -> ChunkAndPlanningGameTests.releaseOwners(owner))
             .thenSucceed();
     }
+
+    @GameTest(template="arena",batch="npc_mixed_ore",timeoutTicks=600)
+    public static void mixedOreFamily(GameTestHelper h) throws Exception {
+        stoneFloor(h,1,10,1,9);
+        for(String type:java.util.List.of("diamond","iron","copper","coal","gold","emerald","lapis","redstone")) {
+            String family=dev.autisnautics.npc.ai.Gatherer.oreFamily("minecraft:deepslate_"+type+"_ore");
+            var match=dev.autisnautics.npc.ai.Gatherer.parse(family);
+            var plain=net.minecraft.core.registries.BuiltInRegistries.BLOCK.get(net.minecraft.resources.ResourceLocation.parse("minecraft:"+type+"_ore"));
+            h.assertTrue(match!=null && match.test(plain.defaultBlockState()) && !match.test(Blocks.STONE.defaultBlockState()),family);
+        }
+        h.assertTrue(dev.autisnautics.npc.ai.Gatherer.oreFamily("minecraft:diamond").equals("#c:ores/diamond"),"diamond item alias");
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        bot.getInventory().clearContent();
+        bot.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        h.setBlock(4,1,4,Blocks.DIAMOND_ORE);
+        h.setBlock(6,1,4,Blocks.DEEPSLATE_DIAMOND_ORE);
+        h.setBlock(5,1,3,Blocks.IRON_ORE);
+        var server=h.getLevel().getServer();
+        var source=server.createCommandSourceStack().withLevel(h.getLevel()).withPermission(2);
+        int result=server.getCommands().getDispatcher().execute("npc gather "+bot.record.name+" minecraft:deepslate_diamond_ore 5 2",source);
+        h.assertTrue(result==1,"gather command");
+        h.succeedWhen(()->{
+            h.assertTrue(bot.getInventory().countItem(Items.DIAMOND)>=2 && h.getBlockState(new BlockPos(5,1,3)).is(Blocks.IRON_ORE),
+                "mixed ores "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_mixed_diamond_craft",timeoutTicks=900)
+    public static void diamondMaterials(GameTestHelper h) {
+        stoneFloor(h,1,10,1,9);
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        bot.getInventory().clearContent();
+        bot.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        h.setBlock(4,1,4,Blocks.DIAMOND_ORE);
+        h.setBlock(6,1,4,Blocks.DEEPSLATE_DIAMOND_ORE);
+        var home=Order.stay(bot.blockPosition());
+        bot.brain.accept(Order.craft("minecraft:diamond",2,bot.blockPosition(),5,home));
+        h.succeedWhen(()->{
+            h.assertTrue(bot.record.order==home && bot.getInventory().countItem(Items.DIAMOND)>=2
+                && h.getBlockState(new BlockPos(4,1,4)).isAir() && h.getBlockState(new BlockPos(6,1,4)).isAir(),
+                "diamond material acquisition "+bot.brain.debugAction());
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @GameTest(template="arena",batch="npc_sable_deck",timeoutTicks=500)
+    public static void sableDeckFollow(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("sable")) { h.succeed(); return; }
+        stoneFloor(h,1,16,1,10);
+        var center=h.absolutePos(new BlockPos(9,1,5));
+        var lo=center.offset(-2,0,-2);
+        var hi=center.offset(2,0,2);
+        var deck=BlockPos.betweenClosedStream(lo,hi).map(BlockPos::immutable).toList();
+        for(var pos:deck) h.getLevel().setBlockAndUpdate(pos,Blocks.OAK_PLANKS.defaultBlockState());
+        var ship=dev.ryanhcode.sable.api.SubLevelAssemblyHelper.assembleBlocks(h.getLevel(),center,deck,
+            new dev.ryanhcode.sable.companion.math.BoundingBox3i(lo,hi));
+        var owner=owner(h,9,2,5);
+        var bot=BotManager.get().hire(owner.getUUID(),"Owner","DeckBot",h.getLevel(),h.absoluteVec(new Vec3(5.5,1,5.5)),null,true).entity;
+        bot.brain.accept(Order.follow());
+        var dock=h.absolutePos(new BlockPos(3,1,5));
+        h.startSequence().thenExecute(()->{
+            ((dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension)owner).sable$setTrackingSubLevel(ship);
+            var spot=BotManager.findSafeTeleportSpot(h.getLevel(),owner,bot.getBoundingBox(),bot.getRandom());
+            h.assertTrue(spot!=null && spot.y>center.getY()+0.8,"no clear deck spot "+spot);
+        }).thenIdle(5).thenExecute(()->{
+            h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship && Math.abs(bot.getY()-owner.getY())<0.35,
+                "failed boarding tracked="+(dev.autisnautics.npc.compat.Ships.under(bot)==ship)+" "+bot.position()+" owner "+owner.position()+" "+bot.brain.debugAction());
+            System.out.println("NPC Sable deck boarding verified");
+            bot.brain.accept(Order.goTo(dock));
+        }).thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==null
+            && bot.position().distanceTo(Vec3.atBottomCenterOf(dock))<1.6,"failed disembark "+bot.position()+" "+bot.brain.debugAction()))
+            .thenExecute(()->bot.brain.accept(Order.goTo(dev.autisnautics.npc.compat.Ships.nativeBlock(owner).east())))
+            .thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship,
+                "failed walk back "+bot.position()+" "+bot.brain.debugAction()+" "+bot.record.order.type))
+            .thenExecute(()->ChunkAndPlanningGameTests.releaseOwners(owner)).thenSucceed();
+    }
+
+    @GameTest(template="arena",batch="npc_owned_tp",timeoutTicks=120)
+    public static void ownerTeleport(GameTestHelper h) {
+        stoneFloor(h,0,26,0,8);
+        var player=owner(h,23,1,4);
+        var other=owner(h,23,1,6);
+        var manager=BotManager.get();
+        var start=h.absoluteVec(new Vec3(3.5,1,4.5));
+        var mine=manager.hire(player.getUUID(),"Owner","MyWorker",h.getLevel(),start,null,true);
+        var theirs=manager.hire(other.getUUID(),"Other","OtherWorker",h.getLevel(),start.add(0,0,2),null,true);
+        var src=player.createCommandSourceStack().withPermission(2);
+        var commands=h.getLevel().getServer().getCommands();
+        var dispatcher=commands.getDispatcher();
+        for(String prefix:java.util.List.of("npc tp ","npc follow ","npc inventory ")) {
+            var names=dispatcher.getCompletionSuggestions(dispatcher.parse(prefix,src)).join().getList().stream()
+                .map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
+            h.assertTrue(names.contains("MyWorker") && !names.contains("OtherWorker"),prefix+names);
+        }
+        commands.performPrefixedCommand(src,"npc tp OtherWorker");
+        h.assertTrue(theirs.entity.distanceTo(player)>15,"teleported another owner's bot");
+        commands.performPrefixedCommand(src,"npc tp MyWorker");
+        h.assertTrue(mine.entity.distanceTo(player)<6,"active tp failed");
+        mine.entity.teleportTo(start.x,start.y,start.z);
+        manager.sleep(mine);
+        commands.performPrefixedCommand(src,"npc tp MyWorker");
+        h.assertTrue(mine.entity!=null && mine.entity.distanceTo(player)<6 && mine.order.type==Order.Type.FOLLOW,"owner tp failed");
+        ChunkAndPlanningGameTests.releaseOwners(player,other);
+        h.succeed();
+    }
 }

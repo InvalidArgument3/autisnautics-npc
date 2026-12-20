@@ -18,6 +18,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlannerTest {
     @Test
+    void washingReservesInputsWithoutCountingAttemptsAsProduct() {
+        var b=vanilla();
+        b.recipe("wash",Station.CHANCE_WASH,"clay_ball",1,0,slots("sand",4));
+        b.recipe("form",Station.HAND,"lump",1,0,slots("clay_ball",2));
+        var w=new World(b.build()).has("sand",8);
+        w.near.add(Station.CHANCE_WASH);
+        var plan=w.prepare("lump",1);
+        assertTrue(plan.ok(),plan.toString());
+        assertEquals(List.of(new Plan.Craft("wash",Station.CHANCE_WASH,8,"clay_ball",2),
+                new Plan.Craft("form",Station.HAND,1,"lump",1)),plan.steps());
+        assertFalse(w.has("sand",7).prepare("lump",1).ok());
+    }
+
+    @Test
+    void deployerNeedsInstalledEquipmentAndCountsWholeBatches() {
+        var b = vanilla();
+        b.recipeInfo("assemble","create:sequenced_assembly",Station.DEPLOYER,"mechanism",1,0,
+            slots("sheet",1,"gear",5,"large",5,"nugget",5));
+        b.recipe("controller",Station.HAND,"controller",1,0,slots("mechanism",1,"case",1));
+        b.item("create:deployer");
+        var w = new World(b.build()).has("create:deployer",1).has("sheet",2).has("gear",10)
+            .has("large",10).has("nugget",10).has("case",2);
+        var blocked = w.prepare("controller",2);
+        assertEquals(Plan.Status.PREPARING, blocked.status());
+        assertTrue(blocked.materials().contains(new Plan.Material("gear",10)));
+        assertTrue(blocked.steps().isEmpty());
+        w.near.add(Station.DEPLOYER);
+        var plan = w.prepare("controller",2);
+        assertTrue(plan.ok(),plan.toString());
+        assertEquals(List.of(new Plan.Craft("assemble",Station.DEPLOYER,2,"mechanism",2),
+            new Plan.Craft("controller",Station.HAND,2,"controller",2)),plan.steps());
+        w.banned.add("assemble");
+        assertEquals(Plan.Status.PREPARING,w.prepare("controller",2).status());
+    }
+
+    @Test
     void preparesIntermediateInputsAndIndependentSiblings() {
         var b=vanilla();
         b.recipeInfo("mix","create:mixing",null,"blend",2,0,slots("stick",3,"iron_ingot",1));

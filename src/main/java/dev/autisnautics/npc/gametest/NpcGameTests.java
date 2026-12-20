@@ -411,6 +411,32 @@ public final class NpcGameTests {
         });
     }
 
+    @GameTest(template="arena",timeoutTicks=550,batch="npc_sealed_air")
+    public static void escapeFloodedPassage(GameTestHelper h) {
+        fill(h,0,0,0,14,6,6,Blocks.GLASS);
+        fill(h,2,1,3,12,2,3,Blocks.WATER);
+        fill(h,2,3,3,2,5,3,Blocks.AIR);
+        // A closer surface directly overhead is separated by the glass roof.
+        fill(h,7,4,3,9,4,3,Blocks.WATER);
+        fill(h,7,5,3,9,5,3,Blocks.AIR);
+        var bot=spawn(h,8,1,3);
+        bot.record.autoEquip=false;
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        float[] health={0,Float.MAX_VALUE};
+        h.onEachTick(()->{ if (health[0]>0) health[1]=Math.min(health[1],bot.getHealth()); });
+        h.startSequence().thenExecuteAfter(12,()->{
+            h.assertTrue(bot.isEyeInFluid(net.minecraft.tags.FluidTags.WATER),"submerged start");
+            health[0]=bot.getHealth();
+            bot.setAirSupply(105);
+        }).thenWaitUntil(()->{
+            h.assertTrue(near(h,bot,2,2,3,1.2) && !bot.isEyeInFluid(net.minecraft.tags.FluidTags.WATER)
+                    && bot.getAirSupply()>=260 && health[1]>=health[0],
+                "air "+bot.getAirSupply()+" at "+bot.position()+" goal "+h.absolutePos(new BlockPos(2,2,3))
+                +" health start/min/max "+health[0]+"/"+health[1]+"/"+bot.getMaxHealth()+" "+bot.brain.debugAction());
+            for (int x=3;x<=12;x++) h.assertTrue(h.getBlockState(new BlockPos(x,3,3)).is(Blocks.GLASS),"breached roof");
+        }).thenExecute(()->done(bot)).thenSucceed();
+    }
+
     @GameTest(template = "arena", timeoutTicks = 3000, batch = "npc_dive_lid")
     public static void turnsBackInTimeUnderARoof(GameTestHelper h) {
         pool(h, true);
@@ -1238,7 +1264,7 @@ public final class NpcGameTests {
         return owner(h, x, y, z, true);
     }
 
-    private static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative) {
+    static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative) {
         return owner(h,x,y,z,creative,null);
     }
 

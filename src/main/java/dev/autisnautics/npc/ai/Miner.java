@@ -124,6 +124,8 @@ public final class Miner {
     boolean tick(BotPlayer bot, BlockPos target, java.util.function.Predicate<ItemStack> allowed) {
         ServerLevel level = bot.serverLevel();
         if (!level.isLoaded(target)) return refuse(bot, "unloaded");
+        if (dev.autisnautics.npc.compat.Protection.protectedTerrain(bot,target)) return refuse(bot,"protected terrain");
+        if (bot.record.order.reservedForBuild(target)) return refuse(bot,"schematic target");
         BlockState st = level.getBlockState(target);
         if (st.isAir()) {
             reset(bot);

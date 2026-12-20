@@ -120,7 +120,10 @@ public final class Wearables {
         var gloves = java.util.stream.Stream.concat(bot.getInventory().items.stream(), packed.stream())
             .filter(s -> !s.isEmpty() && automatic(s)).map(Wearables::glove).filter(id -> !id.isEmpty())
             .map("digging_claws"::equals).distinct().count();
-        equip(bot,s -> (gloves < 2 || glove(s).isEmpty()) && !magnet(s) && automatic(s) && (!defer || !spells.isBook(s)));
+        var chest=bot.getItemBySlot(EquipmentSlot.CHEST);
+        boolean reserve=Diving.backtank(chest);
+        boolean flying=Jetpacks.jetpack(chest) || slots(bot).stream().anyMatch(s->Jetpacks.jetpack(s.get()));
+        equip(bot,s -> (!reserve || !Diving.backtank(s)) && (!flying || !Jetpacks.jetpack(s)) && (gloves < 2 || glove(s).isEmpty()) && !magnet(s) && automatic(s) && (!defer || !spells.isBook(s)));
         prepareMagnet(bot);
     }
 

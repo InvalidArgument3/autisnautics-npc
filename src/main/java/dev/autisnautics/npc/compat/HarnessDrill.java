@@ -51,10 +51,19 @@ public final class HarnessDrill {
     }
 
     public static List<ItemStack> tools(BotPlayer bot) {
+        return tools(bot,true);
+    }
+
+    /** A fuel stop is useful only if the equipped bit or built-in tools can harvest the block. */
+    public static boolean supportsAfterRefuel(BotPlayer bot, BlockState state) {
+        return tools(bot,false).stream().anyMatch(s -> !state.requiresCorrectToolForDrops() || s.isCorrectToolForDrops(state));
+    }
+
+    private static List<ItemStack> tools(BotPlayer bot, boolean requireFuel) {
         if (!ready) return List.of();
         return Compat.attempt(NAME,List.<ItemStack>of(),() -> {
             Object t = tier.invoke(null,bot);
-            if (t == null || !(boolean)flag.invoke(null,enabled) || !funded(bot,false)) return List.of();
+            if (t == null || !(boolean)flag.invoke(null,enabled) || requireFuel && !funded(bot,false)) return List.of();
             var slot = (ItemStack)tool.invoke(null,find.invoke(null,bot));
             if (!slot.isEmpty() && InventoryHelper.nearlyBroken(slot)) return List.of();
             List<ItemStack> result = new ArrayList<>();

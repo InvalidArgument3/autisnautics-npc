@@ -52,6 +52,7 @@ final class FarmWork {
     }
 
     void reset() {
+        honey=null;
         absent = false;
         planted = 0;
         ticks = scanAfter = nextUse = collectedAt = 0;
@@ -62,6 +63,7 @@ final class FarmWork {
         feed = null;
     }
 
+    private HoneyHarvest honey;
     private boolean absent;
     boolean absent() { return absent; }
     private String missing(String msg) { absent = true; return msg; }
@@ -174,6 +176,13 @@ final class FarmWork {
             }
             return null;
         }
+        if(want==Items.HONEY_BOTTLE) {
+            if(!select(Items.GLASS_BOTTLE)) return request(o,Items.GLASS_BOTTLE,remaining);
+            if(honey==null) honey=new HoneyHarvest(o.workCenter(),o.radius);
+            var outcome=honey.tick(bot,nav);
+            if(outcome!=HoneyHarvest.Result.WAIT) honey=null;
+            return outcome==HoneyHarvest.Result.FAILED ? "I need a reachable full hive with campfire smoke and a plain glass bottle." : null;
+        }
         if (want == Items.MILK_BUCKET || want == Items.EGG) {
             if (target == null) {
                 target = bot.level().getEntitiesOfClass(Animal.class, area(o), a -> a.isAlive() && !a.isBaby()
@@ -219,7 +228,7 @@ final class FarmWork {
                 BlockPos p = scan.next();
                 if (!level.isLoaded(p)) continue;
                 var state = level.getBlockState(p);
-                if (!state.is(block) || !orchard.matches(state) || !Protection.canUse(bot,p)) continue;
+                if (!state.is(block) || !orchard.matches(state) || Protection.protectedTerrain(bot,p) || !Protection.canUse(bot,p)) continue;
                 if (orchard.ripe(state)) {
                     if (nearer(p,ripe)) ripe = p.immutable();
                 } else if (nearer(p,growing)) growing = p.immutable();
@@ -237,7 +246,7 @@ final class FarmWork {
             }
             if (plot == null) return missing("I need a nearby " + block.getName().getString() + ".");
         }
-        if (!level.isLoaded(plot) || !Protection.canUse(bot,plot) || !orchard.matches(level.getBlockState(plot))) {
+        if (!level.isLoaded(plot) || Protection.protectedTerrain(bot,plot) || !Protection.canUse(bot,plot) || !orchard.matches(level.getBlockState(plot))) {
             plot = null;
             return null;
         }
@@ -318,6 +327,7 @@ final class FarmWork {
     }
 
     private String till(Order o) {
+        if(Protection.protectedTerrain(bot,plot.below())) return "This soil is protected.";
         for (int i = 0; i < bot.getInventory().items.size(); i++) {
             if (bot.getInventory().getItem(i).getItem() instanceof HoeItem) {
                 InventoryHelper.select(bot,i);
@@ -454,7 +464,7 @@ final class FarmWork {
                 nextUse = ticks + 12;
             } else if (miner.failed()) return "I could not harvest this crop.";
         } else {
-            if (s.getBlock() instanceof BonemealableBlock && block != Blocks.SUGAR_CANE && Protection.canUse(bot,plot) && select(Items.BONE_MEAL)) {
+            if (!Protection.protectedTerrain(bot,plot) && s.getBlock() instanceof BonemealableBlock && block != Blocks.SUGAR_CANE && Protection.canUse(bot,plot) && select(Items.BONE_MEAL)) {
                 Clicks.use(bot,plot,Direction.UP);
                 if (field == FieldCrop.HEMP) {
                     // Right-click harvest mods can reset the lower stalk instead of spawning the top.

@@ -272,7 +272,91 @@ public final class ChunkAndPlanningGameTests {
             .thenSucceed();
     }
 
-    @GameTest(template = "arena", timeoutTicks = 450, batch = "npc_chunk_lifecycle")
+    @GameTest(template="arena",timeoutTicks=1000,batch="npc_remote_flight")
+    public static void remoteIslandFlight(GameTestHelper h) throws Exception { remoteFlight(h,false); }
+
+    @GameTest(template="arena",timeoutTicks=1600,batch="npc_remote_chain")
+    public static void remoteIslandChain(GameTestHelper h) throws Exception { remoteFlight(h,true); }
+
+    @GameTest(template="arena",timeoutTicks=1400,batch="npc_remote_delivery")
+    public static void flyPackedOresHome(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        remoteFlight(h,false,true);
+    }
+
+    private static void remoteFlight(GameTestHelper h,boolean chain) throws Exception {
+        remoteFlight(h,chain,false);
+    }
+
+    private static void remoteFlight(GameTestHelper h,boolean chain,boolean delivery) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("cobblemon")) { h.succeed(); return; }
+        resetForBatch();
+        var level=h.getLevel();
+        var owner=mockOwner(h,4,1,4);
+        var base=new ChunkPos(owner.chunkPosition().x+(delivery?510:chain?440:380),owner.chunkPosition().z+340);
+        pregenerate(level,base,chain?6:2,0);
+        var start=new BlockPos(base.getMinBlockX()+8,36,base.getMinBlockZ()+8);
+        var dest=start.offset(chain?96:32,4,0);
+        var stops=chain ? List.of(start,start.offset(32,5,4),start.offset(64,1,0),dest) : List.of(start,dest);
+        for(var pad:stops) for(int x=-3;x<=3;x++) for(int z=-3;z<=3;z++)
+            level.setBlock(pad.offset(x,-1,z),Blocks.STONE.defaultBlockState(),2);
+        if(delivery) level.setBlock(dest,Blocks.BARREL.defaultBlockState(),2);
+        var finish=delivery?start:dest;
+        level.save(null,true,false);
+        var cls=Class.forName("com.cobblemon.mod.common.api.pokemon.PokemonProperties");
+        var parser=cls.getField("Companion").get(null);
+        var spec=parser.getClass().getMethod("parse",String.class).invoke(parser,"charizard level=60");
+        var mon=cls.getMethod("create").invoke(spec);
+        var areas=BotManager.get().areas;
+        BotRecord[] record={null};
+        boolean[] requested={false}, landed={false}, delivered={false}, returning={false};
+        h.onEachTick(()->{
+            var r=record[0];
+            if(delivery && r!=null && r.entity!=null && r.entity.blockPosition().closerThan(dest,5)
+                    && level.getBlockEntity(dest) instanceof net.minecraft.world.Container barrel
+                    && barrel.countItem(Items.IRON_ORE)==13 && barrel.countItem(Items.OAK_SAPLING)==0) delivered[0]=true;
+            if(delivered[0] && r.entity!=null && r.entity.isPassenger() && r.order.type==Order.Type.STAY) returning[0]=true;
+            if(chain && r!=null && r.entity!=null && !r.entity.isPassenger() && r.entity.onGround()
+                && r.entity.blockPosition().closerThan(stops.get(1),6)) landed[0]=true;
+            if(r!=null && r.entity!=null && r.entity.isPassenger()
+                && new ChunkPos(base.x+1,base.z).equals(areas.lookaheadChunk(r))) requested[0]=true;
+        });
+        h.startSequence().thenWaitUntil(()->h.assertTrue(level.getChunkSource().getChunkNow(base.x,base.z)==null,"waiting for unload"))
+            .thenExecute(()->{
+                record[0]=remoteRecord(owner,level,start,Order.guard(start,2));
+            }).thenWaitUntil(()->h.assertTrue(record[0].entity!=null && record[0].entity.onGround(),"waiting for remote bot "+record[0].areaState+" "+record[0].lastPos))
+            .thenExecute(()->{
+                var bot=record[0].entity;
+                try {
+                    var party=dev.autisnautics.npc.compat.Cobble.team(bot);
+                    party.getClass().getMethod("add",mon.getClass()).invoke(party,mon);
+                } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+                if(delivery) {
+                    bot.getInventory().add(new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("sophisticatedbackpacks:backpack"))));
+                    bot.getInventory().add(new ItemStack(Items.IRON_ORE,13));
+                    bot.getInventory().add(new ItemStack(Items.OAK_SAPLING,3));
+                    h.assertTrue(Packs.stow(bot,s->s.is(Items.IRON_ORE) || s.is(Items.OAK_SAPLING))==16,"packing cargo");
+                    bot.record.routes.set(level.dimension().location(),dest,"#c:ores");
+                    bot.brain.accept(Order.stay(start));
+                } else bot.brain.accept(Order.goTo(dest));
+            }).thenWaitUntil(()->{
+                var r=record[0];
+                var b=r.entity;
+                h.assertTrue(b!=null && !b.isPassenger() && b.onGround() && b.blockPosition().closerThan(finish,2)
+                    && (!delivery || returning[0] && Packs.contents(b).stream().filter(s->s.is(Items.OAK_SAPLING))
+                        .mapToInt(ItemStack::getCount).sum()==3 && Packs.contents(b).stream().noneMatch(s->s.is(Items.IRON_ORE))
+                        && b.getInventory().countItem(Items.IRON_ORE)==0)
+                    && r.order.type==Order.Type.STAY && b.getHealth()==b.getMaxHealth()
+                    && new ChunkPos(finish).equals(areas.primaryChunk(r)) && areas.lookaheadChunk(r)==null
+                    && areas.snapshot().centers()==1,"remote flight "+r.areaState+" "+r.lastPos+" ticket "+requested[0]+" delivered "+delivered[0]+" returning "+returning[0]+" "+(b==null?"asleep":b.brain.debugAction()));
+            }).thenExecute(()->{
+                cleanup(owner,record[0]);
+                h.assertTrue(!chain || landed[0],"did not land on the intermediate island");
+                h.assertTrue(requested[0],"no ticket ahead of mounted bot");
+            }).thenSucceed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 1200, batch = "npc_chunk_lifecycle")
     public static void dormancyOfflineOwnerDeathAndSaveResumeCleanly(GameTestHelper h) {
         resetForBatch();
         ServerLevel level = h.getLevel();
@@ -291,7 +375,6 @@ public final class ChunkAndPlanningGameTests {
                 level.getChunkSource().getChunkNow(base.x, base.z) == null && !level.getChunkSource().isPositionTicking(base.toLong()),
                 "waiting for spot unload"))
             .thenExecute(() -> {
-                NpcConfig.IDLE_DORMANCY_TICKS.set(40);
                 holder[0] = remoteRecord(owner, level, spot, Order.guard(spot, 4));
             })
             .thenWaitUntil(() -> {
@@ -308,11 +391,15 @@ public final class ChunkAndPlanningGameTests {
                 BotRecord r = holder[0];
                 BotRecord reloaded = BotRecord.load(r.save());
                 if (!reloaded.lastPos.equals(r.lastPos) || !reloaded.dimension.equals(r.dimension)) {
-                    NpcConfig.IDLE_DORMANCY_TICKS.set(origDormancy);
                     cleanup(owner, r);
                     h.fail("BotRecord save/load mismatch");
                 }
-                r.order = Order.guard(spot, 4);
+            })
+            // Ticket removal is asynchronous. Test a cold resume only after the old area unloads.
+            .thenWaitUntil(() -> h.assertTrue(level.getChunkSource().getChunkNow(base.x, base.z) == null
+                && !level.getChunkSource().isPositionTicking(base.toLong()), "waiting for idle area to unload"))
+            .thenExecute(() -> {
+                holder[0].order = Order.guard(spot, 4);
             })
             .thenWaitUntil(() -> {
                 BotRecord r = holder[0];
@@ -325,7 +412,6 @@ public final class ChunkAndPlanningGameTests {
             .thenIdle(5)
             .thenExecute(() -> {
                 if (m.areas.holdsRemote(holder[0])) {
-                    NpcConfig.IDLE_DORMANCY_TICKS.set(origDormancy);
                     cleanup(owner, holder[0]);
                     h.fail("death did not release remote area");
                 }
@@ -336,7 +422,6 @@ public final class ChunkAndPlanningGameTests {
             .thenExecute(() -> {
                 BotRecord r = holder[0];
                 AreaCore.Stats s = m.areas.snapshot();
-                NpcConfig.IDLE_DORMANCY_TICKS.set(origDormancy);
                 cleanup(null, r);
                 h.assertTrue(r.entity == null && !m.areas.holdsRemote(r), "bot awake with offline owner");
                 h.assertTrue(s.centers() == 0 && s.requestedBlockTicking() == 0, "offline owner leaked tickets: " + s.summary());
@@ -497,21 +582,93 @@ public final class ChunkAndPlanningGameTests {
         sandTrip(h,level,owner,home);
     }
 
+    @GameTest(template="arena",timeoutTicks=3000,batch="npc_compass_sand")
+    public static void compassSandTrip(GameTestHelper h) { compassTrip(h,false); }
+
+    @GameTest(template="arena",timeoutTicks=3000,batch="npc_compass_maple")
+    public static void compassMapleTrip(GameTestHelper h) { compassTrip(h,true); }
+
+    @GameTest(template="arena",timeoutTicks=12000,batch="npc_compass_boundary")
+    public static void compassBoundaryTrip(GameTestHelper h) { compassTrip(h,false,512); }
+
+    private static void compassTrip(GameTestHelper h,boolean maple) { compassTrip(h,maple,87); }
+
+    private static void compassTrip(GameTestHelper h,boolean maple,int distance) {
+        var mods=net.neoforged.fml.ModList.get();
+        if(!mods.isLoaded("naturescompass") || !mods.isLoaded("sophisticatedbackpacks")) { h.succeed(); return; }
+        resetForBatch();
+        var level=h.getLevel();
+        var owner=mockOwner(h,4,1,4);
+        var home=scoutCourse(level,owner,distance>100?180:maple?112:75,distance+13);
+        var material=maple?BuiltInRegistries.BLOCK.get(ResourceLocation.parse("regions_unexplored:maple_log")):Blocks.SAND;
+        var product=maple?BuiltInRegistries.ITEM.get(ResourceLocation.parse("regions_unexplored:maple_planks")):Items.SANDSTONE;
+        h.assertTrue(material!=Blocks.AIR && product!=Items.AIR,"missing scouting material");
+        var site=home.offset(distance,0,0);
+        if(maple) {
+            var leaves=BuiltInRegistries.BLOCK.get(ResourceLocation.parse("regions_unexplored:maple_leaves")).defaultBlockState()
+                .setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1);
+            for(int y=0;y<3;y++) level.setBlock(site.above(y),material.defaultBlockState(),2);
+            for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++) if(x!=0 || z!=0)
+                level.setBlock(site.offset(x,2,z),leaves,2);
+        } else for(int i=0;i<5;i++) level.setBlock(site.offset(0,0,i),material.defaultBlockState(),2);
+        var manager=BotManager.get();
+        var r=remoteRecord(owner,level,home,Order.guard(home,2));
+        boolean[] guided={false}, visited={false};
+        h.onEachTick(()->{
+            if(r.entity==null) return;
+            if(r.entity.brain.debugAction().contains("toward "+site.toShortString())) guided[0]=true;
+            if(r.entity.blockPosition().closerThan(site,6)) visited[0]=true;
+        });
+        h.startSequence().thenWaitUntil(()->h.assertTrue(r.entity!=null,"remote spawn"))
+            .thenExecute(()->{
+                var bot=r.entity;
+                var inv=bot.getInventory();
+                if(maple) inv.add(new ItemStack(Items.IRON_AXE));
+                inv.add(new ItemStack(BuiltInRegistries.ITEM.get(ResourceLocation.parse("sophisticatedbackpacks:backpack"))));
+                var compass=BuiltInRegistries.ITEM.get(ResourceLocation.parse("naturescompass:naturescompass"));
+                try {
+                    for(var point:List.of(home.offset(25,0,0),home.offset(distance+33,0,0),site)) {
+                        var stack=new ItemStack(compass);
+                        var biome=ResourceLocation.parse(point==site?(maple?"regions_unexplored:autumnal_maple_forest":"regions_unexplored:joshua_desert"):point.getX()>site.getX()?"minecraft:beach":"minecraft:taiga");
+                        compass.getClass().getMethod("setBiomeKey",ItemStack.class,ResourceLocation.class,net.minecraft.world.entity.player.Player.class)
+                            .invoke(compass,stack,biome,bot);
+                        compass.getClass().getMethod("setFound",ItemStack.class,int.class,int.class,int.class,net.minecraft.world.entity.player.Player.class)
+                            .invoke(compass,stack,point.getX(),point.getZ(),1,bot);
+                        inv.add(stack);
+                    }
+                } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+                h.assertTrue(Packs.stow(bot,s->s.is(compass))==3,"pack compasses");
+                h.assertTrue(dev.autisnautics.npc.compat.BiomeCompass.lead(bot,Items.SAND,home,80)==null,"ignored range or biome");
+                h.assertTrue(site.equals(dev.autisnautics.npc.compat.BiomeCompass.lead(bot,material.asItem(),home,distance)),"missing modded biome lead");
+                manager.issueOrder(r,Order.craft(BuiltInRegistries.ITEM.getKey(product).toString(),maple?4:1,home,10,Order.stay(home)));
+            }).thenWaitUntil(()->h.assertTrue(guided[0] && visited[0] && r.entity!=null && r.entity.getInventory().countItem(product)==(maple?4:1)
+                && r.order.type==Order.Type.STAY && r.entity.blockPosition().closerThan(home,4),
+                "compass "+guided[0]+" visited "+visited[0]+" "+r.lastPos+" "+(r.entity==null?r.areaState:r.entity.brain.debugAction())))
+            .thenExecute(()->cleanup(owner,r)).thenSucceed();
+    }
+
     private static BlockPos scoutCourse(ServerLevel level, ServerPlayer owner, int offset) {
+        return scoutCourse(level,owner,offset,60);
+    }
+
+    private static BlockPos scoutCourse(ServerLevel level, ServerPlayer owner, int offset,int length) {
         ChunkPos remote = new ChunkPos(owner.chunkPosition().x + offset, owner.chunkPosition().z + offset);
-        pregenerate(level, remote, 3, 0);
+        pregenerate(level, remote, length/16, 0);
         BlockPos home = remote.getBlockAt(8, 1, 8);
         // Generated pack chunks can have aquifers directly over our y=1
         // course. Seal the roof and sides before clearing residual water.
-        for (int x = -12; x <= 60; x++) {
+        for (int x = -12; x <= length; x++) {
             for (int z = -12; z <= 12; z++) {
-                boolean edge = x == -12 || x == 60 || Math.abs(z) == 12;
+                boolean edge = x == -12 || x == length || Math.abs(z) == 12;
                 level.setBlock(home.offset(x, 3, z), Blocks.GLASS.defaultBlockState(), 2);
                 for (int y = 0; y < 3; y++) {
                     level.setBlock(home.offset(x, y, z), (edge ? Blocks.GLASS : Blocks.AIR).defaultBlockState(), 2);
                 }
             }
         }
+        // Persist the sealed course before remote tickets begin moving. The earlier
+        // pregeneration save contains open aquifers above the unsealed corridor.
+        level.save(null,true,false);
         return home;
     }
 
@@ -638,5 +795,37 @@ public final class ChunkAndPlanningGameTests {
                 h.assertTrue(orderType == Order.Type.FOLLOW, "expected FOLLOW order, got " + orderType);
             })
             .thenSucceed();
+    }
+
+    @GameTest(template="arena",timeoutTicks=1600,batch="npc_wide_search")
+    public static void wideResourceSearch(GameTestHelper h) throws Exception {
+        var level=h.getLevel();
+        h.setBlock(5,0,5,Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,5,1,5);
+        var home=bot.blockPosition();
+        var site=home.east(512);
+        var chunk=new ChunkPos(site);
+        boolean forced=level.setChunkForced(chunk.x,chunk.z,true);
+        level.getChunk(chunk.x,chunk.z);
+        level.setBlock(site,Blocks.MAGENTA_WOOL.defaultBlockState(),2);
+        level.setBlock(site.above(),Blocks.AIR.defaultBlockState(),2);
+        var source=level.getServer().createCommandSourceStack().withLevel(level).withPermission(2);
+        var commands=level.getServer().getCommands().getDispatcher();
+        String prefix="npc gather "+bot.record.name+" minecraft:magenta_wool";
+        h.assertTrue(commands.execute(prefix+" 512 1",source)==1 && bot.record.order.radius==512,"explicit range");
+        h.assertTrue(commands.execute(prefix,source)==1 && bot.record.order.radius==512,"default gather range");
+        h.assertTrue(NpcConfig.EXPLORE_RADIUS.get()==512,"scouting range");
+        var survey=new dev.autisnautics.npc.craft.Survey(BotManager.get().thinking,level,home,512);
+        var found=new boolean[1];
+        h.onEachTick(()->{
+            var dest=bot.brain.nav.debugDestination();
+            if(dest!=null && dest.distanceTo(Vec3.atCenterOf(site))<1) found[0]=true;
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(survey.step() && survey.counts().getInt(Blocks.MAGENTA_WOOL.defaultBlockState())>0,"missing distant material in survey");
+            h.assertTrue(found[0],"distant target "+bot.brain.debugAction()+" "+bot.brain.nav.debugDestination());
+            if(forced) level.setChunkForced(chunk.x,chunk.z,false);
+            NpcGameTests.done(bot);
+        });
     }
 }

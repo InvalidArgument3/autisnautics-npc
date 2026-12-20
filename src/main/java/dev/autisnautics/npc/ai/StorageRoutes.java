@@ -17,6 +17,29 @@ public final class StorageRoutes {
     private final List<Rule> rules = new ArrayList<>();
     private final Map<Rule, Long> retry = new HashMap<>();
     private long next;
+    // A marked inventory is a live, unfiltered supply source. Explicit rules take precedence.
+    public String toggle(net.minecraft.server.level.ServerLevel level,BlockPos pos) {
+        var dim=level.dimension().location();
+        if(rules.removeIf(r->r.filter.equals("*") && r.dimension.equals(dim) && r.pos.equals(pos)))
+            return "stopped searching "+pos.toShortString();
+        if(level.getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,pos,null)==null)
+            return "needs an inventory with item storage.";
+        return set(dim,pos,"*") ? "will search "+pos.toShortString() : "has too many supply rules.";
+    }
+
+    private static boolean markedItems(BotPlayer bot,Rule r,java.util.function.Predicate<ItemStack> visit) {
+        var level=bot.serverLevel();
+        if(!r.dimension.equals(level.dimension().location()) || !level.isLoaded(r.pos)
+                || !dev.autisnautics.npc.compat.Protection.canUse(bot,r.pos)) return false;
+        var items=level.getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,r.pos,null);
+        if(items==null) return false;
+        for(int i=0;i<items.getSlots();i++) {
+            var s=items.getStackInSlot(i);
+            if(!s.isEmpty() && RecipeSupplies.plain(s) && !Packs.isPack(s) && visit.test(s)) return true;
+        }
+        return false;
+    }
+
     public boolean set(ResourceLocation dim, BlockPos pos, String filter) {
         return set(dim, pos, filter, false);
     }
@@ -32,6 +55,11 @@ public final class StorageRoutes {
     public boolean set(ResourceLocation dim,BlockPos pos,String filter,boolean wireless,boolean autocraft,CableFace face,boolean ender) {
         if (ender && (wireless || autocraft || face!=null)) return false;
         if (face != null && (face.side() == null || wireless || autocraft && face.buffer())) return false;
+        if(filter.equals("*")) {
+            if(rules.size()>=64 || wireless || autocraft || face!=null || ender) return false;
+            rules.add(new Rule(dim,pos.immutable(),filter,false,false,null,false,s->false));
+            return true;
+        }
         var test = Hauler.parse(filter);
         if (test == null) return false;
         remove(dim, filter);
@@ -87,7 +115,13 @@ public final class StorageRoutes {
         Set<String> ids = new TreeSet<>();
         for (Rule r : rules) {
             if (!r.dimension.equals(bot.level().dimension().location())) continue;
-            if (!r.filter.startsWith("#")) ids.add(r.filter);
+            if(r.filter.equals("*")) {
+                markedItems(bot,r,s->{
+                    String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+                    if(!craft.supplyAttempts.contains(attempt(r,id))) ids.add(id);
+                    return false;
+                });
+            } else if (!r.filter.startsWith("#")) ids.add(r.filter);
             else {
                 var tag = net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ITEM,
                     ResourceLocation.parse(r.filter.substring(1)));
@@ -100,28 +134,84 @@ public final class StorageRoutes {
         return ids;
     }
 
+    // Trying one marked chest must not rule out a second chest holding the same item.
+    private static String attempt(Rule r,String id) {
+        return r.filter.equals("*") ? id+"@"+r.pos.asLong() : id;
+    }
+
     Order supply(BotPlayer bot, Order craft, ItemStack item, String id, int count) {
         Rule rule = match(bot.level().dimension().location(), item);
-        if (rule == null || count <= 0 || !craft.supplyAttempts.add(id)) return null;
+        if(rule==null && !item.isEmpty()) rule=rules.stream()
+            .filter(r->r.filter.equals("*") && !craft.supplyAttempts.contains(attempt(r,id)) && markedItems(bot,r,s->s.is(item.getItem())))
+            .min(Comparator.comparingDouble(r->bot.distanceToSqr(dev.autisnautics.npc.compat.Ships.toWorld(bot.level(),net.minecraft.world.phys.Vec3.atCenterOf(r.pos)))))
+            .orElse(null);
+        if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) return null;
         Order order = Order.withdraw(rule.ender ? bot.blockPosition() : rule.pos, id, count, craft);
         order.supply = true;
         order.ender = rule.ender;
         order.meCraft = rule.autocraft;
         order.handheld = rule.wireless;
         order.face = rule.face;
-        craft.scoutAway = !rule.wireless && !rule.ender;
+        if(craft.type!=Order.Type.GOTO && craft.type!=Order.Type.GATHER)
+            craft.scoutAway = !rule.wireless && !rule.ender;
         return order;
+    }
+
+    private ItemStack harnessSource(BotPlayer bot,Order trip,boolean atWorksite) {
+        if(!rules.isEmpty()) for(var fuel:List.of(net.minecraft.world.item.Items.COAL,net.minecraft.world.item.Items.CHARCOAL)) {
+            var sample=new ItemStack(fuel);
+            Rule rule=match(bot.level().dimension().location(),sample);
+            if(rule==null || rule.autocraft) continue;
+            if(atWorksite) {
+                if(rule.wireless || rule.ender || rule.face!=null || trip.pos==null
+                        || !rule.pos.closerThan(trip.pos,Math.min(8,trip.radius+1))
+                        || !bot.level().isLoaded(rule.pos)) continue;
+            } else if(!rule.wireless && !rule.ender && !bot.canInteractWithBlock(rule.pos,-0.5)
+                    || rule.face!=null && StoragePort.side(bot,rule.pos)!=rule.face.side()) continue;
+            String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(fuel).toString();
+            if(!trip.supplyAttempts.contains(id)) return sample;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    boolean canRefuelHere(BotPlayer bot,Order trip) {
+        return !harnessSource(bot,trip,false).isEmpty() && dev.autisnautics.npc.compat.HarnessFuel.needsSupply(bot);
+    }
+
+    Order harnessSupply(BotPlayer bot,Order trip) {
+        return harnessSupply(bot,trip,false);
+    }
+
+    Order harnessSupply(BotPlayer bot,Order trip,boolean atWorksite) {
+        var sample=harnessSource(bot,trip,atWorksite);
+        if(sample.isEmpty() || !dev.autisnautics.npc.compat.HarnessFuel.needsSupply(bot)) return null;
+        return supply(bot,trip,sample,net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(sample.getItem()).toString(),1);
     }
 
     boolean permitsSupply(BotPlayer bot, Order order, ItemStack stack) {
         Rule rule = match(bot.level().dimension().location(), stack);
+        if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null)
+            return rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
+                && r.dimension.equals(bot.level().dimension().location()));
         return rule != null && Objects.equals(rule.face, order.face) && rule.autocraft == order.meCraft && rule.ender==order.ender && (rule.ender || rule.pos.equals(order.pos)) && rule.wireless == order.handheld;
+    }
+
+    void delivered(BotPlayer bot, Order order) {
+        if(order.progress<=0 || !order.automatic || order.type!=Order.Type.DEPOSIT) return;
+        // Keep the retry delay for a partial transfer, including rejected packed goods.
+        if(bot.getInventory().items.stream().anyMatch(s->matches(bot,order,s))
+                || Packs.contents(bot).stream().anyMatch(s->matches(bot,order,s))) return;
+        var dim=bot.level().dimension().location();
+        retry.keySet().removeIf(r->r.dimension.equals(dim) && r.filter.equals(order.blocks)
+            && Objects.equals(r.face,order.face) && r.wireless==order.handheld && r.ender==order.ender
+            && (r.ender || r.pos.equals(order.pos)));
     }
 
     Order poll(BotPlayer bot, Order standing) {
         if (rules.isEmpty() || bot.isPassenger() || bot.containerMenu != bot.inventoryMenu) return null;
         long now = bot.level().getGameTime();
-        if (now < next) return null;
+        // A full gatherer needs an immediate decision even if it just polled while idle.
+        if (standing.type!=Order.Type.GATHER && now < next) return null;
         next = now + 40;
         ResourceLocation dim = bot.level().dimension().location();
         List<ItemStack> stacks = new ArrayList<>(bot.getInventory().items);

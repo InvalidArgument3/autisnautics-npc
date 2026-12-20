@@ -1,6 +1,6 @@
 # Full pack headless tests
 
-Use a Java 21 shell from the NPC source directory.
+Use a Java 21 shell from the NPC source directory. Stage from `~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances/Autisnautics-1.21/minecraft`. The staging script excludes the installed autisnautics-npc jar because Gradle supplies the source build.
 
 ```sh
 tools/fullpack_test.sh "/path/to/PrismLauncher/instances/Autisnautics-1.21/minecraft" "/path/to/Autisnautics-1.21"
@@ -35,3 +35,9 @@ unset NPC_RETEST
 ```
 
 The Nether anchor scenario generates Nether terrain. The server can spend several minutes waiting for chunks in this batch. Check the final test totals before interpreting a quiet log.
+
+## Installed pack reference inventory
+
+After staging, run `python3 tools/pack_inventory.py /path/to/instance/minecraft` to regenerate [the inventory](pack-inventory.csv). Each row lists a jar, the staging decision and one top-level mod ID if available. Embedded dependencies are excluded. The Kotlin language provider has no ordinary mod descriptor.
+
+The last columns list Java classes mentioning the ID as a string, resource namespace or leading package component after com, net, org or dev. These are leads for review. Generic handlers can cover mods without any direct reference. Package names can differ from mod IDs, unrelated literals can match and tests may skip missing dependencies. Use runtime assertions for verification.

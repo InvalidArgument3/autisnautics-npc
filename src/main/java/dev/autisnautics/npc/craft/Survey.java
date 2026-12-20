@@ -4,8 +4,6 @@ import dev.autisnautics.npc.ai.Thinking;
 import dev.autisnautics.npc.think.Answer;
 import dev.autisnautics.npc.think.Dispatcher;
 import dev.autisnautics.npc.think.Job;
-import dev.autisnautics.npc.think.Section;
-import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -22,19 +20,16 @@ public final class Survey {
     private final Dispatcher.Ask ask;
     @Nullable private Reference2IntOpenHashMap<BlockState> counts;
 
+    private final Reference2IntOpenHashMap<BlockState> nearest=new Reference2IntOpenHashMap<>();
+    public Reference2IntOpenHashMap<BlockState> nearestSquared() { return nearest; }
+
     public Survey(Thinking thinking, ServerLevel level, BlockPos around, int radius) {
         this.thinking = thinking;
-        LongArrayList keys = new LongArrayList();
-        int top = Math.min(level.getMaxSection() - 1, around.getY() + radius >> 4);
-        for (int x = around.getX() - radius >> 4; x <= around.getX() + radius >> 4; x++) {
-            for (int z = around.getZ() - radius >> 4; z <= around.getZ() + radius >> 4; z++) {
-                for (int y = level.getMinSection(); y <= top; y++) keys.add(Section.key(x, y, z));
-            }
-        }
+        long[] keys=dev.autisnautics.npc.ai.Snapshots.loadedSections(level,around,radius,true);
         int terrain = thinking.snapshots.of(level).id;
         ask = thinking.dispatcher.ask(new Dispatcher.Question() {
             @Override public Job job(long[] sections, long[] chunks, boolean last) {
-                return new Job.Count(terrain, keys.toLongArray(), last);
+                return new Job.Count(terrain, keys, last,around.getX(),around.getY(),around.getZ(),radius);
             }
 
             @Override public boolean remote() {
@@ -46,7 +41,11 @@ public final class Survey {
     private void done(Answer a) {
         counts = new Reference2IntOpenHashMap<>();
         if (!(a instanceof Answer.Counted c)) return;
-        for (int k = 2; k < c.counts().length; k++) if (c.counts()[k] > 0) counts.addTo(thinking.snapshots.state(k), c.counts()[k]);
+        for (int k = 2; k < c.counts().length; k++) if (c.counts()[k] > 0) {
+            var state=thinking.snapshots.state(k);
+            counts.addTo(state,c.counts()[k]);
+            nearest.put(state,Math.min(nearest.getOrDefault(state,Integer.MAX_VALUE),c.nearestSquared()[k]));
+        }
     }
 
     /** True when done. */

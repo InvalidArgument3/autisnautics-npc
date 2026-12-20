@@ -34,6 +34,10 @@ public final class BotRecord {
     public int place, formationRight, formationBack;
     public int group; // 0 = ungrouped
     public boolean autoEquip;
+    public int starterTicks;
+    public boolean gotStarter;
+    public String trainerStyle = "balanced", favorite = "";
+    public String specialty = "balanced";
     public boolean autoWaystones;
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
     /** Never put to sleep (tests and admin-spawned bots). */
@@ -82,6 +86,11 @@ public final class BotRecord {
             t.putString("skin", skinValue);
             if (skinSignature != null) t.putString("skinSig", skinSignature);
         }
+        t.putInt("starterTicks", starterTicks);
+        t.putBoolean("gotStarter", gotStarter);
+        t.putString("trainerStyle",trainerStyle);
+        t.putString("favorite",favorite);
+        t.putString("specialty", specialty);
         t.putBoolean("autoEquip", autoEquip);
         t.putBoolean("autoWaystones", autoWaystones);
         t.put("routes", routes.save());
@@ -108,6 +117,11 @@ public final class BotRecord {
             r.skinValue = t.getString("skin");
             r.skinSignature = t.contains("skinSig") ? t.getString("skinSig") : null;
         }
+        r.starterTicks = t.getInt("starterTicks");
+        r.gotStarter = t.getBoolean("gotStarter");
+        if (t.contains("trainerStyle")) r.trainerStyle=t.getString("trainerStyle");
+        r.favorite=t.getString("favorite");
+        if (t.contains("specialty")) r.specialty = t.getString("specialty");
         r.autoEquip = t.getBoolean("autoEquip");
         r.autoWaystones = t.getBoolean("autoWaystones");
         r.routes.load(t);

@@ -250,6 +250,8 @@ public final class Packs {
 
     /** Things to haul, as opposed to what a bot works, fights and lives with. */
     public static boolean isGoods(BotPlayer bot, ItemStack s) {
-        return !s.isEmpty() && !s.isDamageableItem() && !isPack(s) && s.getFoodProperties(bot) == null;
+        return !s.isEmpty() && !s.isDamageableItem() && !isPack(s) && !Trainer.breedingEgg(s)
+            && !s.is(NpcTags.BANK_CARDS) && !s.is(NpcTags.AUTHORIZED_CARDS) && !s.is(NpcTags.ID_CARDS)
+            && s.getFoodProperties(bot) == null;
     }
 }

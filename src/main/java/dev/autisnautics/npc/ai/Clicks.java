@@ -29,7 +29,29 @@ final class Clicks {
         if (net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock())
                 .toString().equals("supplementaries:item_shelf")) return false;
         if (!st.hasBlockEntity() && st.getMenuProvider(bot.level(), pos) == null) return false;
-        emptyHand(bot); // a click that does not open anything must not place what it holds
+        var id=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock());
+        if(id.getNamespace().equals("cookingforblockheads") && id.getPath().endsWith("_fridge")) {
+            // Dye recolors the fridge and an open door accepts the held stack directly.
+            bot.setShiftKeyDown(false);
+            if(!bot.getMainHandItem().isEmpty()) {
+                int free=bot.getInventory().getFreeSlot();
+                if(free>=0) InventoryHelper.select(bot,free);
+                else if(bot.getOffhandItem().isEmpty()) {
+                    // Empty offhand interactions do not trigger vanilla's default block action.
+                    var held=bot.getMainHandItem();
+                    bot.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+                    bot.setItemInHand(InteractionHand.OFF_HAND,held);
+                    try {
+                        use(bot,pos,Direction.getNearest(Ships.toLocal(Ships.at(bot.level(),pos),bot.getEyePosition()).subtract(Vec3.atCenterOf(pos))));
+                    } finally {
+                        var main=bot.getMainHandItem();
+                        bot.setItemInHand(InteractionHand.MAIN_HAND,bot.getOffhandItem());
+                        bot.setItemInHand(InteractionHand.OFF_HAND,main);
+                    }
+                    return bot.containerMenu!=bot.inventoryMenu;
+                } else return false;
+            }
+        } else emptyHand(bot);
         use(bot, pos, Direction.getNearest(Ships.toLocal(Ships.at(bot.level(), pos), bot.getEyePosition()).subtract(Vec3.atCenterOf(pos))));
         return bot.containerMenu != bot.inventoryMenu;
     }

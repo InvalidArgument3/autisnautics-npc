@@ -7,6 +7,9 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 
 public final class NpcTags {
+    public static final TagKey<Item> BANK_CARDS = TagKey.create(Registries.ITEM, ResourceLocation.parse("numismatics:cards"));
+    public static final TagKey<Item> AUTHORIZED_CARDS = TagKey.create(Registries.ITEM, ResourceLocation.parse("numismatics:authorized_cards"));
+    public static final TagKey<Item> ID_CARDS = TagKey.create(Registries.ITEM, ResourceLocation.parse("numismatics:id_cards"));
     /** Blocks a bot may place to tower up or bridge. */
     public static final TagKey<Item> SCAFFOLD = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "scaffold_blocks"));
     /** Blocks a bot never breaks to get through, on top of anything with a block entity. */
@@ -21,6 +24,8 @@ public final class NpcTags {
     /** Items that are worn or carried to hold other items. They must offer NeoForge's item-handler capability. */
     public static final TagKey<Item> BACKPACKS = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "backpacks"));
 
+    public static final TagKey<Block> CONTACT_HAZARDS = TagKey.create(Registries.BLOCK, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "contact_hazards"));
+    public static final TagKey<Block> HOT_WHEN_LIT = TagKey.create(Registries.BLOCK, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "hot_when_lit"));
     public static final TagKey<Block> MACHINES = TagKey.create(Registries.BLOCK, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "dangerous_machines"));
 
     public static final TagKey<Block> PORTS = TagKey.create(Registries.BLOCK, ResourceLocation.fromNamespaceAndPath(NpcMod.MODID, "storage_ports"));

@@ -38,6 +38,7 @@ public record WheelPayload(int mode, boolean offhand) implements CustomPacketPay
         ItemStack held = player.getItemInHand(payload.offhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
         if (!(held.getItem() instanceof CommandStaffItem)) return false;
         CommandStaffItem.setMode(held, modes[payload.mode]);
+        if(modes[payload.mode]==CommandStaffItem.Mode.SELECT) Roster.send(player,payload.offhand);
         return true;
     }
 }

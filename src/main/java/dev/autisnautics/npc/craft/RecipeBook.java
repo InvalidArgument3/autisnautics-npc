@@ -21,10 +21,17 @@ import java.util.Set;
 public final class RecipeBook {
     /** Where a recipe is made. Only these are supported; all else is listed under {@link #machines}. */
     public enum Station {
-        HAND(null, 0), TABLE("minecraft:crafting_table", 0), FURNACE("minecraft:furnace", 1),
-        BLAST_FURNACE("minecraft:blast_furnace", 2), SMOKER("minecraft:smoker", 2), COOKING_POT("farmersdelight:cooking_pot", 0),
+        POLISH("create:sand_paper",0), HAND(null, 0), TABLE("minecraft:crafting_table", 0), FURNACE("minecraft:furnace", 1),
+        BLAST_FURNACE("minecraft:blast_furnace", 2), SMOKER("minecraft:smoker", 2), STOVE("farmersdelight:stove", 0), KEG("brewinandchewin:keg",0), COOKING_POT("farmersdelight:cooking_pot", 0),
+        MONSTER_POT("dungeonsdelight:monster_pot", 0),
         CUTTING_BOARD("farmersdelight:cutting_board", 0), PRESS("create:depot", 0), MILL("create:millstone", 0),
-        STONECUTTER("minecraft:stonecutter", 0), SMITHING("minecraft:smithing_table", 0);
+        MIXER("create:basin", 0),
+        DEPLOYER("create:deployer", 0), DEPLOY_PRESS("create:deployer", 0),
+        STONECUTTER("minecraft:stonecutter", 0), SMITHING("minecraft:smithing_table", 0), SAW("create:mechanical_saw", 0),
+        COMPACTOR("create:basin", 0), SPOUT("create:depot", 0), GRID("create:mechanical_crafter",0),
+        CHANCE_WASH("create:encased_fan",0), SPLASHING("create:encased_fan",0), HAUNTING("create:encased_fan",0),
+        SMOKING("create:encased_fan",0), BLASTING("create:encased_fan",0),
+        DRAIN("create:item_drain",0), CRUSHER("create:crushing_wheel_controller",0);
 
         /** The item that is placed to get one. */
         @Nullable public final String item;
@@ -34,6 +41,16 @@ public final class RecipeBook {
         Station(@Nullable String item, int burnRate) {
             this.item = item;
             this.burnRate = burnRate;
+        }
+
+        public boolean fan() { return this == SMOKING || this == BLASTING || this == CHANCE_WASH || this == SPLASHING || this == HAUNTING; }
+
+        public boolean basin() { return this == MIXER || this == COMPACTOR; }
+
+        public boolean pot() { return this == COOKING_POT || this == MONSTER_POT; }
+
+        public boolean installedOnly() {
+            return this==KEG || fan() || this == STOVE || this == DRAIN || pot() || this == CRUSHER || this == GRID || this == SPOUT || this == PRESS || this == MILL || this == SAW || basin() || this == DEPLOYER || this == DEPLOY_PRESS;
         }
 
         public boolean smelts() {
@@ -209,7 +226,9 @@ public final class RecipeBook {
         private Builder add(String id, String type, @Nullable Station station, String output, int count, int cookTicks,
                             List<List<String>> slots, boolean keepIncomplete) {
             Map<Integer, Integer> need = new java.util.LinkedHashMap<>();
-            boolean complete = station != null && count > 0 && !slots.isEmpty();
+            // CraftPlanning verifies the single fluid requirement. Execution meters it at the press.
+            boolean fluidOnly = keepIncomplete && station == Station.COMPACTOR && "create:compacting".equals(type) && slots.isEmpty();
+            boolean complete = station != null && count > 0 && (fluidOnly || !slots.isEmpty());
             for (List<String> options : slots) {
                 int[] a = options.stream().mapToInt(this::item).sorted().distinct().toArray();
                 if (a.length == 0) {
@@ -224,7 +243,7 @@ public final class RecipeBook {
                 need.merge(set, 1, Integer::sum);
             }
             // Cutting recipes have a single input and a separate reusable tool.
-            if (need.isEmpty() || station == Station.CUTTING_BOARD && need.size() != 2) complete = false;
+            if (need.isEmpty() && !fluidOnly || station == Station.CUTTING_BOARD && need.size() != 2) complete = false;
             if (!complete && !keepIncomplete) return this;
             int out = item(output);
             int[] ss = need.keySet().stream().mapToInt(i -> i).toArray();
@@ -236,16 +255,33 @@ public final class RecipeBook {
 
         private static String defaultType(Station station) {
             return switch (station) {
+                case POLISH -> "create:sandpaper_polishing";
                 case HAND, TABLE -> "minecraft:crafting";
                 case FURNACE -> "minecraft:smelting";
                 case BLAST_FURNACE -> "minecraft:blasting";
                 case SMOKER -> "minecraft:smoking";
+                case STOVE -> "minecraft:campfire_cooking";
                 case STONECUTTER -> "minecraft:stonecutting";
                 case SMITHING -> "minecraft:smithing";
+                case DEPLOY_PRESS -> "create:sequenced_assembly";
+                case DEPLOYER -> "create:deploying";
+                case COMPACTOR -> "create:compacting";
+                case MIXER -> "create:mixing";
+                case CHANCE_WASH, SPLASHING -> "create:splashing";
+                case HAUNTING -> "create:haunting";
+                case SMOKING -> "minecraft:smoking";
+                case BLASTING -> "minecraft:blasting";
+                case DRAIN -> "create:emptying";
+                case CRUSHER -> "create:crushing";
                 case MILL -> "create:milling";
+                case SAW -> "create:cutting";
+                case GRID -> "create:mechanical_crafting";
+                case SPOUT -> "create:filling";
                 case PRESS -> "create:pressing";
                 case CUTTING_BOARD -> "farmersdelight:cutting";
+                case KEG -> "brewinandchewin:fermenting";
                 case COOKING_POT -> "farmersdelight:cooking";
+                case MONSTER_POT -> "dungeonsdelight:monster_cooking";
             };
         }
 

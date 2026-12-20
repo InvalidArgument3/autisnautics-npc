@@ -39,6 +39,7 @@ public final class BotBrain {
     @javax.annotation.Nullable public dev.autisnautics.npc.compat.HarnessDrill activeDrill;
     final CliffWork cliff = new CliffWork();
     public final Miner miner = new Miner();
+    final ReachGrip reachGrip=new ReachGrip();
     public final Navigator nav;
     public final Combat combat;
     public final Gatherer gatherer;
@@ -90,6 +91,7 @@ public final class BotBrain {
 
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
     public void accept(Order order) {
+        training.trainer.cancel();
         action = "order accepted";
         activeTarget = null;
         stuckPending = false;
@@ -97,9 +99,10 @@ public final class BotBrain {
         rec().formation = null;
         headingOrigin = null;
         ordinaryUntil = 0;
-        if (bot.isPassenger() && bot.record.order.type != Order.Type.SIT) bot.stopRiding();
+        if (!nav.island.active() && bot.isPassenger() && bot.record.order.type != Order.Type.SIT) bot.stopRiding();
         nav.stop();
         combat.reset();
+        reachGrip.release(bot);
         gatherer.reset();
         crafter.reset();
         fishing.reset();
@@ -135,6 +138,15 @@ public final class BotBrain {
     void finish(Component report, boolean failed) {
         say(report);
         Order o = rec().order;
+        if(!failed && o.automatic) rec().routes.delivered(bot,o);
+        if(o.supply && o.type==Order.Type.WITHDRAW && o.resume!=null && (o.resume.type==Order.Type.GATHER || o.resume.type==Order.Type.GOTO)
+                && o.progress>0 && ("minecraft:coal".equals(o.blocks) || "minecraft:charcoal".equals(o.blocks))) {
+            // Only successful sources can be reused on the next batch. An empty
+            // or unavailable source stays excluded for the rest of the order.
+            o.resume.supplyAttempts.remove(o.blocks);
+            o.resume.checkedHarnessSupply=true;
+            dev.autisnautics.npc.compat.HarnessFuel.maintain(bot);
+        }
         if (failed) {
             if (tryAskStuck(o, report)) return;
         } else {
@@ -180,6 +192,7 @@ public final class BotBrain {
         if (bot.isPassenger() && bot.record.order.type != Order.Type.SIT) bot.stopRiding();
         nav.stop();
         combat.reset();
+        reachGrip.release(bot);
         gatherer.reset();
         crafter.reset();
         fishing.reset();
@@ -257,8 +270,27 @@ public final class BotBrain {
         bot.setShiftKeyDown(false);
         bot.setSprinting(false);
 
+        if (nav.island.active()) {
+            action = "riding to island";
+            if (!nav.island.tick(bot)) {
+                nav.stop();
+                var trip=rec().order;
+                if(bot.onGround() && trip!=null && (trip.type==Order.Type.GATHER
+                        || trip.type==Order.Type.GOTO && trip.pos!=null && !trip.pos.closerThan(bot.blockPosition(),3)))
+                    trip.checkedHarnessSupply=false;
+            }
+            return;
+        }
+        // Keep control through descent. A workstation may be within arm's
+        // reach several ticks before it is safe to stop thrust and interact.
+        if (nav.flyingToWork()) {
+            action="jetpack approach";
+            nav.tick();
+            return;
+        }
         if (cliff.tick(bot)) return;
         nav.closeDoors();
+        training.trainer.starterTick(bot,elapsed);
         boolean battling = training.tick(bot);
         activeTarget = null;
         if (breath.tick()) { action = "breath.tick"; return; }
@@ -319,6 +351,7 @@ public final class BotBrain {
             if (Radiation.treating(bot)) bot.stopUsingItem();
             following = false;
             if (o.type == Order.Type.FISH) fishing.interrupt();
+            reachGrip.release(bot);
             action = "combat.tick";
             activeTarget = target;
             if (ticks >= nextCombatGear) {
@@ -338,6 +371,20 @@ public final class BotBrain {
             nav.stop();
             action = "radiation treatment";
             return;
+        }
+        if (training.trainer.tick(bot)) {
+            action = "training";
+            return;
+        }
+        if((o.type==Order.Type.GOTO || o.type==Order.Type.GATHER) && !o.checkedHarnessSupply
+                && bot.onGround() && !bot.isPassenger() && bot.containerMenu==bot.inventoryMenu) {
+            Order refill=rec().supplies.harnessSupply(bot,o);
+            // A resumed trip may try the other fuel once if the first supply was empty.
+            o.checkedHarnessSupply=refill==null;
+            if(refill!=null) {
+                accept(refill);
+                return;
+            }
         }
         if (o.type == Order.Type.STAY || o.type == Order.Type.FOLLOW || o.type == Order.Type.GUARD) {
             if (ticks % 40 == 0) dev.autisnautics.npc.compat.Wearables.autoEquip(bot);
@@ -361,6 +408,7 @@ public final class BotBrain {
                 action = "gatherer.tick";
                 gatherer.tick(o);
             }
+            case BANK_IN, BANK_OUT, BUY, SELL -> { action="vendor"; VendorPurchase.tick(bot,o); }
             case FISH -> { action = "fishing"; fishing.tick(o); }
             case BREED -> { action = "breed"; crafter.breed(o); }
             case CRAFT -> { action = "crafter.tick"; crafter.tick(o); }
@@ -381,7 +429,7 @@ public final class BotBrain {
         return switch (o.type) {
             case GUARD -> combat.findThreat(Ships.toWorld(bot.level(), Vec3.atCenterOf(o.pos)), o.radius + 4, owner);
             case FOLLOW -> combat.findThreat(owner != null ? owner.position() : bot.position(), 12, owner);
-            case GATHER, CRAFT, FISH, BREED, BUILD, GIVE, ENCODE, INSTALL_PATTERN, ME_FLUID -> combat.findThreat(bot.position(), 8, owner);
+            case GATHER, CRAFT, BANK_IN, BANK_OUT, BUY, SELL, FISH, BREED, BUILD, GIVE, ENCODE, INSTALL_PATTERN, ME_FLUID -> combat.findThreat(bot.position(), 8, owner);
             default -> combat.findThreat(bot.position(), 6, owner); // stay / goto: only what comes close
         };
     }
@@ -393,12 +441,17 @@ public final class BotBrain {
         }
         double d = bot.distanceTo(owner);
         double teleportDist = NpcConfig.FOLLOW_LEASH.get() + NpcConfig.FOLLOW_TELEPORT_SLACK.get();
-        if (d > teleportDist && !owner.isSpectator() && owner.isAlive() && !bot.isPassenger() && !bot.isSleeping()) {
+        var deck=Ships.under(owner);
+        boolean board=deck!=null && Ships.under(bot)!=deck;
+        if ((board || d > teleportDist) && !owner.isSpectator() && owner.isAlive() && !bot.isPassenger() && !bot.isSleeping()) {
             if (bot.tickCount >= nextTeleportTryTick) {
                 nextTeleportTryTick = bot.tickCount + 20;
                 Vec3 spot = BotManager.findSafeTeleportSpot(bot.serverLevel(), owner, bot.getBoundingBox(), bot.getRandom());
                 if (spot != null) {
                     bot.teleportTo(spot.x, spot.y, spot.z);
+                    bot.setDeltaMovement(Vec3.ZERO);
+                    bot.fallDistance=0;
+                    Ships.landed(bot,deck);
                     nav.stop();
                     following = true; // the landing spot can be 3-4 blocks out: walk the last bit
                     followSpot = null;
@@ -419,8 +472,8 @@ public final class BotBrain {
         if (rec().formation != null && followFormation(owner)) return;
         double dy = Math.abs(bot.getY() - owner.getY());
         // a ledge above or a pit below the owner is not "next to" them, however close in 3D
-        if (!following && (d > FOLLOW_START || dy >= FOLLOW_STOP && owner.onGround())) following = true;
-        if (following && d < FOLLOW_STOP && (dy < 1.5 || !owner.onGround()) && bot.onGround()) {
+        if (!following && (board || d > FOLLOW_START || dy >= FOLLOW_STOP && owner.onGround())) following = true;
+        if (following && !board && d < FOLLOW_STOP && (dy < 1.5 || !owner.onGround()) && bot.onGround()) {
             following = false;
             nav.stop();
         }

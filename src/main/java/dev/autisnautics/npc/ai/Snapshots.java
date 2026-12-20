@@ -210,6 +210,22 @@ public final class Snapshots implements Dispatcher.Supplies {
         for (View v : views.values()) if (tick % 2400 == 0) v.terrain.all().values().removeIf(s -> s == Section.UNLOADED);
     }
 
+    /** Build the work list without requesting any chunk loads. Snapshot copying is still tick-budgeted. */
+    public static long[] loadedSections(ServerLevel level, BlockPos center, int radius, boolean column) {
+        var keys=new it.unimi.dsi.fastutil.longs.LongArrayList();
+        int bottom=column ? level.getMinSection() : Math.max(level.getMinSection(),(center.getY()-radius)>>4);
+        int top=Math.min(level.getMaxSection()-1,(center.getY()+radius)>>4);
+        for(int x=(center.getX()-radius)>>4;x<=(center.getX()+radius)>>4;x++) {
+            int dx=Math.max(0,Math.abs(16*x+8-center.getX())-8);
+            for(int z=(center.getZ()-radius)>>4;z<=(center.getZ()+radius)>>4;z++) {
+                int dz=Math.max(0,Math.abs(16*z+8-center.getZ())-8);
+                if(dx*dx+dz*dz>radius*radius || level.getChunkSource().getChunkNow(x,z)==null) continue;
+                for(int y=bottom;y<=top;y++) keys.add(Section.key(x,y,z));
+            }
+        }
+        return keys.toLongArray();
+    }
+
     @Override
     public int fetch(int terrain, long[] keys, int from) {
         View v = null;
@@ -406,6 +422,8 @@ public final class Snapshots implements Dispatcher.Supplies {
         // Apply the same unknown-fluid rule to movement, combat, flight and recall.
         var fluid = st.getFluidState();
         return st.is(dev.autisnautics.npc.NpcTags.MACHINES)
+            || st.is(dev.autisnautics.npc.NpcTags.CONTACT_HAZARDS)
+            || st.is(dev.autisnautics.npc.NpcTags.HOT_WHEN_LIT) && st.getOptionalValue(BlockStateProperties.LIT).orElse(true)
             || !fluid.isEmpty() && (!fluid.is(FluidTags.WATER) || fluid.is(FluidTags.LAVA))
             || b instanceof BaseFireBlock || b == Blocks.CACTUS
             || b instanceof SweetBerryBushBlock || b == Blocks.POWDER_SNOW || b == Blocks.MAGMA_BLOCK || b == Blocks.WITHER_ROSE

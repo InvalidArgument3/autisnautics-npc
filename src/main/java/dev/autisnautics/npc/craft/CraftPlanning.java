@@ -69,7 +69,7 @@ public final class CraftPlanning {
      * @param goal   an item id, or "@block" for any tool that can harvest the block
      * @param avoid  blocks that were looked for and could not be had
      */
-    public record Question(String goal, int count, Map<String, Integer> stock, Set<String> tools, Reference2IntOpenHashMap<BlockState> around,
+    public record Question(String goal, int count, Map<String, Integer> stock, Set<String> tools, Reference2IntOpenHashMap<BlockState> around, Reference2IntOpenHashMap<BlockState> nearestSquared,
                            Set<Station> near, Set<String> bannedRecipes, Set<String> avoid, Set<String> supplies, Set<BlockState> handHarvest, String dimension, long maxMicros) {}
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> {
@@ -143,7 +143,7 @@ public final class CraftPlanning {
         int failed = 0;
         for (RecipeHolder<?> h : recipes) {
             try {
-                addRecipe(b, h, registries);
+                addRecipe(b, h, registries,recipes);
             } catch (Exception | LinkageError e) {
                 failed++;
             }
@@ -191,10 +191,16 @@ public final class CraftPlanning {
         return h.is(ItemTags.COALS) || h.is(ItemTags.LOGS_THAT_BURN) || h.is(ItemTags.PLANKS) || i == Items.COAL_BLOCK || i == Items.DRIED_KELP_BLOCK;
     }
 
-    private static void addRecipe(RecipeBook.Builder b, RecipeHolder<?> h, RegistryAccess registries) {
+    private static int washBudget(float chance,int count) {
+        // Avoid rounding a nominal 2% roll up to 51 attempts due to float representation.
+        return (int)Math.ceil(1f/(chance*count));
+    }
+
+    private static void addRecipe(RecipeBook.Builder b, RecipeHolder<?> h, RegistryAccess registries,List<RecipeHolder<?>> recipes) {
         Recipe<?> r = h.value();
         RecipeType<?> type = r.getType();
-        ItemStack out = r.getResultItem(registries);
+        var drink=KegDrink.find(r,recipes);
+        ItemStack out = drink==null?r.getResultItem(registries):new ItemStack(drink.drink(),drink.portions());
         if (out == null || out.isEmpty()) return;
         String id = h.id().toString();
         String item = id(out.getItem());
@@ -206,6 +212,8 @@ public final class CraftPlanning {
         if (r instanceof CraftingRecipe c && type == RecipeType.CRAFTING) {
             if (c.getIngredients().isEmpty()) special = true; // dyeing, fireworks: what comes out depends on what goes in
             else st = fitsHand(c) ? Station.HAND : Station.TABLE; // a plain grid, or anything else listing one ingredient per slot
+        } else if (r instanceof AbstractCookingRecipe && type == RecipeType.CAMPFIRE_COOKING) {
+            st = Station.STOVE;
         } else if (r instanceof AbstractCookingRecipe c && (type == RecipeType.SMELTING || type == RecipeType.BLASTING || type == RecipeType.SMOKING)) {
             st = type == RecipeType.SMELTING ? Station.FURNACE : type == RecipeType.BLASTING ? Station.BLAST_FURNACE : Station.SMOKER;
             ticks = c.getCookingTime();
@@ -220,13 +228,74 @@ public final class CraftPlanning {
                 if (in.isEmpty()) continue;
                 slots.add(plainOptions(in));
             }
+            if (out.getComponentsPatch().isEmpty()) {
+                if (typeId.equals("create:sequenced_assembly"))
+                    st = deploymentStation(r, slots.size());
+                if (typeId.equals("create:deploying") && slots.size() == 2 && consumesHeldItem(r)) {
+                    var rolls = (List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                    if (rolls.size() == 1 && (float)rolls.getFirst().getClass().getMethod("getChance").invoke(rolls.getFirst()) == 1f)
+                        st = Station.DEPLOYER;
+                }
+            }
             if (st == Station.SMITHING && slots.size() != 3 || st == Station.STONECUTTER && slots.size() != 1)
                 special = true;
-            if ((typeId.equals("create:pressing") || typeId.equals("create:milling")) && slots.size() == 1 && out.getComponentsPatch().isEmpty()) {
+            if ((typeId.equals("create:mixing") || typeId.equals("create:compacting")) && slots.size() <= 9 && out.getComponentsPatch().isEmpty()
+                    && (r.getClass().getMethod("getFluidIngredients").invoke(r) instanceof List<?> fluids)
+                    && fluids.size()<=1 && (!slots.isEmpty() || typeId.equals("create:compacting") && fluids.size()==1)
+                    && ((List<?>)r.getClass().getMethod("getFluidResults").invoke(r)).isEmpty()) {
                 var results = (List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
-                if (!results.isEmpty() && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst()) == 1f) {
-                    if (typeId.equals("create:milling")) st = Station.MILL;
-                    else if (results.size() == 1) st = Station.PRESS;
+                if (results.size()==1 && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst())==1f)
+                    st = typeId.equals("create:mixing") ? Station.MIXER : Station.COMPACTOR;
+            }
+            if (typeId.equals("create:sandpaper_polishing") && slots.size()==1 && out.getComponentsPatch().isEmpty()) {
+                var results=(List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                if(results.size()==1 && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst())==1f)
+                    st=Station.POLISH;
+            }
+            if (typeId.equals("create:mechanical_crafting") && r instanceof net.minecraft.world.item.crafting.ShapedRecipe
+                    && !slots.isEmpty() && slots.size()<=25 && out.getComponentsPatch().isEmpty()) st=Station.GRID;
+            if (typeId.equals("create:emptying") && slots.size()==1 && out.getComponentsPatch().isEmpty()
+                    && ((List<?>)r.getClass().getMethod("getFluidResults").invoke(r)).size()==1) {
+                var results=(List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                if(results.size()==1 && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst())==1f)
+                    st=Station.DRAIN;
+            }
+            if (typeId.equals("create:filling") && slots.size()==1 && out.getComponentsPatch().isEmpty()
+                    && ((List<?>)r.getClass().getMethod("getFluidIngredients").invoke(r)).size()==1
+                    && ((List<?>)r.getClass().getMethod("getFluidResults").invoke(r)).isEmpty()) {
+                var results=(List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                if (results.size()==1 && (float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst())==1f)
+                    st=Station.SPOUT;
+            }
+            if ((typeId.equals("create:splashing") || typeId.equals("create:haunting") || typeId.equals("create:crushing") || typeId.equals("create:pressing") || typeId.equals("create:milling") || typeId.equals("create:cutting")) && slots.size() == 1 && out.getComponentsPatch().isEmpty()) {
+                var results = (List<?>)r.getClass().getMethod("getRollableResults").invoke(r);
+                float chance=results.isEmpty()?0:(float)results.getFirst().getClass().getMethod("getChance").invoke(results.getFirst());
+                if(typeId.equals("create:splashing")) {
+                    // Keep the actual recipe id for execution. A plan step's item selects its target roll.
+                    var seen=new java.util.HashSet<String>();
+                    seen.add(item);
+                    for(int i=1;i<results.size();i++) {
+                        Object roll=results.get(i);
+                        var extra=(ItemStack)roll.getClass().getMethod("getStack").invoke(roll);
+                        float rate=(float)roll.getClass().getMethod("getChance").invoke(roll);
+                        if(extra.isEmpty() || !extra.getComponentsPatch().isEmpty() || !(rate>=1f/64 && rate<=1)) continue;
+                        String target=id(extra.getItem());
+                        if(slots.getFirst().contains(target) || !seen.add(target)) continue;
+                        b.recipeInfo(id,typeId,Station.CHANCE_WASH,target,1,0,
+                            java.util.Collections.nCopies(washBudget(rate,extra.getCount()),slots.getFirst()));
+                    }
+                }
+                if (typeId.equals("create:splashing") && chance>=1f/64 && chance<1) {
+                    // Budget the mean number of inputs per item. Create rolls each unit independently.
+                    int budget=washBudget(chance,out.getCount());
+                    slots=new ArrayList<>(java.util.Collections.nCopies(budget,slots.getFirst()));
+                    st=Station.CHANCE_WASH;
+                } else if (chance == 1f) {
+                    if (typeId.equals("create:splashing")) st=Station.SPLASHING;
+                    else if (typeId.equals("create:haunting")) st=Station.HAUNTING;
+                    else if (typeId.equals("create:crushing")) st = Station.CRUSHER;
+                    else if (typeId.equals("create:milling")) st = Station.MILL;
+                    else if (results.size() == 1) st = typeId.equals("create:cutting") ? Station.SAW : Station.PRESS;
                 }
             }
             if (typeId.equals("farmersdelight:cutting") && slots.size() == 1) {
@@ -237,19 +306,33 @@ public final class CraftPlanning {
                     st = Station.CUTTING_BOARD;
                 }
             }
-            if (typeId.equals("farmersdelight:cooking") && !slots.isEmpty() && slots.size() <= 6) {
+            if(typeId.equals("brewinandchewin:fermenting") && !slots.isEmpty() && slots.size()<=4
+                    && ((java.util.Optional<?>)r.getClass().getMethod("getFluidIngredient").invoke(r)).isEmpty()
+                    && ((com.mojang.datafixers.util.Either<?,?>)r.getClass().getMethod("getResult").invoke(r)).right().isPresent())
+                st=Station.KEG;
+            if(drink!=null && !slots.isEmpty() && slots.size()<=4) {
+                st=Station.KEG;
+                for(int i=0;i<drink.fills();i++) slots.add(List.of(id(drink.source())));
+                for(int i=0;i<drink.extraCups();i++) slots.add(List.of(id(drink.cup())));
+            }
+            boolean monsterPot=typeId.equals("dungeonsdelight:monster_cooking");
+            if ((monsterPot || typeId.equals("farmersdelight:cooking")) && !slots.isEmpty() && slots.size() <= 6) {
                 ItemStack serving = servingContainer(r);
                 if (!serving.isEmpty()) {
                     for (int i = 0; i < out.getCount(); i++) slots.add(List.of(id(serving.getItem())));
                 }
-                st = Station.COOKING_POT;
+                st = monsterPot ? Station.MONSTER_POT : Station.COOKING_POT;
             }
         } catch (Exception | LinkageError e) {
             special = true;
         }
         // Every recipe is recorded with its full data, even machine types bots cannot work or recipes with ingredients
         // that do not resolve to plain items. Only complete supported ones become planner recipes.
-        b.recipeInfo(id, typeId, special ? null : st, item, out.getCount(), ticks, slots);
+        if (!special && slots.size()==1 && out.getComponentsPatch().isEmpty()
+                && (st==Station.SMOKER || st==Station.FURNACE || st==Station.BLAST_FURNACE)) {
+            b.recipeInfo(id,typeId,st==Station.SMOKER?Station.SMOKING:Station.BLASTING,item,out.getCount(),0,slots);
+        }
+        b.recipeInfo(id, typeId, special ? null : st, item, st==Station.CHANCE_WASH?1:out.getCount(), ticks, slots);
     }
 
     /** Item ids this ingredient accepts that are plain items (no extra data), tag entries included. */
@@ -265,9 +348,35 @@ public final class CraftPlanning {
         return new ArrayList<>(options);
     }
 
+    private static boolean consumesHeldItem(Object op) throws ReflectiveOperationException {
+        return !(boolean)op.getClass().getMethod("shouldKeepHeldItem").invoke(op);
+    }
+
+    private static Station deploymentStation(Recipe<?> recipe, int count) throws ReflectiveOperationException {
+        var sequence = (List<?>)recipe.getClass().getMethod("getSequence").invoke(recipe);
+        int loops = (int)recipe.getClass().getMethod("getLoops").invoke(recipe);
+        if (count < 2 || count > 129) return null;
+        int deployments = 0;
+        for (Object step : sequence) {
+            var op = (Recipe<?>)step.getClass().getMethod("getAsAssemblyRecipe").invoke(step);
+            var type = BuiltInRegistries.RECIPE_TYPE.getKey(op.getType());
+            if (ResourceLocation.parse("create:deploying").equals(type) && consumesHeldItem(op)) {
+                deployments++;
+                continue;
+            }
+            // One final press can finish a deterministic sequence (e.g. tracks).
+            if (ResourceLocation.parse("create:pressing").equals(type) && loops == 1
+                    && deployments == sequence.size() - 1 && count == deployments + 1
+                    && ((List<?>)recipe.getClass().getField("resultPool").get(recipe)).size() == 1)
+                return Station.DEPLOY_PRESS;
+            return null;
+        }
+        return count == 1L + (long)loops * deployments ? Station.DEPLOYER : null;
+    }
+
     // Create exposes the base and the operations separately. The base is used
     // once, while the deployers' additional inputs repeat on each loop.
-    private static List<Ingredient> assemblyInputs(Recipe<?> recipe) throws ReflectiveOperationException {
+    public static List<Ingredient> assemblyInputs(Recipe<?> recipe) throws ReflectiveOperationException {
         var result=new ArrayList<Ingredient>();
         result.add((Ingredient)recipe.getClass().getMethod("getIngredient").invoke(recipe));
         int loops=(int)recipe.getClass().getMethod("getLoops").invoke(recipe);
@@ -342,8 +451,14 @@ public final class CraftPlanning {
         near.addAll(q.near);
         for (BlockState s : q.around.keySet()) {
             Station st = station(s);
-            if (st != null && !q.avoid.contains(blockId(s.getBlock()))) near.add(st);
+            if (st != null && !q.avoid.contains(blockId(s.getBlock())) && !(st==Station.STOVE && q.avoid.contains(st.item))) near.add(st);
         }
+        if (near.contains(Station.PRESS) && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:spout"))) near.add(Station.SPOUT);
+
+        if (near.contains(Station.MIXER)) near.add(Station.COMPACTOR);
+        if (near.contains(Station.DEPLOYER) && near.contains(Station.PRESS)
+                && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:mechanical_press")))
+            near.add(Station.DEPLOY_PRESS);
         var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros);
         Set<String> nativeOres = switch (q.dimension) {
                 case "minecraft:overworld" -> k.overworldOres;
@@ -365,9 +480,20 @@ public final class CraftPlanning {
         if (b instanceof CraftingTableBlock && b == net.minecraft.world.level.block.Blocks.CRAFTING_TABLE) return Station.TABLE;
         if (b == net.minecraft.world.level.block.Blocks.STONECUTTER) return Station.STONECUTTER;
         if (b == net.minecraft.world.level.block.Blocks.SMITHING_TABLE) return Station.SMITHING;
+        if (blockId(b).equals(Station.DEPLOYER.item)) return Station.DEPLOYER;
+        if (blockId(b).equals(Station.MIXER.item)) return Station.MIXER;
+        if (blockId(b).equals(Station.SAW.item)) return Station.SAW;
+        if (blockId(b).equals(Station.DRAIN.item)) return Station.DRAIN;
+        if (blockId(b).equals(Station.CRUSHER.item)) return Station.CRUSHER;
         if (blockId(b).equals(Station.MILL.item)) return Station.MILL;
+        if (blockId(b).equals(Station.GRID.item)) return Station.GRID;
         if (blockId(b).equals(Station.PRESS.item)) return Station.PRESS;
         if (blockId(b).equals(Station.CUTTING_BOARD.item)) return Station.CUTTING_BOARD;
+        if ((b==net.minecraft.world.level.block.Blocks.CAMPFIRE || b==net.minecraft.world.level.block.Blocks.SOUL_CAMPFIRE
+                || blockId(b).equals(Station.STOVE.item) || blockId(b).equals("ends_delight:end_stove")
+                || blockId(b).equals("dungeonsdelight:dungeon_stove")) && s.getOptionalValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT).orElse(false)) return Station.STOVE;
+        if (blockId(b).equals(Station.KEG.item)) return Station.KEG;
+        if (blockId(b).equals(Station.MONSTER_POT.item)) return Station.MONSTER_POT;
         if (blockId(b).equals(Station.COOKING_POT.item)) return Station.COOKING_POT;
         if (!(b instanceof AbstractFurnaceBlock)) return null;
         if (b == net.minecraft.world.level.block.Blocks.FURNACE) return Station.FURNACE;
@@ -387,6 +513,7 @@ public final class CraftPlanning {
         final class Sum {
             final Set<String> blocks = new java.util.LinkedHashSet<>();
             double supply, count, hardness;
+            int nearest=Integer.MAX_VALUE;
         }
         Map<Key, Sum> sums = new HashMap<>();
         Map<IntArrayList, Integer> setIds = new HashMap<>();
@@ -410,6 +537,7 @@ public final class CraftPlanning {
                 if (!matches(s, d.block())) continue;
                 Sum sum = sums.computeIfAbsent(new Key(d.item(), tools), x -> new Sum());
                 sum.blocks.add(d.block());
+                sum.nearest=Math.min(sum.nearest,q.nearestSquared.getInt(s));
                 sum.supply += e.getIntValue() * d.perBlock();
                 sum.count += e.getIntValue();
                 sum.hardness = Math.max(sum.hardness, Math.max(0, s.getBlock().defaultDestroyTime()));
@@ -418,13 +546,22 @@ public final class CraftPlanning {
         List<Planner.Source> out = new ArrayList<>();
         sums.forEach((key, s) -> {
             double per = s.supply / s.count;
-            double cost = (4 + s.hardness + 32 / (1 + s.count / 8)) / per; // rare things take looking for
+            // Ingredient sets already encode recipe tags. Charge for travel before preferring plentiful variants.
+            double cost = (4 + s.hardness + Math.sqrt(s.nearest) + 2 / (1 + s.count / 8)) / per;
             if (s.supply >= 1) out.add(new Planner.Source(key.item, List.copyOf(s.blocks), (int) Math.min(1_000_000, s.supply), cost, key.tools));
         });
         // A rule grants permission to try storage, not a guarantee that it has stock.
         for (String product : q.supplies) {
             int id = k.book.id(product);
             if (id >= 0) out.add(new Planner.Source(id, List.of(), 2304, 0.01, -1, true));
+        }
+        int honey=k.book.id("minecraft:honey_bottle");
+        if(honey>=0) {
+            int ready=q.around.reference2IntEntrySet().stream()
+                .filter(e->e.getKey().getBlock() instanceof net.minecraft.world.level.block.BeehiveBlock
+                    && e.getKey().getOptionalValue(net.minecraft.world.level.block.BeehiveBlock.HONEY_LEVEL).orElse(0)==5)
+                .mapToInt(e->e.getIntValue()).sum();
+            if(ready>0) out.add(new Planner.Source(honey,List.of(),ready,0.1,-1));
         }
         // Empty block lists are renewable supplies, resolved on the server when the step runs.
         for (var entry : Orchard.PRODUCTS.entrySet()) {

@@ -24,6 +24,21 @@
       "type": "patchouli:text",
       "title": "Selection Groups",
       "text": "Assign bots to numbered groups $(l)1-9$() with $(#006680)/npc group <bot|all> <0-9>$() (0 clears). Use $(#006680)g1$() through $(#006680)g9$() anywhere $(#006680)all$() works.$(br2)In Staff $(l)Group$() mode, right-click a bot to assign the active group, or right-click elsewhere to cycle 1-9 and select that group's members. Use $(l)Clear selection$() to restore nearby broadcast."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Select NPCs",
+      "text": "Hold the wheel key and release over $(l)Select$(). Toggle your NPCs, including sleeping ones, and press Done. Then choose the next staff order. Removing the last check leaves nobody selected. Use Clear to restore nearby broadcast."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Mark Supplies",
+      "text": "Select your NPCs, choose $(l)Supply$() and click a chest or barrel within reach. They can search its current contents for crafting and building materials. Click again to revoke access. Use $(#006680)/npc supply Cora list$() to check marks."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Protect Terrain",
+      "text": "Choose $(l)Protect$() and click two opposite corners. Your bots may walk through the box and use storage, but cannot mine or build there. Use $(#006680)/npc protect 16$() for a box around you, $(#006680)/npc protect list$() to inspect, or $(#006680)/npc protect remove x y z$() with a point inside."
     }
   ]
 }

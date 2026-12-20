@@ -28,6 +28,7 @@ import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -89,13 +90,20 @@ public final class Crafter {
     private int target = -1;       // gather: how many to have in the end
     private int made, wait, stalls;
     @Nullable private BlockPos station;
+    @Nullable private MechanicalGrid.Layout grid;
     private boolean searched, goingBack, wentBack;
     private net.minecraft.world.level.block.entity.BlockEntity activePot;
     @Nullable private BlockPos land, back; // where it last stood on dry ground; where it goes back to
     private CreateProcessing processing;
-    private int processed;
+    private FanWork fanWork;
+    private CreateDeployment deployment;
+    private BlockPos finishingPress;
+    private int processed, washAttempts, washRetries;
     private int loaded, smelted;   // smelt: in the furnace now, taken out so far
     private int smeltTicks;
+    private dev.autisnautics.npc.craft.KegDrink drink;
+    private boolean pouring;
+    private int fillsLeft;
 
     Crafter(BotPlayer bot, Navigator nav, Miner miner, BotBrain brain) {
         this.bot = bot;
@@ -124,6 +132,7 @@ public final class Crafter {
         asked = null;
         plan = null;
         replans = 0;
+        washRetries = 0;
         clawTransferFailed = false;
         handHarvest = Set.of();
         reason = "";
@@ -151,7 +160,12 @@ public final class Crafter {
         back = null;
         wentBack = false;
         processing = null;
-        processed = 0;
+        fanWork = null;
+        deployment = null;
+        finishingPress = null;
+        processed = washAttempts = 0;
+        drink=null;
+        pouring=false;
         loaded = 0;
         smelted = 0;
         smeltTicks = 0;
@@ -311,7 +325,18 @@ public final class Crafter {
         }
         // Milk buckets return empty buckets. Finish one cake before planning the next batch.
         int amount = o.blocks.equals("minecraft:cake") ? 1 : o.count - o.progress;
-        return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), Set.of(),
+        var near=java.util.EnumSet.noneOf(Station.class);
+        if(slotOf(Crafter::paper)>=0 || packed.stream().anyMatch(Crafter::paper)) near.add(Station.POLISH);
+        if(!avoid.contains("create:encased_fan") && survey.counts().keySet().stream().anyMatch(FanWork::fan))
+        {
+            near.addAll(FanWork.available(bot,Math.max(8,o.radius)));
+            // Preserve a direct washing or haunting request when the installed fan is misconfigured.
+            near.add(Station.SPLASHING);
+            near.add(Station.HAUNTING);
+            near.add(Station.CHANCE_WASH);
+        }
+        return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), survey.nearestSquared(),
+            near,
             Set.copyOf(bannedRecipes), Set.copyOf(avoid), bot.record.supplies.supplyItems(bot, o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
     }
 
@@ -362,7 +387,11 @@ public final class Crafter {
             MutableComponent what = Component.literal(m.count() + " ").append(m.item().startsWith("@") ? goalName(o) : name(m.item()));
             return switch (m.why()) {
                 case NOT_NEARBY -> Component.translatable("autisnautics_npc.msg.missing_far", what, list(m.from().stream().map(Crafter::name).toList()), o.radius);
-                case MACHINE -> Component.translatable("autisnautics_npc.msg.missing_machine", what, String.join(", ", m.from()));
+                case MACHINE -> switch (String.join(", ", m.from())) {
+                    case "create:deployer" -> Component.translatable("autisnautics_npc.msg.need_deployer", what);
+                    case "create:deployer+press" -> Component.translatable("autisnautics_npc.msg.need_line", what);
+                    default -> Component.translatable("autisnautics_npc.msg.missing_machine", what, String.join(", ", m.from()));
+                };
                 case UNKNOWN -> Component.translatable("autisnautics_npc.msg.missing_unknown", what);
             };
         }).toList();
@@ -459,7 +488,7 @@ public final class Crafter {
         Clicks.close(bot);
         beginStep();
         sought = ingredient;
-        sources = blocks;
+        sources = blocks==null ? null : Gatherer.materialSources(blocks,ingredient);
         if (blocks != null && !clawTransferFailed) {
             var tier = Wearables.miningTier(bot,Packs.contents(bot));
             for (String spec : blocks.split(";")) {
@@ -475,7 +504,7 @@ public final class Crafter {
         searchFailure = null;
         toolBlock = null;
         target = have(sought) + needed;
-        search.start(o, sought, blocks == null ? state -> FarmWork.cropMatches(ingredient, state) : Gatherer.parse(blocks));
+        search.start(o, sought, blocks == null ? state -> FarmWork.cropMatches(ingredient, state) : Gatherer.parse(sources));
         phase = Phase.SCOUT;
     }
 
@@ -556,13 +585,14 @@ public final class Crafter {
     private boolean gather(Order o, Plan.Gather g) {
         if (target < 0) {
             if (!takeBack(o)) return false; // going off: take the table and furnace along
-            var matches = Gatherer.parse(String.join(";", g.blocks()));
+            sources = Gatherer.materialSources(String.join(";",g.blocks()),item(g.item()));
+            var matches = Gatherer.parse(sources);
             if (matches != null && handHarvest.stream().anyMatch(matches)) Wearables.prepareHands(bot,false);
             target = have(item(g.item())) + g.count();
             gatherer.reset();
         }
         Item want = item(g.item());
-        Gatherer.Result r = gatherer.work(String.join(";", g.blocks()), o.pos, o.radius, BlockFinder.Mode.MATERIAL, () -> have(want) >= target);
+        Gatherer.Result r = gatherer.work(sources, o.pos, o.radius, BlockFinder.Mode.MATERIAL, () -> have(want) >= target);
         if (g.item().equals(o.blocks)) inventoryProgress(o);
         switch (r) {
             case DONE -> { return true; }
@@ -585,47 +615,100 @@ public final class Crafter {
 
     private static Block block(Station s) {
         return switch (s) {
-            case MILL, PRESS, COOKING_POT, CUTTING_BOARD -> BuiltInRegistries.BLOCK.get(ResourceLocation.parse(s.item));
+            case KEG, SMOKING, BLASTING, STOVE, DEPLOY_PRESS, DEPLOYER, MIXER, COMPACTOR, GRID, CHANCE_WASH, SPLASHING, HAUNTING, SPOUT, DRAIN, CRUSHER, MILL, SAW, PRESS, COOKING_POT, MONSTER_POT, CUTTING_BOARD -> BuiltInRegistries.BLOCK.get(ResourceLocation.parse(s.item));
             case STONECUTTER -> Blocks.STONECUTTER;
             case SMITHING -> Blocks.SMITHING_TABLE;
             case TABLE -> Blocks.CRAFTING_TABLE;
             case FURNACE -> Blocks.FURNACE;
             case BLAST_FURNACE -> Blocks.BLAST_FURNACE;
             case SMOKER -> Blocks.SMOKER;
-            case HAND -> Blocks.AIR;
+            case POLISH, HAND -> Blocks.AIR;
         };
     }
 
     /** Has the station's screen open, going to one or putting one down first. */
     private boolean atStation(Order o, Station s) {
-        if (s == Station.HAND) {
+        if (s == Station.HAND || s == Station.POLISH) {
             Clicks.close(bot);
             return true;
         }
         boolean open = switch (s) {
-            case COOKING_POT -> CookingPot.open(bot, station);
+            case KEG, COOKING_POT, MONSTER_POT -> station!=null && bot.level().getBlockState(station).is(block(s)) && CookingPot.open(bot, station);
             case TABLE -> bot.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu;
             case STONECUTTER -> bot.containerMenu instanceof net.minecraft.world.inventory.StonecutterMenu;
             case SMITHING -> bot.containerMenu instanceof net.minecraft.world.inventory.SmithingMenu;
-            case MILL, PRESS, CUTTING_BOARD, HAND -> false;
+            case SMOKING, BLASTING, STOVE, DEPLOYER, MIXER, COMPACTOR, GRID, CHANCE_WASH, SPLASHING, HAUNTING, SPOUT, DRAIN, CRUSHER, MILL, SAW, PRESS, CUTTING_BOARD, HAND -> false;
             default -> bot.containerMenu instanceof AbstractFurnaceMenu;
         };
         if (open) return true;
         Block b = block(s);
-        if (station != null && !bot.level().getBlockState(station).is(b)) station = null;
+        Predicate<BlockState> matches = s==Station.STOVE ? st -> CraftPlanning.station(st)==Station.STOVE : st -> st.is(b);
+        if (station != null && !matches.test(bot.level().getBlockState(station))) station = null;
         if (station == null) {
-            for (BlockPos p : o.placed) if (bot.level().isLoaded(p) && bot.level().getBlockState(p).is(b)) station = p;
+            for (BlockPos p : o.placed) if (bot.level().isLoaded(p) && matches.test(bot.level().getBlockState(p))) station = p;
         }
         if (station == null && !searched) { // one that stands here already?
             boolean own = have(b.asItem()) > 0;
-            if (!stations.running()) stations.start(st -> st.is(b), Ships.nativeBlock(bot), own ? 6 : Math.max(STATION_SEARCH, o.radius), BlockFinder.Mode.STATION);
+            if (!stations.running()) stations.start(matches, Ships.nativeBlock(bot), own && s!=Station.STOVE ? 6 : Math.max(STATION_SEARCH, o.radius), BlockFinder.Mode.STATION);
             if (!stations.step()) return false;
             searched = true;
             BlockPos p = stations.result();
-            if ((s == Station.PRESS || s == Station.MILL) && (p == null || !CreateProcessing.empty(bot, p, s))) {
+            if (s == Station.DEPLOYER && (p == null || !CreateDeployment.available(bot, p))) {
                 if (p == null) {
                     avoid.add(s.item);
+                    replan("need an empty powered deployer over a depot");
+                } else {
+                    stations.blacklist.add(p.asLong());
+                    searched = false;
+                }
+                return false;
+            }
+            if ((s==Station.DRAIN || s == Station.SAW || s == Station.SPOUT || s.basin() || s == Station.PRESS || s == Station.CRUSHER || s == Station.MILL) && (p == null || !CreateProcessing.empty(bot, p, s))) {
+                if (p == null) {
+                    avoid.add(s.item);
+                    if (s==Station.DRAIN) {
+                        conclude(Component.literal("I need an idle item drain with room for the fluid and an empty depot beside it."),false);
+                        return false;
+                    }
+                    if (s == Station.CRUSHER) {
+                        conclude(Component.literal("I need powered downward crushing wheels with a clear chute and an empty barrel below."),false);
+                        return false;
+                    }
+                    if (s == Station.SAW) {
+                        conclude(Component.literal("I kept the materials. I need a powered upward saw with the output filter set and an empty depot on its discharge side."),false);
+                        return false;
+                    }
+                    if (s == Station.SPOUT) {
+                        conclude(Component.literal("I kept the ingredients. I need a spout with the right fluid above an empty depot."),false);
+                        return false;
+                    }
+                    if (s.basin()) {
+                        conclude(Component.literal(s == Station.COMPACTOR ? "I kept the ingredients. I need a powered press over a clear basin with the right filter, fluid and heat." : "I kept the ingredients. I need a powered mixer, a clear basin, the right fluid and filter, and enough heat."),false);
+                        return false;
+                    }
                     replan(s == Station.MILL ? "need an empty powered millstone" : "need a powered mechanical press over an empty depot");
+                } else {
+                    stations.blacklist.add(p.asLong());
+                    searched = false;
+                }
+                return false;
+            }
+            if (s==Station.GRID && p!=null) {
+                grid=MechanicalGrid.layout(bot,p);
+                if (grid==null) {
+                    stations.blacklist.add(p.asLong());
+                    searched=false;
+                    return false;
+                }
+            }
+            if (s == Station.GRID && p == null) {
+                conclude(Component.literal("I need a reachable powered crafter grid matching the recipe, feeding an empty barrel."),false);
+                return false;
+            }
+            if (s == Station.STOVE && (p == null || !freeStove(p))) {
+                if (p == null) {
+                    avoid.add(s.item);
+                    replan("need an empty lit stove or campfire with a clear top");
                 } else {
                     stations.blacklist.add(p.asLong());
                     searched = false;
@@ -637,14 +720,18 @@ public final class Crafter {
                 searched = false;
                 return false;
             }
-            if (s == Station.COOKING_POT && p != null && (!Protection.canUse(bot, p) || !CookingPot.available(bot, p))) {
+            if (s.pot() && p != null && (!Protection.canUse(bot, p) || !CookingPot.available(bot, p))) {
                 stations.blacklist.add(p.asLong());
                 searched = false;
                 return false;
             }
             if (p != null && Protection.canUse(bot, p) && (!s.smelts() || empty(p))) station = p;
-            if (s == Station.COOKING_POT && station == null) {
-                conclude(Component.literal("I need an empty cooking pot over a heat source."));
+            if(s==Station.KEG && station==null) {
+                conclude(Component.literal("I need an empty keg at the right fermentation temperature."),false);
+                return false;
+            }
+            if (s.pot() && station == null) {
+                conclude(Component.literal(s==Station.MONSTER_POT ? "I need an empty Monster Pot over a lit dungeon stove." : "I need an empty cooking pot over a heat source."));
                 return false;
             }
         }
@@ -682,7 +769,24 @@ public final class Crafter {
             }
             return false;
         }
-        if (!bot.canInteractWithBlock(station, -0.5)) {
+        if (s==Station.GRID && grid!=null && grid.positions().contains(station)
+                && grid.positions().stream().anyMatch(p->!bot.canInteractWithBlock(p,0))) {
+            if (bot.onGround() && bot.blockPosition().closerThan(grid.approach(),6) && brain.reachGrip.equip(bot)) {
+                nav.stop();
+                return false;
+            }
+            var feet=grid.approach();
+            var state=nav.moveTo(Target.feet(Vec3.atBottomCenterOf(feet),0.6),feet.asLong());
+            if (state==Navigator.State.ARRIVED || state==Navigator.State.FAILED) {
+                nav.stop();
+                for (var p:grid.positions()) stations.blacklist.add(p.asLong());
+                station=null;
+                searched=false;
+            } else nav.tick();
+            return false;
+        }
+        if (!bot.canInteractWithBlock(station, -0.5)
+                || s == Station.DEPLOYER && !bot.canInteractWithBlock(station.below(2), 0)) {
             Navigator.State st = nav.moveTo(Target.near(Vec3.atCenterOf(station), 3.5), station.asLong());
             if (st == Navigator.State.FAILED || st == Navigator.State.ARRIVED && !bot.canInteractWithBlock(station, 0.5)) {
                 stations.blacklist.add(station.asLong());
@@ -699,8 +803,21 @@ public final class Crafter {
             nav.tick();
             return false;
         }
+        if(s==Station.STOVE) {
+            var center=Vec3.atBottomCenterOf(station);
+            if(bot.position().distanceToSqr(Ships.toWorld(bot.level(),center))>1.65) {
+                var state=approachStove(center);
+                if(state==Navigator.State.FAILED) {
+                    stations.blacklist.add(station.asLong());
+                    station=null;
+                    searched=false;
+                    nav.stop();
+                }
+                return false;
+            }
+        }
         nav.stop();
-        if (s == Station.CUTTING_BOARD || s == Station.PRESS || s == Station.MILL) return true;
+        if (s==Station.STOVE || s==Station.DRAIN || s == Station.GRID || s == Station.SAW || s == Station.SPOUT || s.basin() || s == Station.DEPLOYER || s == Station.CUTTING_BOARD || s == Station.PRESS || s == Station.CRUSHER || s == Station.MILL) return true;
         if (--wait > 0) return false;
         wait = 5;
         if (Clicks.open(bot, station)) return false; // next tick, like a screen coming up
@@ -752,10 +869,59 @@ public final class Crafter {
 
     // ------------------------------------------------------------------ craft
 
+    private static boolean paper(ItemStack stack) {
+        if(stack.isEmpty()) return false;
+        String key=id(stack.getItem());
+        if(!key.equals("create:sand_paper") && !key.equals("create:red_sand_paper")) return false;
+        // Never use sandpaper that already contains another player's workpiece.
+        return stack.getComponentsPatch().entrySet().stream().allMatch(e->e.getKey()==DataComponents.DAMAGE);
+    }
+
+    private void polish(Plan.Craft c,Item input) {
+        if(bot.isUsingItem()) return;
+        if(slotOf(Crafter::paper)<0) Packs.fetch(bot,Crafter::paper,1);
+        int tool=slotOf(Crafter::paper);
+        if(tool<0) { replan("need new sandpaper"); return; }
+        InventoryHelper.select(bot,tool);
+        int slot=slotOf(s->RecipeSupplies.plain(s) && s.is(input));
+        if(slot<0) { replan("missing polishing input"); return; }
+        target=have(item(c.item()));
+        var off=net.minecraft.world.InteractionHand.OFF_HAND;
+        var saved=bot.getOffhandItem();
+        bot.setItemInHand(off,bot.getInventory().removeItem(slot,1));
+        try {
+            bot.gameMode.useItem(bot,bot.serverLevel(),bot.getMainHandItem(),net.minecraft.world.InteractionHand.MAIN_HAND);
+        } finally {
+            var unused=bot.getOffhandItem();
+            bot.setItemInHand(off,saved);
+            if(!unused.isEmpty()) bot.getInventory().placeItemBackInInventory(unused);
+        }
+        if(bot.isUsingItem()) loaded=1;
+        else {
+            bannedRecipes.add(c.recipe());
+            replan("sandpaper refused the ingredient");
+        }
+    }
+
     private boolean craft(Order o, Plan.Craft c) {
         if (made >= c.times()) {
             Clicks.close(bot);
             return true;
+        }
+        if (c.station()==Station.POLISH && loaded>0) {
+            if(bot.isUsingItem()) return false;
+            loaded=0;
+            int got=have(item(c.item()))-target;
+            if(got<=0) replan("polishing was interrupted");
+            else {
+                made++;
+                progress(o,item(c.item()),got);
+            }
+            return false;
+        }
+        if (c.station()==Station.STOVE && loaded>0) {
+            collectStove(o,c);
+            return false;
         }
         if (c.station() == Station.CUTTING_BOARD && loaded > 0) {
             collectCut(o, c);
@@ -766,19 +932,106 @@ public final class Crafter {
             conclude(Component.literal("I lost the pot I was cooking in."));
             return false;
         }
+        boolean combined = c.station() == Station.DEPLOY_PRESS;
+        if (combined && finishingPress == null) {
+            // Verify a reachable, idle press before spending any parts.
+            if (!atStation(o, Station.PRESS)) return false;
+            finishingPress = station;
+            station = null;
+            stations.reset();
+            searched = false;
+        }
+        if (deployment != null && !deployment.unfinished().isEmpty()) {
+            if (station == null || !CreateProcessing.empty(bot, station, Station.PRESS)) {
+                conclude(Component.translatable("autisnautics_npc.msg.assembly_press"));
+                return false;
+            }
+            if (!atStation(o, Station.PRESS)) return false;
+            int slot = slotOf(s -> ItemStack.isSameItemSameComponents(s, deployment.unfinished()));
+            processing = slot < 0 ? null : CreateProcessing.finishAssembly(bot, station, slot, deployment.output());
+            if (processing == null) {
+                conclude(Component.translatable("autisnautics_npc.msg.assembly_press"));
+            } else deployment = null;
+            return false;
+        }
+        if (deployment != null) {
+            if (--wait > 0) return false;
+            wait = 4;
+            switch (deployment.tick(bot)) {
+                case WAIT -> {}
+                case PRESS -> {
+                    station = finishingPress;
+                    stations.reset();
+                    searched = false;
+                }
+                case COMPLETE -> {
+                    made++;
+                    deployment = null;
+                }
+                case SCRAP -> {
+                    deployment = null;
+                    conclude(Component.translatable("autisnautics_npc.msg.assembly_scrap"));
+                }
+                case INTERRUPTED -> conclude(Component.translatable("autisnautics_npc.msg.assembly_stopped", station.toShortString()));
+            }
+            return false;
+        }
+        if(c.station().fan()) {
+            if(fanWork==null) {
+                var recipe=bot.serverLevel().getRecipeManager().byKey(ResourceLocation.parse(c.recipe())).orElse(null);
+                if(recipe==null) { replan("fan recipe changed"); return false; }
+                var selected=RecipeSupplies.prepare(bot,recipe,false,true);
+                if(selected==null) { replan("missing fan ingredient"); return false; }
+                fanWork=FanWork.find(bot,c.station(),recipe.value(),selected.getFirst(),item(c.item()),Math.max(8,o.radius));
+                if(fanWork==null) {
+                    if(c.station()!=Station.SMOKING && c.station()!=Station.BLASTING) {
+                        conclude(Component.literal("I kept the ingredients. I need an accessible "+c.station().name().toLowerCase(java.util.Locale.ROOT)+" fan stream."),false);
+                        return false;
+                    }
+                    avoid.add("create:encased_fan");
+                    replan("no safe fan processing zone for "+c.item());
+                    return false;
+                }
+            }
+            int amount=fanWork.tick(bot,nav);
+            if(amount==0) return false;
+            fanWork=null;
+            if(amount==-1) {
+                conclude(Component.literal("Fan processing stopped. Check the input and output area."));
+                return false;
+            }
+            processed+=Math.max(0,amount);
+            if(processed>=c.made()) made=c.times();
+            else if(c.station()==Station.CHANCE_WASH && ++washAttempts>=c.times()) {
+                if(++washRetries<=3) replan("washing yielded fewer items than expected");
+                else conclude(Component.literal("I stopped washing after four batches. I kept the drops, but still need more "+c.item()+"."));
+            }
+            return false;
+        }
         if (processing != null) {
             if (--wait > 0) return false;
             wait = 4;
             int amount = processing.collect(bot);
-            if (amount < 0) conclude(Component.literal("Check the " + c.station().item + ". I couldn't collect my output."));
+            if (amount < 0) conclude(Component.literal("Check the " + processing.station().item + ". I couldn't collect my output."));
             else if (amount > 0) {
+                if (combined) {
+                    finishingPress = null;
+                    station = null;
+                    searched = false;
+                    stations.reset();
+                }
+                if((processing.station().basin() || processing.station()==Station.SPOUT) && !o.mixerSupplies.isEmpty()) {
+                    // A completed batch permits another trip for its fluid and fuel.
+                    o.supplyAttempts.removeAll(o.mixerSupplies);
+                    o.mixerSupplies.clear();
+                }
                 processed += amount;
                 if (processed >= c.made()) made = c.times();
                 processing = null;
             }
             return false;
         }
-        if (!atStation(o, c.station())) return false;
+        if (!atStation(o, combined ? Station.DEPLOYER : c.station())) return false;
         if (--wait > 0) return false;
         // every change of the grid makes the game look through all recipes, so bots take turns
         if (!BotManager.get().craftTurn()) return false;
@@ -788,11 +1041,35 @@ public final class Crafter {
             replan("recipe " + c.recipe() + " is gone");
             return false;
         }
+        if (combined || c.station() == Station.DEPLOYER) {
+            try {
+                var inputs = CreateDeployment.inputs(h.value());
+                var parts = RecipeSupplies.allocate(bot, inputs, true);
+                if (parts == null) {
+                    replan("missing deployer ingredients");
+                    return false;
+                }
+                deployment = CreateDeployment.start(bot, station, h, parts, combined);
+                if (deployment == null) {
+                    stations.blacklist.add(station.asLong());
+                    station = null;
+                    searched = false;
+                }
+            } catch (ReflectiveOperationException | LinkageError e) {
+                bannedRecipes.add(c.recipe());
+                replan("unsupported deployer recipe");
+            }
+            return false;
+        }
+        if (c.station()==Station.STOVE) {
+            stove(c,h);
+            return false;
+        }
         if (c.station() == Station.CUTTING_BOARD) {
             cut(c, h);
             return false;
         }
-        if (c.station() == Station.COOKING_POT) {
+        if (c.station().pot() || c.station()==Station.KEG) {
             cook(o, c, h);
             return false;
         }
@@ -801,9 +1078,47 @@ public final class Crafter {
             replan("missing usable ingredients for " + c.recipe());
             return false;
         }
-        if (c.station() == Station.PRESS || c.station() == Station.MILL) {
+        if (c.station()==Station.POLISH) {
+            polish(c,selected.getFirst());
+            return false;
+        }
+        if (c.station()==Station.GRID) {
+            processing=h.value() instanceof net.minecraft.world.item.crafting.ShapedRecipe shaped
+                ? MechanicalGrid.start(bot,station,shaped,selected) : null;
+            if (processing==null) {
+                stations.blacklist.add(station.asLong());
+                station=null;
+                searched=false;
+            }
+            return false;
+        }
+        if (c.station().basin() || c.station()==Station.SPOUT) {
+            var missingSupplies=new java.util.ArrayList<CreateProcessing.Supply>();
+            processing = c.station()==Station.SPOUT
+                ? CreateProcessing.fill(bot,station,h.value(),selected.getFirst(),missingSupplies)
+                : CreateProcessing.processBasin(bot,station,c.station(),h.value(),selected,missingSupplies);
+            if (processing == null) {
+                for(var request:missingSupplies) {
+                    var supply=request.item();
+                    String id=BuiltInRegistries.ITEM.getKey(supply.getItem()).toString();
+                    if(id.equals(o.blocks) || o.supplyAttempts.size()>=32) continue;
+                    var get=bot.record.supplies.supply(bot,o,supply,id,1);
+                    if(get!=null) {
+                        get.batchFluid=request.batchFluid();
+                        o.mixerSupplies.add(id);
+                        brain.accept(get);
+                        return false;
+                    }
+                }
+                stations.blacklist.add(station.asLong());
+                station=null;
+                searched=false;
+            }
+            return false;
+        }
+        if (c.station()==Station.DRAIN || c.station() == Station.SAW || c.station() == Station.PRESS || c.station() == Station.CRUSHER || c.station() == Station.MILL) {
             int slot = slotOf(stack -> RecipeSupplies.plain(stack) && stack.is(selected.getFirst()));
-            processing = slot < 0 ? null : CreateProcessing.start(bot, station, slot, c.station(), h.value());
+            processing = slot < 0 ? null : CreateProcessing.start(bot, station, slot, c.station(), h.value(), item(c.item()));
             if (processing == null) {
                 stations.blacklist.add(station.asLong());
                 station = null;
@@ -819,8 +1134,10 @@ public final class Crafter {
         Slot result = menu.getSlot(menu.getResultSlotIndex());
         bot.getRecipeBook().add(h); // a player looks it up
         menu.handlePlacement(false, h, bot);
-        ItemStack out = result.getItem().copy();
         Item want = item(c.item());
+        if (result.hasItem() && !result.getItem().is(want))
+            dev.autisnautics.npc.compat.Polymorph.select(bot,menu,h);
+        ItemStack out = result.getItem().copy();
         int before = have(want);
         if (out.is(want)) menu.clicked(result.index, 0, ClickType.QUICK_MOVE, bot);
         int got = have(want) - before;
@@ -900,6 +1217,128 @@ public final class Crafter {
         } catch (ReflectiveOperationException e) { return false; }
     }
 
+    private int stoveBatch, stoveTimeout;
+
+    private Navigator.State approachStove(Vec3 center) {
+        var state=nav.moveTo(Target.feet(center,1.05),station.asLong());
+        if(state!=Navigator.State.ARRIVED) {
+            if(state!=Navigator.State.FAILED) nav.tick();
+            return state;
+        }
+        // Navigation arrives at the cell boundary. Move to its center for pickup.
+        var feet=Ships.nativeBlock(bot);
+        if(feet.getY()!=station.getY() || feet.distManhattan(station)!=1 || !bot.onGround()
+                || Snapshots.isDanger(bot.level().getBlockState(feet.below()))) return Navigator.State.FAILED;
+        var target=Ships.toWorld(bot.level(),Vec3.atBottomCenterOf(feet));
+        Look.at(bot,target.x,bot.getEyeY(),target.z);
+        bot.zza=0.45f;
+        return state;
+    }
+
+    private boolean freeStove(BlockPos p) {
+        if (CraftPlanning.station(bot.level().getBlockState(p))!=Station.STOVE
+                || !bot.level().isEmptyBlock(p.above()) || !Protection.canUse(bot,p)
+                || !bot.level().mayInteract(bot,p)) return false;
+        var be=bot.level().getBlockEntity(p);
+        if (be==null) return false;
+        if(be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity fire)
+            return fire.getItems().stream().allMatch(ItemStack::isEmpty);
+        try { return (boolean)be.getClass().getMethod("isEmpty").invoke(be); }
+        catch (ReflectiveOperationException e) { return false; }
+    }
+
+    private void stove(Plan.Craft c,RecipeHolder<?> h) {
+        if (!freeStove(station)) {
+            stations.blacklist.add(station.asLong());
+            station=null;
+            searched=false;
+            return;
+        }
+        RecipeSupplies.prepare(bot,h,false,true);
+        int slot=slotOf(s->RecipeSupplies.plain(s) && h.value().getIngredients().getFirst().test(s));
+        if (slot<0) { replan("missing stove ingredient"); return; }
+        InventoryHelper.select(bot,slot);
+        var hand=bot.getMainHandItem();
+        var be=bot.level().getBlockEntity(station);
+        try {
+            java.util.Optional<?> match=be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity fire
+                ? fire.getCookableRecipe(hand.copyWithCount(1))
+                : (java.util.Optional<?>)be.getClass().getMethod("getCookingRecipe",ItemStack.class).invoke(be,hand.copyWithCount(1));
+            if (match.isEmpty() || !((RecipeHolder<?>)match.get()).id().equals(h.id())) {
+                bannedRecipes.add(c.recipe());
+                replan("stove selected another recipe");
+                return;
+            }
+        } catch (ReflectiveOperationException e) {
+            conclude(Component.literal("I couldn't check the stove recipe."));
+            return;
+        }
+        target=have(item(c.item()));
+        bot.setShiftKeyDown(false);
+        int capacity=be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity fire ? fire.getItems().size() : 6;
+        int n=Math.min(capacity,Math.min(hand.getCount(),c.times()-made));
+        stoveBatch=0;
+        for(int i=0;i<n;i++) {
+            int before=hand.getCount();
+            Clicks.use(bot,station,Direction.UP);
+            if(hand.getCount()!=before-1) break;
+            stoveBatch++;
+        }
+        if(stoveBatch==0) {
+            bannedRecipes.add(c.recipe());
+            replan("stove refused my ingredient");
+            return;
+        }
+        loaded=stoveBatch*(c.made()/c.times());
+        activePot=be;
+        smeltTicks=0;
+        stoveTimeout=((net.minecraft.world.item.crafting.AbstractCookingRecipe)h.value()).getCookingTime()+240;
+    }
+
+    private void collectStove(Order o,Plan.Craft c) {
+        Item output=item(c.item());
+        int got=have(output)-target;
+        if(station==null || !bot.level().isLoaded(station) || bot.level().getBlockEntity(station)!=activePot
+                || CraftPlanning.station(bot.level().getBlockState(station))!=Station.STOVE
+                || !bot.level().isEmptyBlock(station.above()) || ++smeltTicks>stoveTimeout) {
+            conclude(Component.literal("Check the stove or campfire for my food. Cooking or pickup was interrupted."));
+            return;
+        }
+        if(got>=loaded && freeStove(station)) {
+            nav.stop();
+            made+=stoveBatch;
+            progress(o,output,loaded);
+            loaded=0;
+            activePot=null;
+            return;
+        }
+        var center=Vec3.atBottomCenterOf(station);
+        if(activePot instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity && freeStove(station)) {
+            var drops=bot.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                AABB.ofSize(Ships.toWorld(bot.level(),station.getCenter()),6,4,6),
+                e->e.isAlive() && e.getItem().is(output) && e.tickCount<=smeltTicks);
+            if(!drops.isEmpty()) {
+                var drop=drops.getFirst();
+                var state=nav.moveTo(Target.feet(Ships.nativePos(drop),1.2),drop.getId());
+                if(state==Navigator.State.ARRIVED && bot.onGround()) {
+                    // The drop can land on the far edge of the fire. Finish the last
+                    // fraction of the walk inside the safe cell, away from the fire.
+                    var feet=Ships.nativeBlock(bot);
+                    var at=Ships.toWorld(bot.level(),Vec3.atBottomCenterOf(feet));
+                    if(!feet.equals(station) && !Snapshots.isDanger(bot.level().getBlockState(feet.below()))
+                            && bot.position().distanceToSqr(at)>0.01) {
+                        Look.at(bot,at.x,bot.getEyeY(),at.z);
+                        bot.zza=0.4f;
+                    } else nav.stop();
+                } else nav.tick();
+                return;
+            }
+        }
+        if(bot.position().distanceToSqr(Ships.toWorld(bot.level(),center))>1.32) {
+            approachStove(center);
+        } else nav.stop();
+    }
+
     private void cut(Plan.Craft c, RecipeHolder<?> h) {
         if (!emptyBoard(station) || !Protection.canUse(bot, station) || !bot.level().mayInteract(bot, station)) {
             stations.blacklist.add(station.asLong());
@@ -974,6 +1413,20 @@ public final class Crafter {
         nav.tick();
     }
 
+    private boolean loadContainer(Item item,int count) {
+        var menu=bot.containerMenu;
+        var to=menu.getSlot(4);
+        if(to.hasItem()) return false;
+        while(count>0) {
+            var from=Clicks.find(bot,menu,s->RecipeSupplies.plain(s) && s.is(item));
+            if(from==null || !to.mayPlace(from.getItem())) return false;
+            int n=Math.min(count,from.getItem().getCount());
+            if(Clicks.move(bot,menu,from,to,n)!=n) return false;
+            count-=n;
+        }
+        return true;
+    }
+
     private void cook(Order o, Plan.Craft c, RecipeHolder<?> h) {
         var menu = bot.containerMenu;
         var want = item(c.item());
@@ -982,14 +1435,52 @@ public final class Crafter {
             return;
         }
         if (loaded == 0) {
-            if (!CookingPot.available(bot, station)) {
+            boolean keg=c.station()==Station.KEG;
+            if (drink==null && (keg ? !CookingPot.kegReady(bot,station,h) : !CookingPot.available(bot, station))) {
                 Clicks.close(bot);
                 stations.blacklist.add(station.asLong());
                 station = null;
                 searched = false;
                 return;
             }
-            var selected = RecipeSupplies.prepare(bot, h, true, true);
+            if(keg && drink==null) {
+                var batch=dev.autisnautics.npc.craft.KegDrink.find(h.value(),bot.serverLevel().getRecipeManager().getRecipes());
+                if(batch!=null) {
+                    var needs=new java.util.ArrayList<java.util.function.Predicate<ItemStack>>();
+                    for(var input:h.value().getIngredients()) if(!input.isEmpty()) needs.add(input);
+                    for(int i=0;i<batch.fills();i++) needs.add(s->s.is(batch.source()));
+                    for(int i=0;i<batch.extraCups();i++) needs.add(s->s.is(batch.cup()));
+                    if(batch.drink()!=want || RecipeSupplies.allocate(bot,needs,true)==null
+                            || !loadContainer(batch.source(),1)) {
+                        conclude(Component.literal("I need the ingredients, liquid base and serving containers."));
+                        return;
+                    }
+                    activePot=bot.level().getBlockEntity(station);
+                    drink=batch;
+                    fillsLeft=batch.fills()-1;
+                    smeltTicks=0;
+                    return;
+                }
+            }
+            if(drink!=null) {
+                var empty=menu.getSlot(5);
+                if(!empty.getItem().is(drink.returned())) {
+                    if(++smeltTicks>30) conclude(Component.literal("The keg did not accept the liquid base."));
+                    return;
+                }
+                Clicks.shift(bot,menu,empty);
+                if(empty.hasItem()) { conclude(Component.literal("I need room for the empty container.")); return; }
+                for(int i=0;i<5;i++) if(menu.getSlot(i).hasItem()) {
+                    conclude(Component.literal("The keg contents changed."));
+                    return;
+                }
+                if(fillsLeft>0) {
+                    if(!loadContainer(drink.source(),1)) conclude(Component.literal("I need more of the liquid base."));
+                    else { fillsLeft--; smeltTicks=0; }
+                    return;
+                }
+            }
+            var selected = RecipeSupplies.prepare(bot, h, !keg, true);
             if (selected == null || !CookingPot.load(bot, h, selected)) {
                 bannedRecipes.add(c.recipe());
                 replan("could not load " + c.recipe());
@@ -1000,10 +1491,18 @@ public final class Crafter {
             smeltTicks = 0;
             return;
         }
-        Slot output = menu.getSlot(8);
+        if(drink!=null && drink.fluid()!=null && !pouring && drink.ready(activePot)) {
+            if(!loadContainer(drink.cup(),drink.portions())) {
+                conclude(Component.literal("I need empty serving containers for the keg."));
+                return;
+            }
+            pouring=true;
+            return;
+        }
+        Slot output = menu.getSlot(c.station()==Station.KEG?5:8);
         if (!output.getItem().is(want)) {
-            if (output.hasItem() || ++smeltTicks > 400)
-                conclude(Component.literal("The pot stopped cooking the expected meal. Check its contents and heat."));
+            if (output.hasItem() || ++smeltTicks > (c.station()==Station.KEG?2400:400))
+                conclude(Component.literal("The workstation stopped preparing the expected meal. Check its contents and heat."));
             return;
         }
         if (output.getItem().getCount() > loaded) {
@@ -1021,6 +1520,8 @@ public final class Crafter {
         loaded -= got;
         if (loaded == 0) {
             made++;
+            drink=null;
+            pouring=false;
             activePot = null;
         }
     }

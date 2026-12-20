@@ -16,7 +16,7 @@ client = ("autis_updater_setup-", "autisnauticsclientperf-", "chatplus-", "endfl
 rows = []
 for jar in sorted((args.minecraft/"mods").glob("*.jar")):
     side = sides.get(jar.name, "CLIENT" if jar.name.startswith(client) else "UNCLASSIFIED")
-    include = side != "CLIENT"
+    include = side != "CLIENT" and not jar.name.startswith("autisnautics-npc-")
     if include:
         shutil.copy2(jar, mods/jar.name)
     rows.append((jar.name,side,include))
@@ -29,6 +29,10 @@ for path in ["config/paxi/datapacks","defaultconfigs","kubejs/data","kubejs/serv
     src = args.minecraft/path
     if src.is_dir():
         shutil.copytree(src,run/path,dirs_exist_ok=True)
+cobblemon = Path("config/cobblemon/main.json")
+if (args.minecraft/cobblemon).is_file():
+    (run/cobblemon).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(args.minecraft/cobblemon, run/cobblemon)
 (run/"server.properties").write_text("gamemode=creative\nserver-ip=127.0.0.1\nserver-port=0\nenable-rcon=false\n")
 print(sum(x[2] for x in rows), "of",len(rows),"jars staged")
 # Only the staged copy. The pack's fork declares immersive_portals_core.

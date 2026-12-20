@@ -4,6 +4,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 
 /** Server config (world/serverconfig/autisnautics_npc-server.toml). */
 public final class NpcConfig {
+    public static final int MAX_RESOURCE_RADIUS = 512;
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.IntValue MAX_BOTS_PER_PLAYER;
     public static final ModConfigSpec.IntValue PATH_NODES_PER_TICK;
@@ -102,9 +103,9 @@ public final class NpcConfig {
         GENERATE_WHILE_SCOUTING = b.comment("Allow active resource searches to generate terrain using remote work tickets.")
             .define("generateWhileScouting", true);
         EXPLORE_RADIUS = b.comment("Maximum distance to exploration waypoints from a crafting order. Zero disables excursions.")
-            .defineInRange("exploreRadius", 96, 0, 128);
+            .defineInRange("exploreRadius", MAX_RESOURCE_RADIUS, 0, MAX_RESOURCE_RADIUS);
         CRAFT_SEARCH_RADIUS = b.comment("How far around the place where it was asked a bot looks for material, in blocks (all heights, loaded chunks only).")
-            .defineInRange("searchRadius", 48, 8, 128);
+            .defineInRange("searchRadius", MAX_RESOURCE_RADIUS, 8, MAX_RESOURCE_RADIUS);
         MINE_UNSEEN_ORE = b.comment("false: bots only go for ore they can see, in the open or in a cave they can get to. When a craft order needs ore and",
                 "none is in sight, the bot digs a mine at a level where there is some and takes what it uncovers. Stone, dirt and the like are not affected.",
                 "true: bots know where all ore is and dig straight to it, which is much quicker.")

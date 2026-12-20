@@ -2,6 +2,7 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import dev.autisnautics.npc.craft.CraftPlanning;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -9,12 +10,13 @@ import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.neoforged.neoforge.items.IItemHandler;
 
-/** Farmer's Delight 1.3. Use an idle heated pot, one batch at a time, by menu clicks. */
+/** Farmer's Delight and Dungeon's Delight. Use an idle heated pot, one batch at a time, by menu clicks. */
 final class CookingPot {
     static boolean open(BotPlayer bot, BlockPos pos) {
         var menu = bot.containerMenu;
-        if (pos == null || !menu.getClass().getName().equals(
-                "vectorwing.farmersdelight.common.block.entity.container.CookingPotMenu")) return false;
+        String name=menu.getClass().getName();
+        if (pos == null || !(name.equals("umpaz.brewinandchewin.common.block.entity.container.KegMenu") || name.equals("vectorwing.farmersdelight.common.block.entity.container.CookingPotMenu")
+                || name.equals("net.yirmiri.dungeonsdelight.common.block.monster_pot.MonsterPotMenu"))) return false;
         try {
             return menu.getClass().getField("blockEntity").get(menu) == bot.level().getBlockEntity(pos);
         } catch (ReflectiveOperationException e) { return false; }
@@ -36,9 +38,24 @@ final class CookingPot {
         }
     }
 
+    static boolean kegReady(BotPlayer bot,BlockPos pos,RecipeHolder<?> recipe) {
+        var be=bot.level().getBlockEntity(pos);
+        if(be==null || !open(bot,pos)) return false;
+        for(int i=0;i<6;i++) if(bot.containerMenu.getSlot(i).hasItem()) return false;
+        try {
+            var type=be.getClass();
+            var fluid=type.getMethod("getOutput").invoke(be);
+            if(!(boolean)type.getMethod("getOutput").getReturnType().getMethod("isEmpty").invoke(fluid)) return false;
+            int required=(int)recipe.value().getClass().getMethod("getTemperature").invoke(recipe.value());
+            int actual=(int)type.getMethod("getTemperature").invoke(be);
+            return (boolean)type.getMethod("isValidTemp",int.class,int.class).invoke(null,actual,required);
+        } catch(ReflectiveOperationException | LinkageError e) { return false; }
+    }
+
     static boolean load(BotPlayer bot, RecipeHolder<?> recipe, List<Item> selected) {
         var menu = bot.containerMenu;
-        var serving = CraftPlanning.servingContainer(recipe.value());
+        boolean keg=menu.getClass().getName().endsWith(".KegMenu");
+        var serving = keg ? ItemStack.EMPTY : CraftPlanning.servingContainer(recipe.value());
         int inputs = (int)recipe.value().getIngredients().stream().filter(in -> !in.isEmpty()).count();
         int portions = selected.size() - inputs;
         boolean success = false;
@@ -62,7 +79,7 @@ final class CookingPot {
         } catch (ReflectiveOperationException e) {
             return false;
         } finally {
-            if (!success) for (int i=0; i<=7; i++)
+            if (!success) for (int i=0; i<=(keg?3:7); i++)
                 if (i != 6 && menu.getSlot(i).hasItem()) Clicks.shift(bot, menu, menu.getSlot(i));
         }
     }

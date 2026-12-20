@@ -34,6 +34,11 @@ final class SableCompat implements Ships.Physics {
         if (e.sable$getTrackingSubLevel() == null && !bot.isRemoved() && !on.isRemoved()) e.sable$setTrackingSubLevel(on);
     }
 
+    @Override
+    public void landed(BotPlayer bot,dev.ryanhcode.sable.companion.SubLevelAccess deck) {
+        ((EntityMovementExtension)(Entity)bot).sable$setTrackingSubLevel((SubLevel)deck);
+    }
+
     /** Sable only ever lets a player's client say that it has left the ship. */
     @Override
     public void moved(BotPlayer bot) {
