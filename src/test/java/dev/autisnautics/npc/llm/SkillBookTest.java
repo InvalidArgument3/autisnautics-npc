@@ -65,4 +65,48 @@ class SkillBookTest {
         assertFalse(copy.reserveRepair(600000));
         assertTrue(copy.reserveRepair(600001));
     }
+    @Test void liveTrialSurvivesReloadAndRejectsSlowerPair() {
+        var book=new SkillBook();
+        book.live(true);
+        trial(book,"old",true,100);
+        trial(book,"old",true,100);
+        book.measure("table",book.get("table"),new JsonObject(),true,10);
+        book.stage(plan("new"),"minecraft:overworld",java.util.Set.of("craft"),java.util.UUID.randomUUID());
+        book.measure("table",book.pending("table"),new JsonObject(),true,5);
+        var loaded=new SkillBook();
+        book.save().forEach(loaded::load);
+        assertTrue(loaded.live());
+        assertEquals(1,loaded.pending("table").get("wins").getAsInt());
+        loaded.measure("table",loaded.pending("table"),new JsonObject(),true,19);
+        assertNull(loaded.pending("table"));
+        assertEquals(plan("old"),loaded.get("table").get("plan"));
+    }
+
+    @Test void liveFailuresAndDisablingDropPendingVersion() {
+        var book=new SkillBook();
+        book.live(true);
+        trial(book,"old",true,50);
+        trial(book,"old",true,50);
+        book.stage(plan("new"),"minecraft:overworld",java.util.Set.of(),java.util.UUID.randomUUID());
+        book.measure("table",book.pending("table"),new JsonObject(),false,1);
+        assertNull(book.pending("table"));
+        assertEquals(plan("old"),book.get("table").get("plan"));
+        book.stage(plan("new"),"minecraft:overworld",java.util.Set.of(),java.util.UUID.randomUUID());
+        book.live(false);
+        book.live(true);
+        assertNull(book.pending("table"));
+    }
+
+    @Test void livePlansCannotHideUnrelatedActions() {
+        var spec=plan("old");
+        spec.add("steps",JsonParser.parseString("""
+            [{"action":"craft","item":"minecraft:crafting_table","count":1},
+             {"action":"if","var":"x","op":"gt","value":5,"then":[{"action":"attack"}]}]
+            """));
+        assertThrows(IllegalArgumentException.class,()->Program.validateLive(spec,null));
+        spec.getAsJsonArray("steps").remove(1);
+        Program.validateLive(spec,null);
+        spec.getAsJsonArray("steps").get(0).getAsJsonObject().addProperty("count",2);
+        assertThrows(IllegalArgumentException.class,()->Program.validateLive(spec,null));
+    }
 }

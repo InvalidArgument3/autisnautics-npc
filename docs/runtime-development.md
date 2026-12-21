@@ -1,8 +1,29 @@
 # Developing NPC behaviors while the server runs
 
-This is an opt-in development loop for a private game. The owner sets an inventory gain and a skill name. The configured planner can change the implementation. A separate headless development service runs two trials before making the new version available in the running world. Review the program with `show` before using it. Installation does not perform the job in the live world.
+This is an opt-in development loop for a private game. The owner sets an inventory gain and a skill name. The configured planner can change the implementation. By default a separate headless development service runs two trials before making the new version available. Live learning uses the NPC’s actual jobs in the running world instead. Review the program with `show` before using it. Installation does not perform the job in the live world.
 
-## Try it
+## Live learning in your existing world
+
+Enable this separately for each NPC. Give Cora eight planks for two real jobs.
+
+```text
+/npc mode Cora llm
+/npc skill Cora live on
+/npc skill Cora develop table minecraft:crafting_table 1 require=craft Craft a table.
+/npc skill Cora status
+/npc skill Cora show table
+/npc skill Cora run table
+```
+
+Wait for the candidate before running it. Repeat `/npc skill Cora run table` when you want another table. Both jobs consume real supplies and keep their output. There is no extra world, restart or background production. The first two successes establish a verified skill. For a skill that was already verified, turn on live learning and use `run` directly.
+
+* After every two successful verified runs, a failure or a major slowdown, the NPC can ask the configured planner for one revision. Automatic requests share a ten-minute cooldown per NPC with isolated repair. Live mode takes priority over `auto`. Explicit `improve` is also available once a live baseline exists. The planner sees local observations and recent outcomes.
+* A proposal waits for future `run` jobs. Two successful trials must beat the current live average when available. The score uses ticks, damage and fuel. A failed trial discards the proposal. A verified failure rolls back when possible. The last verified implementation stays available if there is no older one. Scores reflect actual job conditions, which can vary between runs.
+* `show NAME` displays the pending version first. Use `discard NAME` to keep the incumbent, `stop` to interrupt, `rollback NAME` to restore a previous skill, or `live off` while idle to clear proposals and return to isolated development. Rollback cannot undo block changes or refund resources. Mode, candidates, scores and skills are saved with the NPC. Interrupted jobs do not count as completed trials.
+* Live proposals can use conditions, sensors, timers and control flow. Direct production orders are limited to crafting or gathering the requested item within the job quantity. A replacement must use a production action already present in the skill. Crafting may involve normal prerequisite gathering and processing. Persistent writes and Java extensions are excluded from live proposals. Use isolated development for broader actions.
+* This applies to named skills. Ordinary movement, combat, team commands and arbitrary `ask` orders do not automatically train a skill. Automatic revisions use the configured model allowance. No planner call is needed to run a staged candidate.
+
+## Isolated development
 
 Give Cora four plain oak planks and put her on a standing order.
 

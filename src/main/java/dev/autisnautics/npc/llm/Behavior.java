@@ -15,7 +15,9 @@ public final class Behavior {
     private final BotPlayer bot;
     private Request pending;
     private Order root;
-    private JsonObject plan;
+    private JsonObject plan, liveEntry;
+    private int remainingOrders;
+    private boolean trial;
     private Program program;
     private Primitives api;
     private boolean sleeping, internal, replay;
@@ -30,7 +32,7 @@ public final class Behavior {
 
     public void cancel() {
         development.cancel(); sleeping=false; program=null; api=null;
-        replay=false; pending=null; root=null; plan=null; repairing=false; revisions=0;
+        liveEntry=null; trial=false; replay=false; pending=null; root=null; plan=null; repairing=false; revisions=0;
     }
     public void changed(Order order) {
         if(internal) return;
@@ -105,6 +107,14 @@ public final class Behavior {
             } else {
                 cancel();
                 replay=verified;
+                var book=bot.record.skills;
+                if(verified && book.live()) {
+                    String key=spec.get("skill").getAsString();
+                    liveEntry=book.pending(key);
+                    trial=liveEntry!=null;
+                    if(!trial) liveEntry=book.get(key);
+                    remainingOrders=amount(spec.getAsJsonObject("goal"));
+                }
                 original=goalText;
                 dimension=world();
                 owner=player.getUUID();
@@ -162,6 +172,11 @@ public final class Behavior {
                 step=step.deepCopy();
                 step.addProperty("count",Math.min(left,amount(step)));
             }
+            if(trial) {
+                if(stock(plan.getAsJsonObject("goal"))>=required) continue;
+                remainingOrders-=amount(step);
+                if(remainingOrders<0) throw new IllegalStateException("Live job quantity exceeded");
+            }
             root=api.order(step,player,true);
             program.dispatched(step);
             if(root==null) { sleeping=true; hold(); return; }
@@ -218,6 +233,28 @@ public final class Behavior {
         var incumbent=book.get(name);
         double cost=ticks+damage*100+spent*20;
         boolean degraded=incumbent!=null && cost>Math.max(40,incumbent.get("average").getAsDouble()*2);
+        if(liveEntry!=null) {
+            if(trial && liveEntry.has("require") && !program.actions().containsAll(
+                List.of(liveEntry.get("require").getAsString().split(",")))) {
+                ok=false;
+                event.addProperty("report","Required action skipped");
+            }
+            if(ok && !trial) book.commit(program.writes());
+            boolean slower=liveEntry.has("liveAverage") && cost>Math.max(40,2*liveEntry.get("liveAverage").getAsDouble());
+            boolean propose=!trial && (!ok || slower || (liveEntry.has("liveWins")
+                && liveEntry.get("liveWins").getAsInt()%2==1));
+            String outcome=book.measure(name,liveEntry,event,ok,cost);
+            var player=BotManager.get().onlineOwner(bot.record);
+            hold();
+            cancel();
+            development.liveResult(outcome);
+            say(outcome);
+            var current=book.get(name);
+            if(propose && current!=null && (current.has("liveAverage") || current.has("liveFailure")) && player!=null && LlmService.active()
+                && book.reserveRepair(System.currentTimeMillis()))
+                say(development.start(player,name,"Optimize from the latest real job in the recent outcomes.",true,false));
+            return;
+        }
         if(ok) book.commit(program.writes());
         book.record(plan,event,ok,cost);
         root=null; sleeping=false;
@@ -256,7 +293,13 @@ public final class Behavior {
         String[] args=text.trim().split(" +",3);
         var book=bot.record.skills;
         if(args[0].equals("stop")) { stop(); return "Behavior stopped."; }
-        if(args[0].equals("status")) return development.status();
+        if(args[0].equals("status")) return book.live()?"Live learning on. "+book.list()+" "+development.status():development.status();
+        if(args[0].equals("live")) {
+            if(args.length!=2 || !Set.of("on","off").contains(args[1])) return "Use live on or live off.";
+            if(!idle()) return "Stop the active task first.";
+            book.live(args[1].equals("on"));
+            return book.live()?"Live learning enabled. Runs use real resources.":"Live learning disabled. Candidates cleared.";
+        }
         if(args[0].equals("inspect") && args.length>1) {
             try { return new Primitives(bot).describe(args[1]); }
             catch(RuntimeException e) { return "Unknown item or unavailable metadata."; }
@@ -267,12 +310,15 @@ public final class Behavior {
         String key=args[1];
         if(!key.matches("[a-z0-9_]{1,40}")) return "Invalid name.";
         if(args[0].equals("remember") && args.length==3) { book.remember(key,args[2]); return "Saved note."; }
+        if(args[0].equals("discard")) return idle() && book.discard(key)?"Discarded candidate.":"No idle candidate.";
+        if(args[0].equals("rollback") && !idle()) return "Stop the active task first.";
         if(args[0].equals("rollback")) return book.rollback(key)?"Restored previous behavior.":"No previous version.";
         if(!bot.record.llmMode) return "Enable LLM mode first.";
         if(args[0].equals("auto") && Set.of("on","off").contains(key)) {
             book.auto(key.equals("on"));
             return "Automatic isolated repair "+key;
         }
+        if(args[0].equals("show") && book.pending(key)!=null) return "Live trial "+book.pending(key);
         if(args[0].equals("show") && book.get(key)!=null) return book.get(key).toString();
         if(args[0].equals("develop") || args[0].equals("improve") || args[0].equals("extend")) {
             if(!idle() || !bot.brain.availableForTeam()) return "Finish the active task first.";
@@ -285,8 +331,14 @@ public final class Behavior {
             other.skills.importVerified(key,book.get(key));
             return "Shared "+key;
         }
-        if(args[0].equals("run") && book.get(key)!=null) {
-            var saved=book.get(key);
+        if(args[0].equals("run") && (book.pending(key)!=null || book.get(key)!=null)) {
+            if(book.live() && !idle()) return "Stop the active task first.";
+            var saved=book.pending(key);
+            if(saved!=null) {
+                if(!player.getUUID().toString().equals(saved.get("owner").getAsString())) return "Wrong candidate owner.";
+                try { Program.validateLive(saved.getAsJsonObject("plan"),book.get(key)); }
+                catch(RuntimeException invalid) { book.discard(key); return "Invalid live candidate discarded."; }
+            } else saved=book.get(key);
             if(!world().equals(saved.get("dimension").getAsString())) return "Wrong dimension.";
             stop();
             runProgram(saved.getAsJsonObject("plan"),player,"Run "+key,true);

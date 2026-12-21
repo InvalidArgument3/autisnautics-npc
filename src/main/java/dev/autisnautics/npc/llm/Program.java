@@ -38,6 +38,8 @@ public final class Program {
     private final Set<String> fired = new HashSet<>();
     private final Map<String,Integer> saved;
     private List<Lane> lanes;
+    private boolean stores;
+    boolean stores() { return stores; }
     private int budget=96;
     private int executed;
     public int executed() { return executed; }
@@ -80,7 +82,8 @@ public final class Program {
                 checkName(s.get("var").getAsString());
             switch(action) {
                 case "set","add" -> integer(s,"value",-1000000,1000000);
-                case "load","store" -> {}
+                case "load" -> {}
+                case "store" -> stores=true;
                 case "check","if" -> {
                     test(s,0);
                     if(action.equals("if")) {
@@ -171,4 +174,22 @@ public final class Program {
         }
     }
     public boolean finished(int now) { return done() && main.wake<=now; }
+
+    static void validateLive(JsonObject spec,JsonObject incumbent) {
+        var goal=spec.getAsJsonObject("goal");
+        var allowed=new HashSet<String>();
+        if(incumbent!=null)
+            new Program(incumbent.getAsJsonObject("plan"),Map.of(),step->allowed.add(step.get("action").getAsString()));
+        if(incumbent!=null && !goal.equals(incumbent.getAsJsonObject("plan").get("goal")))
+            throw new IllegalArgumentException("Changed goal");
+        var checked=new Program(spec,Map.of(),step->{
+            String action=step.get("action").getAsString();
+            if(!Set.of("craft","gather").contains(action) || (incumbent!=null && !allowed.contains(action))
+                || !goal.get("item").equals(step.get(action.equals("craft")?"item":"block"))
+                || step.has("x") || step.has("y") || step.has("z"))
+                throw new IllegalArgumentException("Only goal production is available in live learning");
+            Program.integer(step,"count",1,goal.get("count").getAsInt());
+        });
+        if(checked.stores()) throw new IllegalArgumentException("No persistent writes");
+    }
 }

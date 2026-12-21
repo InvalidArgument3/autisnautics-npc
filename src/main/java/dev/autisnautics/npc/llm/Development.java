@@ -21,12 +21,13 @@ final class Development {
     private TrialScene scene;
     private Set<String> required=Set.of();
     private CompletableFuture<JsonObject> future;
-    private boolean testing, extension;
+    private boolean testing, extension, live;
     private static final HttpClient HTTP=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
     Development(BotPlayer bot) { this.bot=bot; }
     boolean active() { return future!=null; }
     String status() { return status; }
+    void liveResult(String result) { status=result; }
     void cancel() {
         if(active()) {
             future.cancel(false);
@@ -41,7 +42,9 @@ final class Development {
     private String world() { return bot.level().dimension().location().toString(); }
 
     String start(ServerPlayer player,String key,String text,boolean improve,boolean extension) {
-        if((!extension && !LlmService.active()) || LlmService.bridgeKey().isEmpty()) return "Start the local development service first.";
+        live=bot.record.skills.live();
+        if(live && extension) return "Disable live learning before using an isolated extension.";
+        if((!extension && !LlmService.active()) || (!live && LlmService.bridgeKey().isEmpty())) return "Start the local development service first.";
         try {
             this.extension=extension;
             name=key;
@@ -50,6 +53,7 @@ final class Development {
             incumbent=bot.record.skills.get(name);
             if(improve) {
                 if(incumbent==null || !dimension.equals(incumbent.get("dimension").getAsString())) return "No verified local version.";
+                if(live && !incumbent.has("liveAverage") && !incumbent.has("liveFailure")) return "Run this skill in live mode to establish a baseline first.";
                 goal=incumbent.getAsJsonObject("plan").getAsJsonObject("goal").deepCopy();
                 instruction=SkillBook.options(incumbent)+text;
             } else {
@@ -107,12 +111,13 @@ final class Development {
     }
     private void propose(String feedback) {
         if(extension) { report("Extension rejected. "+feedback); return; }
-        if(attempts>=3 || LlmService.client()==null) { report("Development stopped. "+feedback); return; }
+        if(attempts>=(live?1:3) || LlmService.client()==null) { report("Development stopped. "+feedback); return; }
         attempts++;
         testing=false;
         String prompt="Develop a reusable program, return action plan ONLY. Required skill "+name+
             " and exact additional inventory goal "+goal+". "+
-            "An isolated arena has your plain inventory, crafting table at 2,0,0, barrel at 2,0,1, furnace at 2,0,2. Use relative offsets only. "+scene.description+
+            (live?"Use the actual nearby blocks and recent job outcomes. Relative offsets only. Use sensors, control flow and only craft or gather for the exact goal item, count capped at the goal. Preserve the existing production action. No persistent writes. ":
+            "An isolated arena has your plain inventory, crafting table at 2,0,0, barrel at 2,0,1, furnace at 2,0,2. Use relative offsets only. "+scene.description)+
             " Execute these actions in both trials: "+required+". "+(incumbent==null?"":"Lower the measured cost. ")+
             "Owner instruction: "+instruction+" Existing version: "+incumbent+" Previous candidate: "+candidate+
             " Trial feedback: "+feedback;
@@ -120,7 +125,7 @@ final class Development {
             new Primitives(bot).describe(goal.get("item").getAsString())+" "+bot.record.skills.context(),
             bot.getX(),bot.getY(),bot.getZ(),bot.getHealth(),stock(),List.of(),List.of(prompt),List.of(),null,true);
         future=LlmService.client().ask(request).orTimeout(100,TimeUnit.SECONDS);
-        status="Designing "+name+" attempt "+attempts+"/3";
+        status=live?"Designing "+name+" for the next live job":"Designing "+name+" attempt "+attempts+"/3";
     }
     private void collect(JsonArray steps,JsonObject functions,Set<String> found) {
         for(var e:steps) {
@@ -150,6 +155,12 @@ final class Development {
         var found=new HashSet<String>();
         collect(spec.getAsJsonArray("steps"),spec.getAsJsonObject("functions"),found);
         if(!found.containsAll(required)) throw new IllegalArgumentException("Include all required actions "+required);
+        if(live) {
+            Program.validateLive(spec,incumbent);
+            bot.record.skills.stage(spec,dimension,required,owner);
+            report("Live candidate ready. Inspect with show "+name+" or use run "+name+" for a real job.");
+            return;
+        }
         candidate=spec.deepCopy();
         var input=new JsonObject();
         input.add("plan",candidate);

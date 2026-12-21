@@ -681,4 +681,78 @@ public final class LlmAskTests {
             h.succeed();
         });
     }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=2000,batch="npc_live_learning")
+    public static void liveLearning(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"LiveWorker");
+        b.record.llmMode=true;
+        b.getInventory().clearContent();
+        b.getInventory().add(new ItemStack(Items.OAK_PLANKS,16));
+        var behavior=b.brain.behavior;
+        var book=b.record.skills;
+        var slow=answer("""
+            {"action":"plan","skill":"table","goal":{"item":"minecraft:crafting_table","count":1},
+             "steps":[{"action":"wait","ticks":60},{"action":"craft","item":"minecraft:crafting_table","count":1}]}
+            """);
+        var fast=slow.deepCopy();
+        fast.getAsJsonArray("steps").remove(0);
+        for(int i=0;i<2;i++) {
+            var ev=new JsonObject();
+            ev.addProperty("at",b.level().dimension().location()+" isolated");
+            book.record(slow,ev,true,100);
+        }
+        var calls=new AtomicInteger();
+        LlmService.installClient(q->{calls.incrementAndGet(); return CompletableFuture.completedFuture(fast);});
+        behavior.command(owner,"live on");
+        var sequence=h.startSequence();
+        for(int i=1;i<=4;i++) {
+            int n=i;
+            sequence.thenExecute(()->behavior.command(owner,"run table"))
+                .thenWaitUntil(()->h.assertTrue(behavior.idle() && b.getInventory().countItem(Items.CRAFTING_TABLE)==n,
+                    behavior.command(owner,"status")+" "+book.last()))
+                .thenExecute(()->{
+                    h.assertTrue(book.get("table").get("plan").equals(n==4?fast:slow),"wrong version on job "+n);
+                    h.assertTrue(calls.get()==(n==1?0:1),"wrong model request count");
+                    if(n==2) h.assertTrue(behavior.command(owner,"show table").startsWith("Live trial"),behavior.status());
+                });
+        }
+        sequence.thenExecute(()->{
+            h.assertTrue(b.getInventory().countItem(Items.OAK_PLANKS)==0,"wrong workload");
+            h.assertTrue(book.rollback("table") && book.get("table").get("plan").equals(slow),"live rollback failed");
+            cleanup(h,b,owner);
+        }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1000,batch="npc_live_develop")
+    public static void liveDevelop(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"LiveMaker");
+        b.record.llmMode=true;
+        b.getInventory().clearContent();
+        b.getInventory().add(new ItemStack(Items.OAK_PLANKS,8));
+        var behavior=b.brain.behavior;
+        var plan=answer("""
+            {"action":"plan","skill":"table","goal":{"item":"minecraft:crafting_table","count":1},
+             "steps":[{"action":"craft","item":"minecraft:crafting_table","count":1}]}
+            """);
+        LlmService.installClient(q->CompletableFuture.completedFuture(plan));
+        behavior.command(owner,"live on");
+        var reply=behavior.command(owner,"develop table minecraft:crafting_table 1 require=craft make a table");
+        h.assertTrue(reply.startsWith("Designing"),reply);
+        h.startSequence().thenWaitUntil(()->h.assertTrue(behavior.idle(),behavior.status()))
+            .thenExecute(()->{
+                h.assertTrue(b.getInventory().countItem(Items.OAK_PLANKS)==8 && b.record.skills.get("table")==null,"premature execution");
+                LlmService.installClient(null);
+                behavior.command(owner,"run table");
+            }).thenWaitUntil(()->h.assertTrue(behavior.idle() && b.getInventory().countItem(Items.CRAFTING_TABLE)==1,behavior.status()))
+            .thenExecute(()->{
+                h.assertTrue(b.record.skills.get("table")==null,"early promotion");
+                behavior.command(owner,"run table");
+            }).thenWaitUntil(()->h.assertTrue(behavior.idle() && b.record.skills.get("table")!=null,behavior.status()))
+            .thenExecute(()->{
+                h.assertTrue(b.getInventory().countItem(Items.CRAFTING_TABLE)==2,"wrong output");
+                cleanup(h,b,owner);
+            }).thenSucceed();
+    }
 }

@@ -6,10 +6,79 @@ import java.util.*;
 /** Bounded personal experience. Shared solutions are copies, scoped to the same owner. */
 public final class SkillBook {
     private final Map<String,JsonObject> stable=new LinkedHashMap<>(), previous=new LinkedHashMap<>(), trials=new LinkedHashMap<>();
-    private boolean auto;
+    private boolean auto, live;
+    private final Map<String,JsonObject> pending=new LinkedHashMap<>();
+    boolean live() { return live; }
+    void live(boolean enabled) {
+        live=enabled;
+        if(!enabled) pending.clear();
+    }
+    JsonObject pending(String name) {
+        var entry=pending.get(name);
+        if(entry==null || !live) return null;
+        var current=get(name);
+        if(!Objects.equals(entry.get("base"),current==null?null:current.get("plan"))) {
+            pending.remove(name);
+            return null;
+        }
+        return entry;
+    }
+    void stage(JsonObject plan,String dimension,Set<String> required,UUID owner) {
+        String name=plan.get("skill").getAsString();
+        var entry=new JsonObject();
+        entry.add("plan",plan.deepCopy());
+        if(get(name)!=null) entry.add("base",get(name).get("plan").deepCopy());
+        entry.addProperty("owner",owner.toString());
+        entry.addProperty("dimension",dimension);
+        entry.addProperty("wins",0);
+        entry.addProperty("average",0);
+        if(!required.isEmpty()) entry.addProperty("require",String.join(",",new TreeSet<>(required)));
+        put(pending,name,entry);
+    }
+    boolean discard(String name) { return pending.remove(name)!=null; }
+
+    // Compare only real jobs. An isolated benchmark is not a live baseline.
+    String measure(String name,JsonObject entry,JsonObject event,boolean ok,double cost) {
+        boolean candidate=entry==pending(name);
+        event.addProperty("skill",name);
+        event.addProperty("success",ok);
+        event.addProperty("cost",cost);
+        event.addProperty("liveTrial",candidate);
+        events.add(event);
+        if(events.size()>24) events.removeFirst();
+        if(!ok) {
+            if(candidate) discard(name);
+            else if(!rollback(name)) entry.addProperty("liveFailure",true);
+            return "Live job failed. Last available verified skill retained.";
+        }
+        entry.remove("liveFailure");
+        String wins=candidate?"wins":"liveWins", average=candidate?"average":"liveAverage";
+        int n=entry.has(wins)?entry.get(wins).getAsInt()+1:1;
+        double mean=entry.has(average)?entry.get(average).getAsDouble():0;
+        mean+=(cost-mean)/n;
+        entry.addProperty(wins,n);
+        entry.addProperty(average,mean);
+        if(!candidate) return "Live result recorded.";
+        if(n<2) return "One live success. Run "+name+" again when needed.";
+        discard(name);
+        var current=get(name);
+        if(current!=null) {
+            if(current.has("liveAverage") ? mean>=current.get("liveAverage").getAsDouble() : !current.has("liveFailure"))
+                return "Kept "+name+". No measured live improvement.";
+            put(previous,name,current);
+        }
+        entry.remove("base");
+        entry.remove("owner");
+        entry.addProperty("version",current==null?1:current.has("version")?current.get("version").getAsInt()+1:2);
+        entry.addProperty("liveWins",n);
+        entry.addProperty("liveAverage",mean);
+        trials.remove(name);
+        put(stable,name,entry);
+        return "Promoted "+name+" after two live jobs. Mean cost "+mean;
+    }
     private long nextRepair;
     boolean reserveRepair(long now) {
-        if(!auto || now<nextRepair) return false;
+        if((!auto && !live) || now<nextRepair) return false;
         nextRepair=now+600_000L;
         return true;
     }
@@ -60,12 +129,17 @@ public final class SkillBook {
         return "Verified skills "+goals+"; notes "+facts+"; recent outcomes "+events.stream().skip(Math.max(0,events.size()-3)).toList();
     }
 
-    void importVerified(String key,JsonObject skill) { put(stable,key,skill.deepCopy()); }
+    void importVerified(String key,JsonObject skill) {
+        var copy=skill.deepCopy();
+        for(String field:List.of("liveWins","liveAverage","liveFailure")) copy.remove(field);
+        put(stable,key,copy);
+    }
     public JsonObject get(String name) { return stable.get(name); }
-    public String list() { return "Verified "+stable.keySet()+", trials "+trials.keySet(); }
+    public String list() { return "Verified "+stable.keySet()+", trials "+trials.keySet()+", live pending "+pending.keySet(); }
     public String last() { return events.isEmpty()?"No trials yet.":events.getLast().toString(); }
 
     public boolean rollback(String name) {
+        discard(name);
         trials.remove(name);
         JsonObject prior=previous.remove(name);
         if(prior==null) return false;
@@ -117,8 +191,9 @@ public final class SkillBook {
         var tag=new LinkedHashMap<String,String>();
         var gson=new Gson();
         tag.put("nextRepair",Long.toString(nextRepair));
+        tag.put("live",Boolean.toString(live));
         tag.put("auto",Boolean.toString(auto));
-        for(var entry:Map.of("stable",stable,"previous",previous,"trials",trials,"facts",facts).entrySet())
+        for(var entry:Map.of("pending",pending,"stable",stable,"previous",previous,"trials",trials,"facts",facts).entrySet())
             entry.getValue().forEach((k,v)->tag.put(entry.getKey()+"/"+k,gson.toJson(v)));
         state.forEach((k,v)->tag.put("state/"+k,v.toString()));
         tag.put("events",gson.toJson(events));
@@ -128,6 +203,7 @@ public final class SkillBook {
     public void load(String path,String data) {
         var value=JsonParser.parseString(data);
         if(path.equals("nextRepair")) { nextRepair=value.getAsLong(); return; }
+        if(path.equals("live")) { live=value.getAsBoolean(); return; }
         if(path.equals("auto")) { auto=value.getAsBoolean(); return; }
         if(path.equals("events")) {
             for(var e:value.getAsJsonArray()) events.add(e.getAsJsonObject());
@@ -138,6 +214,7 @@ public final class SkillBook {
         switch(parts[0]) {
             case "state" -> put(state,parts[1],value.getAsInt());
             case "facts" -> remember(parts[1],value.getAsString());
+            case "pending" -> put(pending,parts[1],value.getAsJsonObject());
             case "stable" -> put(stable,parts[1],value.getAsJsonObject());
             case "previous" -> put(previous,parts[1],value.getAsJsonObject());
             case "trials" -> put(trials,parts[1],value.getAsJsonObject());

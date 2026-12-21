@@ -42,4 +42,6 @@ The [Astra build](fullpack-astra.sha256) passed 142 unit tests and [23 headless 
 
 The [initial development build](fullpack-development.sha256) passed 145 unit tests and [26 headless checks](fullpack-development.md) including Astra program generation, two isolated trials and live replay without another inference call.
 
-The [installed build](fullpack-jar.sha256) passed 148 unit tests and [28 headless checks](fullpack-scenes.md), including quarry gathering, powered pressing and a live Astra development cycle.
+The [scenes build](fullpack-scenes.sha256) passed 148 unit tests and [28 headless checks](fullpack-scenes.md), including quarry gathering, powered pressing and a live Astra development cycle.
+
+The [installed build](fullpack-jar.sha256) passed 151 unit tests and [18 headless checks](fullpack-live.md) including same-world skill development and revision with a scripted planner.
