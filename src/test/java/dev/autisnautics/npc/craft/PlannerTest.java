@@ -18,6 +18,80 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlannerTest {
     @Test
+    void preferSimpleInputsEvenInsideAnotherRecipe() {
+        var b = vanilla().recipe("crusher", Station.CRUSHER, "grit", 64, 0, slots("ore", 1))
+                .recipe("line", Station.HAND, "brick", 1, 0, slots("grit", 1))
+                .recipe("plain", Station.TABLE, "brick", 1, 0, slots("clay", 4));
+        var w = new World(b.build()).has("ore", 1).ore("clay", 4, 6, null, "clay");
+        w.near.addAll(List.of(Station.TABLE, Station.CRUSHER));
+        assertEquals("plain", ((Plan.Craft)w.prepare("brick", 1).steps().getLast()).recipe());
+        w.has("grit", 1);
+        assertEquals("line", ((Plan.Craft)w.prepare("brick", 1).steps().getLast()).recipe());
+    }
+
+    @Test
+    void equalCostsPreferShallowerRecipeThenStableId() {
+        var b = vanilla().recipe("part", Station.HAND, "part", 1, 0, slots("ore", 1))
+                .recipe("a_deep", Station.HAND, "block", 1, 0, slots("part", 1))
+                .recipe("z_direct", Station.HAND, "block", 1, 0, slots("sand", 1))
+                .recipe("b_direct", Station.HAND, "block", 1, 0, slots("sand", 1));
+        var w = new World(b.build()).has("ore", 1).ore("sand", 1, 0.2 + 0.001, null, "sand");
+        assertEquals("b_direct", ((Plan.Craft)w.plan("block", 1).steps().getLast()).recipe());
+    }
+
+    @Test
+    void blockedOrderPrefersCampfireOverCrusher() {
+        var b = vanilla().recipe("crusher", Station.CRUSHER, "brick", 8, 0, slots("ore", 1))
+                .recipe("fire", Station.STOVE, "brick", 1, 0, slots("clay", 1));
+        var w = new World(b.build()).has("ore", 1).has("clay", 2);
+        assertEquals(List.of("minecraft:campfire_cooking"), w.prepare("brick", 2).missing().getFirst().from());
+    }
+
+
+    @Test
+    void simpleBlocksBeatInstalledProductionLinesInEitherOrder() {
+        for (Station simple : List.of(Station.HAND, Station.TABLE, Station.STONECUTTER, Station.FURNACE)) {
+            for (Station machine : List.of(Station.CRUSHER, Station.MILL, Station.MIXER, Station.COMPACTOR,
+                    Station.GRID, Station.DEPLOY_PRESS, Station.BLASTING)) {
+                for (boolean first : List.of(true, false)) {
+                    var b = vanilla();
+                    if (first) b.recipe("machine", machine, "stone", 64, 0, slots("gravel", 1));
+                    b.recipe("simple", simple, "stone", 1, 200, slots("cobblestone", 1));
+                    if (!first) b.recipe("machine", machine, "stone", 64, 0, slots("gravel", 1));
+                    var w = new World(b.build()).has("cobblestone", 1).has("gravel", 1).has("coal", 1);
+                    w.near.addAll(List.of(machine, simple));
+                    var p = w.prepare("stone", 1);
+                    assertTrue(p.ok(), p.toString());
+                    assertEquals("simple", p.steps().getLast() instanceof Plan.Craft c ? c.recipe()
+                            : ((Plan.Smelt)p.steps().getLast()).recipe(), p.toString());
+                }
+            }
+        }
+    }
+
+    @Test
+    void crusherStillWorksWhenItIsTheOnlyRoute() {
+        var b = vanilla().recipe("crush", Station.CRUSHER, "powder", 2, 0, slots("ore", 1));
+        var w = new World(b.build()).has("ore", 1);
+        assertEquals(List.of("create:crushing"), w.prepare("powder", 1).missing().getFirst().from());
+        w.near.add(Station.CRUSHER);
+        assertEquals(List.of(new Plan.Craft("crush", Station.CRUSHER, 1, "powder", 2)),
+                w.prepare("powder", 1).steps());
+    }
+
+    @Test
+    void chooseEnoughStockThenAvoidSurplus() {
+        var b = vanilla().recipe("large", Station.HAND, "tiles", 8, 0, slots("clay", 1))
+                .recipe("exact", Station.HAND, "tiles", 3, 0, slots("sand", 1));
+        var w = new World(b.build()).has("clay", 1).has("sand", 1);
+        assertEquals("exact", ((Plan.Craft)w.plan("tiles", 3).steps().getFirst()).recipe());
+        assertEquals("large", ((Plan.Craft)w.plan("tiles", 8).steps().getFirst()).recipe());
+        w.has("sand", 0).ore("sand", 10, 1, null, "sand");
+        assertEquals("large", ((Plan.Craft)w.plan("tiles", 3).steps().getFirst()).recipe());
+    }
+
+
+    @Test
     void washingReservesInputsWithoutCountingAttemptsAsProduct() {
         var b=vanilla();
         b.recipe("wash",Station.CHANCE_WASH,"clay_ball",1,0,slots("sand",4));
