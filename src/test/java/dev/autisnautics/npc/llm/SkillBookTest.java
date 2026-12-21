@@ -5,6 +5,23 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SkillBookTest {
+    @Test void teachOnlyImprovedStylesToNovices(){
+        var teacher=new SkillBook();
+        var student=new SkillBook();
+        var t=new Tactics();
+        teacher.tactics.put("MELEE",t);
+        teacher.teach(student);
+        assertTrue(student.tactics.isEmpty());
+        for(int cost:new int[]{20,20,5,5})t.record(true,cost);
+        teacher.teach(student);
+        var learned=student.tactics.get("MELEE");
+        assertEquals(Tactics.Style.QUICK,learned.active());
+        assertEquals(0,learned.samples());
+        learned.record(false,30);
+        teacher.teach(student);
+        assertEquals(1,student.tactics.get("MELEE").samples());
+    }
+
     private static JsonObject plan(String id) {
         return JsonParser.parseString("""
             {"skill":"table","goal":{"item":"minecraft:crafting_table","count":1},"steps":["%s"]}

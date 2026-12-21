@@ -8,6 +8,11 @@ public final class SkillBook {
     private final Map<String,JsonObject> stable=new LinkedHashMap<>(), previous=new LinkedHashMap<>(), trials=new LinkedHashMap<>();
     private boolean auto, live;
     final Map<String,Tactics> tactics=new TreeMap<>();
+    public void teach(SkillBook recruit){
+        tactics.forEach((activity,t)->{
+            if(t.improved()) recruit.tactics.putIfAbsent(activity,t.seed());
+        });
+    }
     public String tactics(String key) {
         if(key.isEmpty()) return "Activities "+tactics.keySet();
         var t=tactics.get(key.toUpperCase(Locale.ROOT));
@@ -15,7 +20,7 @@ public final class SkillBook {
     }
     private final Map<String,JsonObject> pending=new LinkedHashMap<>();
     boolean live() { return live; }
-    void live(boolean enabled) {
+    public void live(boolean enabled) {
         live=enabled;
         if(!enabled) pending.clear();
     }

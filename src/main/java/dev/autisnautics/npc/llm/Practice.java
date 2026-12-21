@@ -195,7 +195,7 @@ public final class Practice {
     private void record(String key,boolean success,double time,float damage) {
         var t=book().tactics.computeIfAbsent(key,k->new Tactics());
         if(!t.record(success,time+100*damage)) return;
-        var client=LlmService.client();
+        var client=LlmService.forBot(bot);
         if(key.equals("FOOD") || key.equals("AIR") || client==null || reply!=null || !bot.isAlive() || !bot.brain.behavior.idle()
             || BotManager.get().onlineOwner(bot.record)==null || !book().reserveRepair(System.currentTimeMillis())) return;
         requested=key;

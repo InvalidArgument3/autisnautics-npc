@@ -24,17 +24,18 @@ import com.mojang.blaze3d.platform.InputConstants;
  */
 @Mod(value = NpcMod.MODID, dist = Dist.CLIENT)
 public final class ClientMod {
+    public static final KeyMapping PERSONAL=new KeyMapping("Personal NPC provider",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_F8,"key.categories.autisnautics_npc");
     public static final KeyMapping WHEEL = new KeyMapping(
         "key.autisnautics_npc.wheel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.categories.autisnautics_npc");
 
     public ClientMod(IEventBus modBus, ModContainer container) {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
-        modBus.addListener((RegisterKeyMappingsEvent e) -> e.register(WHEEL));
+        modBus.addListener((RegisterKeyMappingsEvent e) -> { e.register(WHEEL); e.register(PERSONAL); });
         modBus.addListener((RegisterMenuScreensEvent e) -> e.register(NpcMod.BOT_INVENTORY.get(), BotInventoryScreen::new));
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->
-            DebugOverlay.clear());
+            {DebugOverlay.clear(); PersonalScreen.clear();});
     }
 
     public static void showRoster(dev.autisnautics.npc.network.Roster roster) {
@@ -44,6 +45,7 @@ public final class ClientMod {
     private static void tick(ClientTickEvent.Post e) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
+        if(mc.screen==null && PERSONAL.consumeClick()){mc.setScreen(new PersonalScreen());return;}
         if (mc.screen != null || !WHEEL.isDown() || !WHEEL.consumeClick()) return;
         boolean offhand = !(mc.player.getMainHandItem().getItem() instanceof CommandStaffItem)
             && mc.player.getOffhandItem().getItem() instanceof CommandStaffItem;

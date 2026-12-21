@@ -43,8 +43,9 @@ final class Development {
 
     String start(ServerPlayer player,String key,String text,boolean improve,boolean extension) {
         live=bot.record.skills.live();
+        if(bot.record.personal && !live) return "Enable live learning for personal development.";
         if(live && extension) return "Disable live learning before using an isolated extension.";
-        if((!extension && !LlmService.active()) || (!live && LlmService.bridgeKey().isEmpty())) return "Start the local development service first.";
+        if((!extension && LlmService.forBot(bot)==null) || (!live && LlmService.bridgeKey().isEmpty())) return "Start the local development service first.";
         try {
             this.extension=extension;
             name=key;
@@ -111,7 +112,7 @@ final class Development {
     }
     private void propose(String feedback) {
         if(extension) { report("Extension rejected. "+feedback); return; }
-        if(attempts>=(live?1:3) || LlmService.client()==null) { report("Development stopped. "+feedback); return; }
+        if(attempts>=(live?1:3) || LlmService.forBot(bot)==null) { report("Development stopped. "+feedback); return; }
         attempts++;
         testing=false;
         String prompt="Develop a reusable program, return action plan ONLY. Required skill "+name+
@@ -124,7 +125,7 @@ final class Development {
         var request=new Request(bot.record.id,owner,bot.record.name,
             new Primitives(bot).describe(goal.get("item").getAsString())+" "+bot.record.skills.context(),
             bot.getX(),bot.getY(),bot.getZ(),bot.getHealth(),stock(),List.of(),List.of(prompt),List.of(),null,true);
-        future=LlmService.client().ask(request).orTimeout(100,TimeUnit.SECONDS);
+        future=LlmService.forBot(bot).ask(request).orTimeout(100,TimeUnit.SECONDS);
         status=live?"Designing "+name+" for the next live job":"Designing "+name+" attempt "+attempts+"/3";
     }
     private void collect(JsonArray steps,JsonObject functions,Set<String> found) {

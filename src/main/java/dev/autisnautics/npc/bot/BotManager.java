@@ -59,6 +59,7 @@ public final class BotManager {
 
     public final MinecraftServer server;
     public final BotRegistry registry;
+    public final dev.autisnautics.npc.network.Personal personal=new dev.autisnautics.npc.network.Personal();
     public final NpcLimits limits;
     public final DebugViewers debug = new DebugViewers();
     public final Metrics metrics = new Metrics();
@@ -186,6 +187,7 @@ public final class BotManager {
 
     /** Remove a bot for good. Its inventory drops where it stands. */
     public void dismiss(BotRecord r) {
+        recentChat.remove(r.id);
         BotPlayer bot = r.entity;
         Teams.Parties parties = Teams.parties();
         if (bot != null && parties != null && parties.describe(r) != null) parties.leave(bot);
@@ -424,6 +426,13 @@ public final class BotManager {
     /** Finished llm questions drained each tick and applied there (L3). */
     public final List<LlmService.Result> llmResults = new ArrayList<>();
     /** The last few things each bot's owner said to it, for the next llm request. Memory only. */
+    public void resetConversation(BotRecord bot){
+        recentChat.remove(bot.id);
+        if(bot.entity!=null){
+            bot.entity.brain.behavior.stop();
+            bot.entity.brain.practice.reset();
+        }
+    }
     private final java.util.Map<UUID, java.util.Deque<String>> recentChat = new java.util.HashMap<>();
 
     /** What became of an owner's words to a bot in llm mode. */
@@ -436,7 +445,7 @@ public final class BotManager {
     public AskResult ask(BotPlayer bot, ServerPlayer asker, String text) {
         if (!bot.record.llmMode) return AskResult.MODE_OFF;
         if (!bot.record.owner.equals(asker.getUUID())) return AskResult.NOT_YOURS;
-        if (!LlmService.active()) {
+        if (!bot.record.personal && (!NpcConfig.SERVER_FOR_HIRES.get() || !LlmService.active())) {
             bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
             return AskResult.DOWN;
         }
@@ -464,7 +473,7 @@ public final class BotManager {
             bot.record.order.describe().getString()+" | "+bot.record.skills.context(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
             inventory, List.copyOf(nearby), List.copyOf(recent), List.of(), null);
         bot.brain.behavior.sent(request);
-        LlmService.ask(request);
+        LlmService.ask(request,bot.record.personal?personal:LlmService.directorClient());
         return AskResult.ASKED;
     }
 
@@ -475,10 +484,10 @@ public final class BotManager {
 
     public boolean askTeam(List<BotRecord> members, ServerPlayer owner, String text,
                            dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
-        if (!LlmService.active() || members.isEmpty() || members.size()>8 ||
+        if (members.isEmpty() || (!members.getFirst().personal && (!NpcConfig.SERVER_FOR_HIRES.get() || !LlmService.active())) || members.size()>8 ||
             members.stream().map(r -> r.id).distinct().count()!=members.size()) return false;
         for (var r : members) {
-            if (!owner.getUUID().equals(r.owner) || !r.llmMode || r.entity==null ||
+            if (r.personal!=members.getFirst().personal || !owner.getUUID().equals(r.owner) || !r.llmMode || r.entity==null ||
                     !r.entity.isAlive() || !r.entity.brain.availableForTeam()) return false;
         }
         var lead=members.getFirst().entity;
@@ -487,7 +496,7 @@ public final class BotManager {
                 lead.getHealth(), java.util.Map.of(), List.of(), List.of(text),
                 members.stream().map(r -> r.id).toList(),destination);
         for (var r : members) r.entity.brain.behavior.sent(request);
-        LlmService.ask(request);
+        LlmService.ask(request,lead.record.personal?personal:LlmService.directorClient());
         return true;
     }
 
@@ -589,6 +598,8 @@ public final class BotManager {
 
     public void tick() {
         tickCount++;
+        personal.tick();
+        registry.director.tick(this,tickCount);
         areas.tick(tickCount);
         llmResults.addAll(LlmService.drain());
         for (LlmService.Result result : new ArrayList<>(llmResults)) {
@@ -640,7 +651,7 @@ public final class BotManager {
                 }
                 r.dimension = bot.level().dimension();
                 r.lastPos = bot.blockPosition();
-                boolean active = hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
+                boolean active = registry.director.awake(r) || hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
                 int dormancy = NpcConfig.IDLE_DORMANCY_TICKS.get();
                 if (active || !shouldSleep(r, bot)) r.idleTicks = 0;
                 else r.idleTicks++;
@@ -666,7 +677,7 @@ public final class BotManager {
             } else if (!r.pendingSpawn && (slow || areas.isQueued(r) || "checking terrain".equals(r.areaState) || "loading".equals(r.areaState))) {
                 ServerLevel level = server.getLevel(r.dimension);
                 if (level == null || !shouldWake(r)) { areas.release(r); continue; }
-                if (!areas.admit(r, level, new ChunkPos(r.lastPos), null, hasWork(r), false)) continue;
+                if (!areas.admit(r, level, new ChunkPos(r.lastPos), null, registry.director.awake(r) || hasWork(r), false)) continue;
                 try {
                     wake(r, null, null);
                 } catch (RuntimeException e) {
@@ -696,7 +707,7 @@ public final class BotManager {
     }
 
     boolean ownerAllowsAwake(BotRecord r) {
-        return onlineOwner(r) != null || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
+        return registry.director.awake(r) || onlineOwner(r) != null || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
     }
 
     private boolean hasWork(BotRecord r) {
@@ -732,7 +743,7 @@ public final class BotManager {
         if (r.pendingSpawn || r.pendingRespawn || !ownerAllowsAwake(r)) return;
         ServerLevel level = server.getLevel(r.dimension);
         if (level == null || !shouldWake(r)) return;
-        if (areas.admit(r, level, new ChunkPos(r.lastPos), null, hasWork(r), false)) {
+        if (areas.admit(r, level, new ChunkPos(r.lastPos), null, registry.director.awake(r) || hasWork(r), false)) {
             try {
                 wake(r, null, null);
             } catch (RuntimeException e) {
@@ -745,7 +756,7 @@ public final class BotManager {
 
     private boolean shouldSleep(BotRecord r, BotPlayer bot) {
         if (ownerAllowsAwake(r)) {
-            if (hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return false;
+            if (registry.director.awake(r) || hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return false;
             int d = NpcConfig.IDLE_SLEEP_DISTANCE.get();
             if (d <= 0 || realPlayerNear(bot.serverLevel(), bot.position(), d)) return false;
         }
@@ -758,7 +769,7 @@ public final class BotManager {
 
     private boolean shouldWake(BotRecord r) {
         if (!ownerAllowsAwake(r)) return false;
-        if (hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return true;
+        if (registry.director.awake(r) || hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer)) return true;
         int d = NpcConfig.IDLE_SLEEP_DISTANCE.get();
         if (d <= 0) return true;
         ServerLevel level = server.getLevel(r.dimension);
@@ -829,6 +840,7 @@ public final class BotManager {
 
     /** Use the recipient's incoming whisper format without dispatching a chat command. */
     public void tell(BotRecord r, Component msg) {
+        if(registry.director.awake(r)){registry.director.report(r,msg);return;}
         ServerPlayer owner = onlineOwner(r);
         if (owner == null) return;
         var whisper = ChatType.bind(ChatType.MSG_COMMAND_INCOMING, owner.registryAccess(), Component.literal(r.name));

@@ -9,7 +9,7 @@ Hire a crew in Minecraft, give them tools and put them to work. Your allies can 
 
 *550 bots on one BC-250 blade during a scripted [load test](#what-the-load-test-measured).*
 
-[Download v0.1.0](https://github.com/InvalidArgument3/autisnautics-npc/releases/tag/v0.1.0) · [Command guide](docs/guide.md) · [Adaptive NPCs](docs/adaptive.md) · [Runtime development](docs/runtime-development.md) · [Team goals](docs/team-acquisition.md) · [Architecture](docs/architecture.md) · [Test reports](docs/fullpack-results.md)
+[Download v0.1.0](https://github.com/InvalidArgument3/autisnautics-npc/releases/tag/v0.1.0) · [Command guide](docs/guide.md) · [Multiplayer AI](docs/multiplayer.md) · [Adaptive NPCs](docs/adaptive.md) · [Runtime development](docs/runtime-development.md) · [Team goals](docs/team-acquisition.md) · [Architecture](docs/architecture.md) · [Test reports](docs/fullpack-results.md)
 
 ## Hire your first ally
 

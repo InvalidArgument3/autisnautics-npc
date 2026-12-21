@@ -44,6 +44,8 @@ public final class LlmService {
     public static boolean start() {
         if (!NpcConfig.LLM_ENABLED.get()) return false;
         String url=NpcConfig.LLM_URL.get();
+        try { Providers.validate(url); }
+        catch(IllegalArgumentException e) { LOG.warn("Invalid NPC provider endpoint, inference disabled"); return false; }
         boolean local=url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
         boolean astra=ASTRA_URL.equals(url);
         if (astra != ASTRA.equals(NpcConfig.LLM_MODEL.get())) {
@@ -80,6 +82,11 @@ public final class LlmService {
     }
 
     @Nullable
+    static LlmClient forBot(dev.autisnautics.npc.bot.BotPlayer bot) {
+        if(bot.record.personal) return dev.autisnautics.npc.bot.BotManager.get().personal;
+        return NpcConfig.SERVER_FOR_HIRES.get() ? client : null;
+    }
+    public static LlmClient directorClient() { return client; }
     static LlmClient client() {
         return client;
     }
@@ -91,7 +98,9 @@ public final class LlmService {
 
     /** Asks, and puts the outcome on the results queue whatever happens. Nothing runs on the calling thread. */
     public static CompletableFuture<JsonObject> ask(Request request) {
-        LlmClient c = client;
+        return ask(request,client);
+    }
+    public static CompletableFuture<JsonObject> ask(Request request,LlmClient c) {
         if (c == null) {
             CompletableFuture<JsonObject> f = CompletableFuture.failedFuture(new IllegalStateException("llm is off"));
             f.whenComplete((answer, err) -> RESULTS.add(new Result(request, answer, err)));

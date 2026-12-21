@@ -15,6 +15,7 @@ import java.util.UUID;
 /** All bots on the server, stored in data/autisnautics_npc_bots.dat of the overworld. */
 public final class BotRegistry extends SavedData {
     public static final String ID = "autisnautics_npc_bots";
+    public final Settlement director=new Settlement();
     public final TerrainZones zones=new TerrainZones();
     private final Map<UUID, BotRecord> bots = new LinkedHashMap<>();
 
@@ -54,6 +55,7 @@ public final class BotRegistry extends SavedData {
                 if (member==null || member.team!=goal || member.teamSlot!=slot) goal.abandon(slot);
             }
         }
+        r.director.load(new String(tag.getByteArray("settlement"),java.nio.charset.StandardCharsets.UTF_8));
         r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
         return r;
     }
@@ -93,6 +95,7 @@ public final class BotRegistry extends SavedData {
         });
         tag.put("teams", teams);
         tag.put("bots", list);
+        tag.putByteArray("settlement",director.save().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         tag.put("terrainZones",zones.save());
         return tag;
     }

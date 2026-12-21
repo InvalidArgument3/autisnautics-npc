@@ -68,7 +68,13 @@ public final class AnthropicClient implements LlmClient {
             inFlight.remove(request.botId());
             return failed("llm budget used up");
         }
-        String body = (chat?request.toChatJson(model):request.toApiJson(model)).toString();
+        var payload=chat?request.toChatJson(model):request.toApiJson(model);
+        if(Providers.OPENAI.endpoint.equals(url)){
+            payload.remove("temperature");
+            payload.remove("max_tokens");
+            payload.addProperty("max_completion_tokens",4096);
+        }
+        String body=payload.toString();
         CompletableFuture<JsonObject> out = CompletableFuture.supplyAsync(() -> send(body, 0, body.length()), io);
         out.whenComplete((answer, err) -> inFlight.remove(request.botId()));
         return out;

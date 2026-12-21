@@ -250,7 +250,7 @@ public final class Behavior {
             development.liveResult(outcome);
             say(outcome);
             var current=book.get(name);
-            if(propose && current!=null && (current.has("liveAverage") || current.has("liveFailure")) && player!=null && LlmService.active()
+            if(propose && current!=null && (current.has("liveAverage") || current.has("liveFailure")) && player!=null && LlmService.forBot(bot)!=null
                 && book.reserveRepair(System.currentTimeMillis()))
                 say(development.start(player,name,"Optimize from the latest real job in the recent outcomes.",true,false));
             return;
@@ -268,7 +268,7 @@ public final class Behavior {
             String args=target.get("item").getAsString()+" "+amount(target)+" "+options+reason;
             var player=BotManager.get().onlineOwner(bot.record);
             cancel();
-            if(book.auto() && player!=null && LlmService.active()) {
+            if(book.auto() && player!=null && LlmService.forBot(bot)!=null) {
                 if(!book.reserveRepair(System.currentTimeMillis())) {
                     say("Automatic repair cooling down. Use develop or improve to start manually.");
                     return;
@@ -279,7 +279,7 @@ public final class Behavior {
             }
             return;
         }
-        if(!ok && revisions++<2 && LlmService.active()) {
+        if(!ok && revisions++<2 && LlmService.forBot(bot)!=null) {
             repairing=true; started=bot.tickCount;
             var player=BotManager.get().onlineOwner(bot.record);
             if(allowed(player) && BotManager.get().ask(bot,player,"Revise this behavior. Keep skill and goal. Original request: "

@@ -93,6 +93,10 @@ public final class NpcCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
         d.register(Commands.literal("npc")
+            .then(Commands.literal("haltSettlement").requires(source->source.hasPermission(2))
+                .executes(c->reply(c,Component.literal(BotManager.get().registry.director.pause()))))
+            .then(Commands.literal("settlement").then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->
+                reply(c,Component.literal(BotManager.get().registry.director.command(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"request")))))))
             .then(Commands.literal("protect")
                 .then(Commands.literal("list").executes(c->reply(c,Component.literal(BotManager.get().registry.zones.describe(c.getSource().getPlayerOrException())))))
                 .then(Commands.literal("remove")
@@ -195,6 +199,16 @@ public final class NpcCommands {
                 return 1;
             }))
             .then(Commands.literal("mode").then(botArg()
+                .then(Commands.literal("personal").executes(c -> {
+                    var player=c.getSource().getPlayerOrException();
+                    if(!dev.autisnautics.npc.network.Personal.supported(player)) return reply(c,Component.literal("Install the matching NPC client."));
+                    var r=resolve(c,true).get(0);
+                    if(!r.isOwner(player)) return reply(c,Component.literal("Not your NPC."));
+                    BotManager.get().resetConversation(r);
+                    r.personal=true;
+                    r.llmMode=true;
+                    return reply(c,Component.literal("Personal AI selected. Configure it with F8."));
+                }))
                 .then(Commands.literal("script").executes(c -> mode(c, false)))
                 .then(Commands.literal("llm").executes(c -> mode(c, true)))))
             .then(Commands.literal("skill").then(botArg().then(Commands.argument("operation",StringArgumentType.greedyString()).executes(c -> {
@@ -895,8 +909,9 @@ public final class NpcCommands {
     private static int mode(CommandContext<CommandSourceStack> c, boolean llm) throws CommandSyntaxException {
         List<BotRecord> bots = resolve(c, false);
         for (BotRecord r : bots) {
+            if(r.personal || !llm) BotManager.get().resetConversation(r);
+            r.personal=false;
             r.llmMode=llm;
-            if(!llm && r.entity!=null) r.entity.brain.behavior.stop();
         }
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
     }

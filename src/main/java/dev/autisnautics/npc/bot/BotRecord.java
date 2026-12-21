@@ -46,6 +46,7 @@ public final class BotRecord {
     public String specialty = "balanced";
     public boolean autoWaystones;
     public final dev.autisnautics.npc.llm.SkillBook skills=new dev.autisnautics.npc.llm.SkillBook();
+    public boolean personal;
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
     /** Never put to sleep (tests and admin-spawned bots). */
     public boolean alwaysActive;
@@ -118,6 +119,7 @@ public final class BotRecord {
         var memory=new CompoundTag();
         skills.save().forEach(memory::putString);
         t.put("skills",memory);
+        if(personal) t.putBoolean("personal",true);
         if (llmMode) t.putBoolean("llmMode", true);
         if (alwaysActive) t.putBoolean("alwaysActive", true);
         if (pendingRespawn) t.putBoolean("pendingRespawn", true);
@@ -158,6 +160,7 @@ public final class BotRecord {
         if (group >= 1 && group <= 9) r.group = group;
         var memory=t.getCompound("skills");
         for(String key:memory.getAllKeys()) r.skills.load(key,memory.getString(key));
+        r.personal=t.getBoolean("personal");
         r.llmMode = t.getBoolean("llmMode");
         r.alwaysActive = t.getBoolean("alwaysActive");
         r.pendingRespawn = t.getBoolean("pendingRespawn");

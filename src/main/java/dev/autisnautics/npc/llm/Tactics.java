@@ -15,6 +15,12 @@ public final class Tactics {
     private int samples, round, wins, trials, changes;
     private double baseline, score;
     public Style active() { return trial==null?best:trial; }
+    Tactics seed(){
+        var copy=new Tactics();
+        copy.best=best;
+        return copy;
+    }
+    boolean improved(){return changes>0;}
     public int samples() { return samples; }
     public boolean testing() { return trial!=null; }
 

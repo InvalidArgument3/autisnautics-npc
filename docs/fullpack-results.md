@@ -46,4 +46,6 @@ The [scenes build](fullpack-scenes.sha256) passed 148 unit tests and [28 headles
 
 The [live skills build](fullpack-live.sha256) passed 151 unit tests and [18 headless checks](fullpack-live.md) including same-world skill development and revision with a scripted planner.
 
-The [installed build](fullpack-jar.sha256) passed 153 unit tests and [33 headless checks](fullpack-autonomy.md) including same-world tactic comparisons and an Astra storage recommendation.
+The [autonomous tactics build](fullpack-autonomy.sha256) passed 153 unit tests and [33 headless checks](fullpack-autonomy.md) including same-world tactic comparisons and an Astra storage recommendation.
+
+The [installed build](fullpack-jar.sha256) passed 158 unit tests and [26 multiplayer and regression checks](fullpack-multiplayer.md) with a live Codex project decision. See the [setup guide](multiplayer.md).

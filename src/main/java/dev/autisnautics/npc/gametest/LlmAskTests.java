@@ -60,11 +60,13 @@ public final class LlmAskTests {
         return JsonParser.parseString(json).getAsJsonObject();
     }
 
-    private static ServerPlayer player(GameTestHelper h) {
+    private static ServerPlayer player(GameTestHelper h) {return player(h,false);}
+    private static ServerPlayer player(GameTestHelper h,boolean admin) {
         var server = h.getLevel().getServer();
         GameProfile profile = new GameProfile(java.util.UUID.randomUUID(), "test-mock-player");
         ClientInformation info = ClientInformation.createDefault();
         ServerPlayer p = new ServerPlayer(server, h.getLevel(), profile, info) {
+            @Override public boolean hasPermissions(int level) {return admin && level<=2;}
             @Override public boolean isSpectator() { return false; }
             @Override public boolean isCreative() { return true; }
         };
@@ -857,5 +859,90 @@ public final class LlmAskTests {
             h.assertTrue(b.getInventory().countItem(Items.OAK_LOG)==0,"cargo duplicated");
             cleanup(h,b,owner);
         }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=500,batch="personal_tickets")
+    public static void personalTickets(GameTestHelper h){
+        var owner=player(h);
+        var other=player(h);
+        var bot=bot(h,owner,"Personal");
+        bot.record.llmMode=true;
+        bot.record.personal=true;
+        var relay=BotManager.get().personal;
+        var id=relay.open(owner,bot);
+        var reply=new dev.autisnautics.npc.network.Personal.Reply(id,"{\"action\":\"stay\"}");
+        h.assertTrue(!relay.receive(other,reply),"cross-owner reply");
+        h.assertTrue(relay.receive(owner,reply),"valid owner rejected");
+        h.assertTrue(!relay.receive(owner,reply),"replay");
+        var malformed=relay.open(owner,bot);
+        h.assertTrue(!relay.receive(owner,new dev.autisnautics.npc.network.Personal.Reply(malformed,"[".repeat(4000))),"bad JSON");
+        h.assertTrue(!relay.receive(owner,new dev.autisnautics.npc.network.Personal.Reply(malformed,"{}")),"reused malformed ticket");
+        var stale=relay.open(owner,bot);
+        bot.record.personal=false;
+        h.assertTrue(!relay.receive(owner,new dev.autisnautics.npc.network.Personal.Reply(stale,"{}")),"stale mode");
+        var access=dev.autisnautics.npc.config.NpcConfig.SERVER_FOR_HIRES;
+        boolean prior=access.get();
+        try {
+            access.set(false);
+            LlmService.installClient(q->{throw new AssertionError("unexpected server request");});
+            h.assertTrue(BotManager.get().ask(bot,owner,"test")==BotManager.AskResult.DOWN,"shared model access");
+        }finally{ access.set(prior); }
+        cleanup(h,bot,owner,other);
+        h.succeed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=3200,batch="settlement_cycle")
+    public static void settlementCycle(GameTestHelper h){
+        var op=player(h,true);
+        var guest=player(h);
+        for(int x=0;x<16;x++)for(int z=0;z<12;z++)h.setBlock(x,0,z,Blocks.STONE);
+        var manager=BotManager.get();
+        var director=manager.registry.director;
+        h.assertTrue(director.command(guest,"start").contains("Operator"),"guest start");
+        director.command(op,"start");
+        director.command(op,"hire Founder a cheerful carpenter");
+        director.command(op,"hire Scout a quiet scout");
+        var r=manager.byName("Founder");
+        var s=manager.byName("Scout");
+        h.assertTrue(r!=null && s!=null && director.awake(r) && !r.isOwner(op),"missing independent workers");
+        var bot=r.entity;
+        bot.getInventory().clearContent();
+        bot.getInventory().add(new ItemStack(Items.EMERALD,1));
+        bot.getInventory().add(new ItemStack(Items.OAK_PLANKS,8));
+        s.entity.getInventory().add(new ItemStack(Items.OAK_PLANKS,8));
+        guest.getInventory().add(new ItemStack(Items.IRON_INGOT,2));
+        director.command(op,"stock minecraft:iron_ingot 2");
+        director.command(op,"contract metal minecraft:iron_ingot 2 minecraft:emerald 1");
+        h.assertTrue(director.command(guest,"board").contains("metal"),"no funded offer");
+        var result=director.command(guest,"trade Founder metal");
+        h.assertTrue(result.contains("Completed") && guest.getInventory().countItem(Items.EMERALD)==1
+            && bot.getInventory().countItem(Items.IRON_INGOT)==2,"trade failed "+result);
+        h.assertTrue(!director.command(guest,"trade Founder metal").contains("Completed"),"duplicate payment");
+        director.command(op,"stock minecraft:crafting_table 1");
+        var plans=new AtomicInteger();
+        LlmService.installClient(q->{
+            if(q.orderText().equals(Request.TALK))return CompletableFuture.completedFuture(answer("{\"action\":\"say\",\"text\":\"Hello traveler\"}"));
+            var menu=q.recentMessages().getFirst();
+            h.assertTrue(menu.contains("project 0 Project[item=minecraft:crafting_table") && !menu.contains("minecraft:iron_ingot"),"wrong available menu");
+            plans.incrementAndGet();
+            if("true".equals(System.getenv("NPC_SETTLEMENT_TEST"))) return astraClient().ask(q).thenApply(data->{
+                System.out.println("NPC_DIRECTOR_REPLY project="+data.get("project"));
+                return data;
+            });
+            return CompletableFuture.completedFuture(answer("{\"action\":\"plan\",\"project\":0,\"worker\":0}"));
+        });
+        h.assertTrue(director.command(guest,"talk Founder hello").startsWith("Waiting"),"no dialogue");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(bot.getInventory().countItem(Items.CRAFTING_TABLE)
+            +s.entity.getInventory().countItem(Items.CRAFTING_TABLE)>=1, director.command(op,"audit")+" "+bot.brain.debugAction()))
+            .thenExecute(()->{
+                var tag=manager.registry.save(new net.minecraft.nbt.CompoundTag(),h.getLevel().registryAccess());
+                var loaded=dev.autisnautics.npc.bot.BotRegistry.load(tag,h.getLevel().registryAccess());
+                h.assertTrue(loaded.director.awake(loaded.get(r.id)) && loaded.director.command(guest,"board").contains("Reputation 1")
+                    && new String(tag.getByteArray("settlement"),java.nio.charset.StandardCharsets.UTF_8).contains("Hello traveler") && plans.get()==1,"persistence or chat failure");
+                director.command(op,"pause");
+                h.assertTrue(!director.awake(r),"pause failed");
+                manager.dismiss(s);
+                cleanup(h,bot,op,guest);
+            }).thenSucceed();
     }
 }

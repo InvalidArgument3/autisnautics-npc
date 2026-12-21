@@ -24,7 +24,7 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue TRACK_FOR_BOTS;
     public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
     public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
-    public static final ModConfigSpec.IntValue REMOTE_CHUNKS;
+    public static final ModConfigSpec.IntValue REMOTE_CHUNKS, FACTION_AREAS, OWNER_AREAS;
     public static final ModConfigSpec.IntValue IDLE_DORMANCY_TICKS;
     public static final ModConfigSpec.IntValue IDLE_SLEEP_DISTANCE;
     public static final ModConfigSpec.BooleanValue SLEEP_WHEN_OWNER_OFFLINE;
@@ -39,7 +39,7 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue MINE_UNSEEN_ORE;
     public static final ModConfigSpec.IntValue MINE_LENGTH;
     public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
-    public static final ModConfigSpec.BooleanValue LLM_ENABLED;
+    public static final ModConfigSpec.BooleanValue LLM_ENABLED, SERVER_FOR_HIRES;
     public static final ModConfigSpec.ConfigValue<String> LLM_URL;
     public static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
     public static final ModConfigSpec.IntValue LLM_MAX_TOKENS_PER_DAY;
@@ -115,6 +115,10 @@ public final class NpcConfig {
             .defineInRange("maxPlanMillis", 5000, 100, 60000);
         b.pop();
         b.push("llm");
+        FACTION_AREAS=b.defineInRange("maxRemoteSettlementWorkers",4,0,8);
+        OWNER_AREAS=b.defineInRange("maxRemoteWorkersPerOwner",4,0,256);
+        SERVER_FOR_HIRES=b.comment("Allow player hires to spend server inference credits. Settlement planning and visitor dialogue remain available when false.")
+            .define("allowServerModelForHires",true);
         LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")
             .define("enabled", false);
         LLM_URL = b.comment("Messages API or chat completions endpoint. For keyless local inference use http://127.0.0.1:PORT/v1/chat/completions.").define("url", "https://api.anthropic.com/v1/messages");
