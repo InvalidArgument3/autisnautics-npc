@@ -81,6 +81,7 @@ final class Hauler {
     void tick(Order o) {
         boolean in = o.type == Order.Type.DEPOSIT;
         Predicate<ItemStack> which = o.blocks != null ? parse(o.blocks) : in ? s -> Packs.isGoods(bot, s) : s -> true;
+        if (brain.delivering(o)) which = which.and(RecipeSupplies::plain);
         if (o.automatic) which = stack -> bot.record.routes.matches(bot, o, stack);
         boolean install = o.type == Order.Type.INSTALL_PATTERN;
         if (o.type == Order.Type.ENCODE || o.type == Order.Type.ME_FLUID || install) which = s -> false;

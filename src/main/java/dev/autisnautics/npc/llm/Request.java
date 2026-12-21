@@ -14,7 +14,7 @@ import java.util.UUID;
  */
 public record Request(UUID botId, UUID askerId, String botName, String orderText,
                       double x, double y, double z, float health,
-                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages, List<UUID> workers) {
+                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages, List<UUID> workers, dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
     // Worker IDs only route the reply on the server. Never put them in the provider payload.
     private static final String TEAM = """
         Interpret the owner's request as one shared Minecraft acquisition target for the whole team.

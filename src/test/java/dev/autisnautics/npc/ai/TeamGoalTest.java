@@ -97,4 +97,29 @@ class TeamGoalTest {
         goal.result(1,true,3,1);
         assertEquals(1,goal.remaining());
     }
+
+    @Test void partialDeliverySurvivesCheckpointAndSleep() {
+        var target=new TeamGoal.Destination("minecraft:overworld",123L);
+        var goal=new TeamGoal("minecraft:stick",16,2,null).deliverTo(target);
+        goal.claim(0,0);
+        goal.claim(1,0);
+        goal.result(0,true,1,8);
+        assertTrue(goal.beginDelivery(0));
+        var restored=TeamGoal.restore(goal.checkpoint(new int[]{3,8}));
+        assertEquals(target,restored.destination());
+        assertEquals(0,restored.remaining());
+        assertEquals(5,restored.cargo(0));
+        assertEquals(8,restored.cargo(1));
+        assertFalse(restored.finished());
+        assertTrue(restored.beginDelivery(1));
+        assertFalse(restored.beginDelivery(0));
+        restored.release(1,4);
+        assertEquals(4,restored.cargo(1));
+        assertTrue(restored.beginDelivery(0));
+        restored.delivered(0,5);
+        restored.abandon(1);
+        assertEquals(4,restored.missed());
+        assertTrue(restored.finished());
+        assertEquals(8,goal.cargo(0));
+    }
 }

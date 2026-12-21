@@ -32,7 +32,9 @@ public final class BotRegistry extends SavedData {
             CompoundTag saved = teams.getCompound(i);
             TeamGoal goal = TeamGoal.restore(new TeamGoal.Snapshot(saved.getString("item"),
                     saved.getInt("left"), saved.getInt("failures"), saved.getIntArray("preferences"),
-                    saved.getLongArray("retry")));
+                    saved.getLongArray("retry"),
+                    saved.contains("destination") ? new TeamGoal.Destination(saved.getString("destination"), saved.getLong("port")) : null,
+                    saved.getIntArray("cargo"), saved.getInt("missed")));
             if (goal == null) continue;
             var item = net.minecraft.resources.ResourceLocation.tryParse(goal.item);
             if (item == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(item)) continue;
@@ -46,6 +48,10 @@ public final class BotRegistry extends SavedData {
                 if (!owner.equals(member.owner)) continue;
                 member.team = goal;
                 member.teamSlot = slot;
+            }
+            for (int slot=0;slot<goal.size();slot++) {
+                var member = saved.hasUUID("member"+slot) ? r.get(saved.getUUID("member"+slot)) : null;
+                if (member==null || member.team!=goal || member.teamSlot!=slot) goal.abandon(slot);
             }
         }
         r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
@@ -77,6 +83,12 @@ public final class BotRegistry extends SavedData {
             ids.putInt("failures", snapshot.failures());
             ids.putIntArray("preferences", snapshot.preferences());
             ids.putLongArray("retry", snapshot.retry());
+            if (snapshot.destination()!=null) {
+                ids.putString("destination",snapshot.destination().dimension());
+                ids.putLong("port",snapshot.destination().pos());
+                ids.putIntArray("cargo",snapshot.cargo());
+                ids.putInt("missed",snapshot.missed());
+            }
             teams.add(ids);
         });
         tag.put("teams", teams);

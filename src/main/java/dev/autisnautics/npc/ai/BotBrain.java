@@ -118,9 +118,11 @@ public final class BotBrain {
 
     public int batchProgress() {
         if (batch == null) return 0;
-        crafter.inventoryProgress(batch);
+        if (batch.type == Order.Type.CRAFT) crafter.inventoryProgress(batch);
         return batch.progress;
     }
+
+    boolean delivering(Order o) { return team != null && batch == o && o.type == Order.Type.DEPOSIT; }
 
     public void suspendTeam() {
         if (team == null) return;
@@ -143,16 +145,33 @@ public final class BotBrain {
     private void workTeam() {
         if (team == null) return;
         long now = bot.level().getGameTime();
-        if (batch != null && inBatch(rec().order)) return;
+        if (batch != null && inBatch(rec().order)) {
+            if (delivering(batch) && !team.destination().dimension().equals(bot.level().dimension().location().toString()))
+                accept(Order.stay(bot.blockPosition()));
+            return;
+        }
         if (batch != null || rec().order != standing) {
             team.release(slot, batchProgress());
+            team.abandon(slot);
             rec().team = null;
             team = null;
             batch = null;
             return;
         }
+        if (team.cargo(slot) > 0) {
+            if (!team.beginDelivery(slot)) return;
+            var port=team.destination();
+            if (!port.dimension().equals(bot.level().dimension().location().toString())) {
+                team.abandon(slot);
+                say(Component.literal("Wrong dimension for team delivery. Kept the goods."));
+                return;
+            }
+            batch=Order.deposit(BlockPos.of(port.pos()),team.item,team.cargo(slot),standing);
+            accept(batch);
+            return;
+        }
         if (team.finished()) {
-            say(Component.literal("Team goal ended with " + team.remaining() + " outstanding " + team.item));
+            say(Component.literal("Team goal ended with " + team.remaining() + " outstanding " + team.item + (team.missed()>0 ? ", "+team.missed()+" undelivered" : "")));
             rec().team = null;
             team = null;
             return;
@@ -172,6 +191,7 @@ public final class BotBrain {
         behavior.changed(order);
         if (team != null && order != standing && !inBatch(order)) {
             team.release(slot, batchProgress());
+            team.abandon(slot);
             rec().team = null;
             team = null;
             batch = null;
@@ -240,7 +260,13 @@ public final class BotBrain {
             stuckRow = 0;
         }
         if (o == batch) {
-            team.result(slot, !failed, bot.level().getGameTime(), batchProgress());
+            if (batch.type == Order.Type.DEPOSIT) {
+                team.delivered(slot, batch.progress);
+                if (team.cargo(slot)>0) {
+                    say(Component.literal("Team delivery incomplete. "+team.cargo(slot)+" "+team.item+" undelivered."));
+                    team.abandon(slot);
+                }
+            } else team.result(slot, !failed, bot.level().getGameTime(), batchProgress());
             batch = null;
         }
         accept(o.resume != null ? o.resume : Order.follow());

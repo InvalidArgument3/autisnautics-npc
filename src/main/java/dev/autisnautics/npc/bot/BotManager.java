@@ -193,6 +193,7 @@ public final class BotManager {
             bot.getInventory().dropAll();
         }
         sleep(r);
+        if (r.team!=null) r.team.abandon(r.teamSlot);
         registry.remove(r.id);
         for (String ext : new String[]{".dat", ".dat_old"}) {
             try {
@@ -233,6 +234,7 @@ public final class BotManager {
         }
 
         sleep(r);
+        if (r.team!=null) r.team.abandon(r.teamSlot);
         registry.remove(r.id);
         for (String ext : new String[]{".dat", ".dat_old"}) {
             try {
@@ -460,7 +462,7 @@ public final class BotManager {
                 }
         Request request = new Request(bot.record.id, asker.getUUID(), bot.record.name,
             bot.record.order.describe().getString()+" | "+bot.record.skills.context(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
-            inventory, List.copyOf(nearby), List.copyOf(recent), List.of());
+            inventory, List.copyOf(nearby), List.copyOf(recent), List.of(), null);
         bot.brain.behavior.sent(request);
         LlmService.ask(request);
         return AskResult.ASKED;
@@ -468,6 +470,11 @@ public final class BotManager {
 
     /** Capture the exact selection. Only one provider request is made for the whole team. */
     public boolean askTeam(List<BotRecord> members, ServerPlayer owner, String text) {
+        return askTeam(members,owner,text,null);
+    }
+
+    public boolean askTeam(List<BotRecord> members, ServerPlayer owner, String text,
+                           dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
         if (!LlmService.active() || members.isEmpty() || members.size()>8 ||
             members.stream().map(r -> r.id).distinct().count()!=members.size()) return false;
         for (var r : members) {
@@ -478,7 +485,7 @@ public final class BotManager {
         var request=new Request(lead.record.id, owner.getUUID(), lead.record.name,
                 lead.record.order.describe().getString(), lead.getX(), lead.getY(), lead.getZ(),
                 lead.getHealth(), java.util.Map.of(), List.of(), List.of(text),
-                members.stream().map(r -> r.id).toList());
+                members.stream().map(r -> r.id).toList(),destination);
         for (var r : members) r.entity.brain.behavior.sent(request);
         LlmService.ask(request);
         return true;
@@ -510,7 +517,10 @@ public final class BotManager {
             if (item==net.minecraft.world.item.Items.AIR) throw new IllegalArgumentException();
             int count=teamNumber(spec,"count",2304);
             int batch=spec.has("batch") ? teamNumber(spec,"batch",32) : 8;
-            var goal=new dev.autisnautics.npc.ai.TeamGoal(id.toString(),count,members.size(),key -> batch);
+            var target=request.destination();
+            if (target!=null && members.stream().anyMatch(b -> !target.dimension().equals(b.level().dimension().location().toString())))
+                throw new IllegalArgumentException();
+            var goal=new dev.autisnautics.npc.ai.TeamGoal(id.toString(),count,members.size(),key -> batch).deliverTo(target);
             for (int i=0;i<members.size();i++) members.get(i).brain.joinTeam(goal,i);
             owner.sendSystemMessage(Component.literal("Team acquiring "+count+" "+id+" across "+members.size()+" workers."));
         } catch (RuntimeException invalid) {
@@ -714,6 +724,7 @@ public final class BotManager {
             }
             return;
         }
+        if (r.team!=null) r.team.abandon(r.teamSlot);
         r.team = null;
         r.order = order;
         r.formation = null;

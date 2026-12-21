@@ -63,6 +63,7 @@ public final class Crafter {
     private static final int STATION_SEARCH = 24;
 
     private final BotPlayer bot;
+    private final TeamPool pool;
     private final Navigator nav;
     private final BotBrain brain;
     private final Gatherer gatherer;
@@ -107,6 +108,7 @@ public final class Crafter {
 
     Crafter(BotPlayer bot, Navigator nav, Miner miner, BotBrain brain) {
         this.bot = bot;
+        this.pool = new TeamPool(bot);
         this.nav = nav;
         this.brain = brain;
         this.gatherer = new Gatherer(bot, nav, miner, brain);
@@ -123,6 +125,7 @@ public final class Crafter {
     }
 
     void reset() {
+        pool.reset();
         Clicks.close(bot);
         search.reset();
         toolBlock = null;
@@ -281,6 +284,9 @@ public final class Crafter {
                 Plan.Step s = plan.steps().get(step);
                 boolean done = switch (s) {
                     case Plan.Supply f -> {
+                        var transfer = pool.fetch(item(f.item()), f.item(), f.count(), nav);
+                        if (transfer == TeamPool.Result.BUSY) yield false;
+                        if (transfer == TeamPool.Result.MOVED) { replan("received team ingredients"); yield false; }
                         Order get = bot.record.supplies.supply(bot, o, item(f.item()).getDefaultInstance(), f.item(), f.count());
                         if (get == null) replan("supply rule changed");
                         else brain.accept(get);
@@ -337,7 +343,7 @@ public final class Crafter {
         }
         return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), survey.nearestSquared(),
             near,
-            Set.copyOf(bannedRecipes), Set.copyOf(avoid), bot.record.supplies.supplyItems(bot, o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
+            Set.copyOf(bannedRecipes), Set.copyOf(avoid), pool.sources(o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
     }
 
     private static void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {

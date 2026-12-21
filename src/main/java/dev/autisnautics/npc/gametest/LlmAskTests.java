@@ -19,6 +19,9 @@ import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import net.neoforged.neoforge.network.connection.ConnectionType;
@@ -411,6 +414,77 @@ public final class LlmAskTests {
             NpcGameTests.done(b);
             cleanup(h,a,owner);
             h.succeed();
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=3000,batch="npc_pool_delivery")
+    public static void poolDelivery(GameTestHelper h) {
+        var owner=player(h);
+        var a=worker(h,owner,"PoolA");
+        var b=worker(h,owner,"PoolB");
+        a.getInventory().clearContent();
+        b.getInventory().clearContent();
+        a.getInventory().add(new ItemStack(Items.OAK_PLANKS,8));
+        a.getInventory().add(new ItemStack(Items.STICK,3));
+        var start=h.absoluteVec(new Vec3(2.5,1,4.5));
+        b.teleportTo(start.x,start.y,start.z);
+        b.brain.accept(Order.stay(b.blockPosition()));
+        var pos=new BlockPos(11,1,5);
+        h.setBlock(pos,Blocks.BARREL);
+        var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+        var calls=new AtomicInteger();
+        var fake=new Fake();
+        fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":16,\"batch\":8}");
+        boolean live="true".equals(System.getenv("NPC_EMBER_TEST"));
+        LlmClient client=live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
+            LlmService.EMBER,LlmService.openRouterKey(),new dev.autisnautics.npc.llm.LlmBudget(16000,6,4)) : fake;
+        LlmService.installClient(q->{
+            calls.incrementAndGet();
+            return client.ask(q).thenApply(result->{
+                System.out.println("NPC_POOL_PLAN live="+live+" "+result);
+                return result;
+            });
+        });
+        owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack().withPermission(0),
+            "npc teamask g1 \"Make 16 sticks altogether in batches of 8 sticks.\" deliver "+h.absolutePos(pos).toShortString().replace(",",""));
+        h.assertTrue(calls.get()==1,"teamask delivery command failed");
+        boolean[] made={false,false};
+        h.onEachTick(()->{
+            made[0]|=sticks(a)>=11;
+            made[1]|=sticks(b)>=8;
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(a.record.team==null && b.record.team==null && barrel.countItem(Items.STICK)==16,
+                "barrel="+barrel.countItem(Items.STICK)+" "+a.brain.debugAction()+" / "+b.brain.debugAction());
+            h.assertTrue(made[0] && made[1] && sticks(a)==3 && sticks(b)==0 && calls.get()==1,"wrong allocations");
+            h.assertTrue(a.getInventory().countItem(Items.OAK_PLANKS)+b.getInventory().countItem(Items.OAK_PLANKS)==0,"planks duplicated");
+            System.out.println("NPC_POOL_RESULT both crafted, barrel=16, original=3, requests="+calls.get());
+            NpcGameTests.done(b);
+            cleanup(h,a,owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=900,batch="npc_pool_blocked")
+    public static void blockedPort(GameTestHelper h) {
+        var owner=player(h);
+        var a=worker(h,owner,"PortA");
+        var pos=new BlockPos(10,1,5);
+        h.setBlock(pos,Blocks.BARREL);
+        var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+        for (int i=0;i<barrel.getContainerSize();i++) barrel.setItem(i,new ItemStack(Items.STONE,64));
+        barrel.setItem(0,new ItemStack(Items.STICK,62));
+        var fake=new Fake();
+        LlmService.installClient(fake);
+        owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack().withPermission(0),
+            "npc teamacquire g1 minecraft:stick 8 deliver "+h.absolutePos(pos).toShortString().replace(",",""));
+        var team=a.record.team;
+        h.assertTrue(team!=null,"teamacquire delivery command failed");
+        h.succeedWhen(()->{
+            h.assertTrue(a.record.team==null && team.missed()==6 && barrel.countItem(Items.STICK)==64 && sticks(a)==6,
+                "missed="+team.missed()+" stock="+sticks(a)+" barrel="+barrel.countItem(Items.STICK));
+            h.assertTrue(fake.calls.get()==0,"unexpected request");
+            System.out.println("NPC_BLOCKED_RESULT deposited=2 retained=6");
+            cleanup(h,a,owner);
         });
     }
 }

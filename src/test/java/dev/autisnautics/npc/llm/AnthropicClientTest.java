@@ -84,7 +84,7 @@ public class AnthropicClientTest {
 
     private static Request request() {
         return new Request(UUID.randomUUID(), UUID.randomUUID(), "Testy", "following you",
-            1, 2, 3, 20f, Map.of("minecraft:oak_planks", 3), List.of("minecraft:stone"), List.of("hello"), List.of());
+            1, 2, 3, 20f, Map.of("minecraft:oak_planks", 3), List.of("minecraft:stone"), List.of("hello"), List.of(), null);
     }
 
     private static void assertNoKey(Throwable t) {
