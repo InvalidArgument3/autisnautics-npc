@@ -50,4 +50,6 @@ The [autonomous tactics build](fullpack-autonomy.sha256) passed 153 unit tests a
 
 The [autonomous settlement build](fullpack-multiplayer.sha256) passed 158 unit tests and [26 multiplayer and regression checks](fullpack-multiplayer.md) with a live Codex project decision. See the [setup guide](multiplayer.md).
 
-The [installed build](fullpack-jar.sha256) passed 160 unit tests and PortableMC offline verification. The [account bridges](multiplayer.md#personal-account-bridges-on-linux) used simulated CLI responses and signed-out checks with Gemini CLI 0.71.1 and Grok Build 2.0.25. Browser approval, authenticated inference and the client UI were not exercised.
+The [account bridge build](fullpack-accounts.sha256) passed 160 unit tests and PortableMC offline verification. The [account bridges](multiplayer.md#personal-account-bridges-on-linux) used simulated CLI responses and signed-out checks with Gemini CLI 0.71.1 and Grok Build 2.0.25. Browser approval, authenticated inference and the client UI were not exercised.
+
+The [installed build](fullpack-jar.sha256) passed 162 unit tests and PortableMC offline verification. The built jar recognized an existing ChatGPT login, listed cached Codex models and passed a live direct chat follow-up and separate NPC stay order. No graphical client or new browser login was tested.

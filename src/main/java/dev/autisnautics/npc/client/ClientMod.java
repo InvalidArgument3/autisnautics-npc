@@ -32,6 +32,11 @@ public final class ClientMod {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         modBus.addListener((RegisterKeyMappingsEvent e) -> { e.register(WHEEL); e.register(PERSONAL); });
         modBus.addListener((RegisterMenuScreensEvent e) -> e.register(NpcMod.BOT_INVENTORY.get(), BotInventoryScreen::new));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RegisterClientCommandsEvent event)->
+            event.getDispatcher().register(net.minecraft.commands.Commands.literal("npcchat")
+                .executes(c->PersonalScreen.chat(""))
+                .then(net.minecraft.commands.Commands.argument("message",com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                    .executes(c->PersonalScreen.chat(com.mojang.brigadier.arguments.StringArgumentType.getString(c,"message"))))));
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->

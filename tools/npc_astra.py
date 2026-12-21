@@ -24,27 +24,36 @@ Only use direct fields for the permitted actions below. Return {"action":"none"}
 
 
 def infer(data):
-    if data["model"] != MODEL:
+    model = data["model"]
+    if model != MODEL:
+        try:
+            cache = json.loads((HOME / ".codex/models_cache.json").read_text())
+            if model not in {m["slug"] for m in cache["models"] if m["slug"].startswith("gpt-")}:
+                raise ValueError()
+        except OSError as error:
+            raise ValueError() from error
+    if not isinstance(model, str):
         raise ValueError()
     system, user = data["messages"]
     if system["role"] != "system" or user["role"] != "user":
         raise ValueError()
     rules, state = system["content"], user["content"]
     team = rules.startswith("Interpret the owner's request as one shared Minecraft acquisition target")
-    if not team and not rules.startswith("You give orders to one Minecraft bot"):
+    chat = rules.startswith("Private Minecraft conversation.")
+    if not chat and not team and not rules.startswith("You give orders to one Minecraft bot"):
         raise ValueError()
-    if not state.startswith("Team size: " if team else "Bot name: "):
+    if not state.startswith("Conversation:" if chat else "Team size: " if team else "Bot name: "):
         raise ValueError()
     status = subprocess.run([CODEX, "login", "status"], env=ENV, capture_output=True, timeout=5)
     if status.returncode or b"Logged in using ChatGPT" not in status.stdout + status.stderr:
         raise RuntimeError("ChatGPT sign-in required")
     args = [CODEX, "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
-            "--skip-git-repo-check", "--sandbox", "read-only", "-m", MODEL, "--json",
+            "--skip-git-repo-check", "--sandbox", "read-only", "-m", model, "--json",
             "-c", 'forced_login_method="chatgpt"', "-c", 'approval_policy="never"',
             "-c", 'model_reasoning_effort="low"', "-c", 'web_search="disabled"']
     for name in ("apps","hooks","browser_use","computer_use","in_app_browser","shell_tool","unified_exec"):
         args.extend(["--disable", name])
-    result = subprocess.run([*args, "-"], input=PROMPT+rules+"\nGame data:\n"+state,
+    result = subprocess.run([*args, "-"], input=("Never use tools. Respond only with JSON. " if chat else PROMPT)+rules+"\nGame data:\n"+state,
                             env=ENV, text=True, capture_output=True, timeout=76, check=True)
     answer = usage = None
     for line in result.stdout.splitlines():
@@ -58,7 +67,7 @@ def infer(data):
     if not usage or not answer or len(answer)>6000:
         raise ValueError()
     order = json.loads(answer)
-    if order["action"] not in ({"teamacquire","none"} if team else ACTIONS):
+    if order["action"] not in ({"say"} if chat else {"teamacquire","none"} if team else ACTIONS):
         raise ValueError()
     total = usage["input_tokens"] + usage["output_tokens"]
     return {"choices":[{"message":{"role":"assistant","content":answer}}],"usage":{"total_tokens":total}}

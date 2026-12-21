@@ -87,3 +87,13 @@ Use a client that can run native Linux programs. Install the helper from the rep
 Personal inference sends observations to the selected CLI on stdin. The mod limits parallel calls to two and times out after 80 seconds. Token accounting is an estimate based on characters. CLIs can retain local sessions, including game observations. Only use trusted servers. To use keys instead, choose **GEMINI** or **XAI**.
 
 **CLAUDE_ROUTER** uses [OpenRouter authorization](https://openrouter.ai/docs/guides/overview/auth/oauth). Enter an OpenRouter Claude model ID beginning with `anthropic/claude-`. This spends OpenRouter credits. **ANTHROPIC** still accepts a Claude API key. [Anthropic's authentication rules](https://code.claude.com/docs/en/legal-and-compliance) exclude routing a user's consumer Claude subscription through this mod.
+
+## Direct chat and the model picker
+
+Type `/npcchat How do I wash crushed ore in Create?` in Minecraft. Use `/npcchat What about a depot?` to follow up. The client keeps the last four exchanges for the current connection. `/npcchat clear` resets context and drops a pending reply. It does not erase local chat logs or provider records. The command sends conversation text to the model. It has no world observations or NPC controls. Use `/npc ask Cora ...` for an order.
+
+In singleplayer, direct chat defaults to the local Astra bridge when installed. An enabled F8 profile for `*` overrides it. On multiplayer servers, enable a profile for `*` first. Per-NPC profiles do not switch direct chat. The local chat budget is separate from server inference.
+
+Select OPENAI in F8 and press **Sign in with OpenAI** to switch to CODEX. This checks the local Codex login and starts [browser sign-in](https://developers.openai.com/codex/auth/) if needed. The local bridge must be installed and running. For direct API billing, stay on OPENAI and enter an API key.
+
+Press **Pick** next to Model ID, filter by name, choose a model and press **Test** or **Enable**. API profiles request the provider's models list, so enter credentials first for private catalogs. OpenRouter uses the public catalog. The Claude preset filters it to Claude IDs. CODEX uses the local GPT model cache with Astra as the fallback. Gemini and Grok CLI profiles show suggestions including auto. Availability, model features and account access can vary. Enter an ID manually if necessary. Changing the personal profile leaves the server director's model unchanged.
