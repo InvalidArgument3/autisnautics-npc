@@ -23,16 +23,30 @@ def check_name(name):
     return JAVA / name
 
 
-def sandbox(work, tests):
+def prepare():
+    # Called once at install, never for unreviewed integration patches.
+    work=ROOT/".gradle-fullpack"/"prepared"
+    work.mkdir()
+    shutil.copytree(ROOT/"src",work/"src")
+    shutil.copyfile(ROOT/"prepare_trial.gradle",work/"prepare_trial.gradle")
+    ok,log=sandbox(work,["candidateone","candidatetwo"],preparing=True)
+    if not ok or not (work/"launch.json").is_file():
+        raise RuntimeError(log)
+
+
+def sandbox(work, tests, *, preparing=False, behavior=False):
     """Only the scratch tree is writable. Never mount a home, socket, auth file or live world."""
     jdk = Path(os.environ["JAVA_HOME"]).resolve()
     gradle = Path(os.environ.get("GRADLE_USER_HOME",Path.home()/".gradle"))
     dist = next((gradle/"wrapper/dists/gradle-8.10.2-bin").glob("*/gradle-8.10.2"))
-    for name in ["modules-2","neoformruntime"]:
-        shutil.copytree(gradle/"caches"/name, work/"cache/caches"/name,
-                        ignore=shutil.ignore_patterns("*.lock"))
-    for name in ["build.gradle","settings.gradle","gradle.properties"]:
-        shutil.copyfile(ROOT/name,work/name)
+    prepared=ROOT/".gradle-fullpack"/"prepared"
+    fast=behavior and (prepared/"launch.json").is_file()
+    if not fast:
+        for name in ["modules-2","neoformruntime"]:
+            shutil.copytree(gradle/"caches"/name, work/"cache/caches"/name,
+                            ignore=shutil.ignore_patterns("*.lock"))
+        for name in ["build.gradle","settings.gradle","gradle.properties"]:
+            shutil.copyfile(ROOT/name,work/name)
     if tests:
         for name in ["server.properties","config/paxi","config/supplementaries-common.toml","config/moonlight-common.toml","config/paxi-neoforge-1_21.toml","defaultconfigs","kubejs/data",
                      "kubejs/config","kubejs/server_scripts","kubejs/startup_scripts","config/cobblemon/main.json"]:
@@ -51,22 +65,31 @@ def sandbox(work, tests):
          "--bind",str(work),"/work","--chdir","/work","--clearenv",
          "--setenv","HOME","/work","--setenv","JAVA_HOME","/jdk","--setenv","PATH","/jdk/bin:/usr/bin",
          "--setenv","GRADLE_USER_HOME","/work/cache","--setenv","LANG","C.UTF-8"]
-    if tests==["candidateone","candidatetwo"]:
+    if behavior or preparing:
         cmd+=["--setenv","JAVA_TOOL_OPTIONS","-XX:ActiveProcessorCount=4"]
     if tests:
         cmd+=["--ro-bind",str(STAGE/"mods"),"/work/run-fullpack/mods","--setenv","NPC_RETEST",",".join(tests)]
-    cmd+=["/gradle/bin/gradle","--no-daemon","--offline","--max-workers=4","-PfullPack","test","jar"]
-    if tests:
-        cmd+=["runGameTestServer"]
+    if fast:
+        for folder in ("cache","build-fullpack"):
+            cmd+=["--ro-bind",str(prepared/folder),"/work/"+folder]
+        cmd+=["--chdir","/work/run-fullpack","/jdk/bin/java",*json.loads((prepared/"launch.json").read_text())]
+    else:
+        cmd+=["/gradle/bin/gradle","--no-daemon","--offline","--max-workers=4","-PfullPack","test","jar"]
+        if preparing:
+            cmd+=["-I","prepare_trial.gradle"]
+        if tests:
+            cmd+=["runGameTestServer"]
     with tempfile.TemporaryFile() as log:
         result=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=900)
         log.seek(0)
         report=log.read(32*1024*1024).decode(errors="replace")
-    if tests == ["candidateone","candidatetwo"]:
-        details = [line[:360] for line in report.splitlines() if line.startswith(("NPC_TRIAL ", "NPC_TEST_FAILED ", "NPC_TEST_PASSED ")) or "error:" in line]
+    if preparing:
+        return result.returncode==0 and "BUILD SUCCESSFUL" in report,report[-3000:]
+    if behavior:
+        details = [line[:2048] for line in report.splitlines() if line.startswith(("NPC_TRIAL ", "NPC_TEST_FAILED ", "NPC_TEST_PASSED ")) or "error:" in line]
         print("Sandbox exit", result.returncode, *details, report[-220:], sep="\n",flush=True)
         runs = [json.loads(line[10:]) for line in details if line.startswith("NPC_TRIAL ")]
-        ok = result.returncode==0 and "BUILD SUCCESSFUL" in report and all("NPC_TEST_PASSED "+test in details for test in tests)
+        ok = result.returncode==0 and "All 2 required tests passed" in report and all("NPC_TEST_PASSED "+test in details for test in tests)
         if not ok or len(runs)!=2:
             raise RuntimeError("Sandbox failed")
         return {"passed":all(run["ok"] for run in runs),"costs":[run["cost"] for run in runs],
@@ -85,13 +108,16 @@ def sandbox(work, tests):
 def trial(data):
     with tempfile.TemporaryDirectory(prefix="npc-world-",dir=ROOT/".gradle-fullpack") as directory:
         work=Path(directory)
-        shutil.copytree(ROOT/"src",work/"src")
+        if not (ROOT/".gradle-fullpack/prepared/launch.json").exists():
+            shutil.copytree(ROOT/"src",work/"src")
         (work/"run-fullpack").mkdir()
         (work/"run-fullpack/npc-trial.json").write_text(json.dumps(data))
-        return sandbox(work,["candidateone","candidatetwo"])
+        return sandbox(work,["candidateone","candidatetwo"],behavior=True)
 
 
 def evaluate(files, tests):
+    if {"candidateone","candidatetwo"}.intersection(tests):
+        raise ValueError("Candidate tests require a behavior fixture")
     if not all(TEST.fullmatch(t) for t in tests):
         raise ValueError("Invalid test names")
     with tempfile.TemporaryDirectory(prefix="npc-lab-") as directory:

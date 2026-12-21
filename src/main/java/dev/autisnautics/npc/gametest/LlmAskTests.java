@@ -10,6 +10,7 @@ import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.llm.LlmClient;
 import dev.autisnautics.npc.llm.LlmService;
 import dev.autisnautics.npc.llm.Request;
+import dev.autisnautics.npc.llm.TrialScene;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -524,13 +525,16 @@ public final class LlmAskTests {
             }
         }
         input.getAsJsonObject("state").entrySet().forEach(e->b.record.skills.load("state/"+e.getKey(),e.getValue().toString()));
-        h.setBlock(10,1,4,Blocks.CRAFTING_TABLE);
-        h.setBlock(10,1,5,Blocks.BARREL);
-        h.setBlock(10,1,6,Blocks.FURNACE);
-        b.brain.behavior.experiment(input.getAsJsonObject("plan"),owner);
-        long start=h.getLevel().getGameTime();
+        var scene=TrialScene.parse(input.get("scene").getAsString());
+        TrialFixtures.install(h,scene,name.equals("TrialTwo"));
+        long start=h.getLevel().getGameTime()+40;
+        boolean[] started={false};
+        h.runAfterDelay(40,()->{
+            b.brain.behavior.experiment(input.getAsJsonObject("plan"),owner);
+            started[0]=true;
+        });
         h.onEachTick(()->{
-            if(!b.brain.behavior.idle() && h.getLevel().getGameTime()-start<1100) return;
+            if(!started[0] || (!b.brain.behavior.idle() && h.getLevel().getGameTime()-start<1100)) return;
             var result=new JsonObject();
             String last=b.record.skills.last();
             if(last.startsWith("{")) {
@@ -545,10 +549,46 @@ public final class LlmAskTests {
                 result.addProperty("cost",1100);
                 result.addProperty("report","Rejected or timeout: "+b.brain.debugAction().substring(0,Math.min(120,b.brain.debugAction().length())));
             }
+            result.addProperty("scene",scene.id());
+            if(result.get("ok").getAsBoolean()) {
+                var actions=answer(last).getAsJsonArray("actions");
+                for(var action:input.getAsJsonArray("required")) if(!actions.contains(action)) {
+                    result.addProperty("ok",false);
+                    result.addProperty("report","Required action never executed: "+action.getAsString());
+                    break;
+                }
+            }
             System.out.println("NPC_TRIAL "+result);
             cleanup(h,b,owner);
             h.succeed();
         });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1200,batch="npc_press_lab")
+    public static void workshopTrial(GameTestHelper h) throws Exception {
+        fixtureJob(h,TrialScene.WORKSHOP,"craft","create:iron_sheet");
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1200,batch="npc_quarry_lab")
+    public static void quarryTrial(GameTestHelper h) throws Exception {
+        fixtureJob(h,TrialScene.QUARRY,"gather","minecraft:oak_log");
+    }
+
+    private static void fixtureJob(GameTestHelper h,TrialScene scene,String action,String item) throws Exception {
+        var owner=player(h);
+        var b=bot(h,owner,"Worker");
+        b.record.llmMode=true;
+        b.getInventory().clearContent();
+        b.getInventory().add(new ItemStack(scene==TrialScene.WORKSHOP?Items.IRON_INGOT:Items.IRON_AXE));
+        TrialFixtures.install(h,scene,true);
+        var plan=answer("""
+            {"action":"plan","skill":"fixture","goal":{"item":"%s","count":1},
+            "steps":[{"action":"%s","%s":"%s","count":1,"radius":8}]}
+            """.formatted(item,action,action.equals("gather")?"block":"item",item));
+        h.startSequence().thenExecuteAfter(40,()->b.brain.behavior.experiment(plan,owner))
+            .thenWaitUntil(()->h.assertTrue(b.brain.behavior.idle() && b.record.skills.last().startsWith("{")
+                && answer(b.record.skills.last()).get("success").getAsBoolean(),b.brain.debugAction()+" "+b.record.skills.last()))
+            .thenExecute(()->cleanup(h,b,owner)).thenSucceed();
     }
 
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=600000,batch="npc_develop")
@@ -564,12 +604,13 @@ public final class LlmAskTests {
             return result;
         }));
         var behavior=b.brain.behavior;
-        String msg=behavior.command(owner,"develop table minecraft:crafting_table 1 require=sense,if Use a sense stock of minecraft:oak_planks into variable wood, then if wood ge 4 craft one minecraft:crafting_table.");
+        String msg=behavior.command(owner,"develop table minecraft:crafting_table 1 scene=workshop require=sense,if Use a sense stock of minecraft:oak_planks into variable wood, then if wood ge 4 craft one minecraft:crafting_table.");
         h.assertTrue(msg.startsWith("Designing"),msg);
         h.startSequence().thenWaitUntil(()->h.assertTrue(behavior.idle(),behavior.status()))
             .thenExecute(()->{
                 System.out.println("NPC_DEVELOP_STATUS "+behavior.status());
                 h.assertTrue(b.record.skills.get("table")!=null && b.record.skills.get("table").get("wins").getAsInt()==2,behavior.status());
+                h.assertTrue("workshop".equals(b.record.skills.get("table").get("scene").getAsString()),"lost scene");
                 var steps=b.record.skills.get("table").getAsJsonObject("plan").getAsJsonArray("steps").toString();
                 h.assertTrue(steps.contains("\"sense\"") && steps.contains("\"if\""),"required sensor and branch missing");
                 h.assertTrue(b.getInventory().countItem(Items.OAK_PLANKS)==4 && b.getInventory().countItem(Items.CRAFTING_TABLE)==0,"trial touched live stock");

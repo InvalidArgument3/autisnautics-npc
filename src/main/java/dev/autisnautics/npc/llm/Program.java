@@ -127,6 +127,10 @@ public final class Program {
     public boolean done() { return lanes==null && main.queue.isEmpty(); }
 
     /** Null means all remaining lanes are sleeping or the program has ended. */
+    private final Set<String> actions=new LinkedHashSet<>();
+    void dispatched(JsonObject step) { actions.add(step.get("action").getAsString()); }
+    Set<String> actions() { return Set.copyOf(actions); }
+
     public JsonObject next(int now,ToIntFunction<JsonObject> read) {
         while(true) {
             Lane lane=main;
@@ -163,6 +167,7 @@ public final class Program {
                 case "wait" -> lane.wake=now+s.get("ticks").getAsInt();
                 default -> { return s; }
             }
+            dispatched(s);
         }
     }
     public boolean finished(int now) { return done() && main.wake<=now; }

@@ -21,6 +21,8 @@ snapshot="$(mktemp -d "$base/build-XXXXXXXX")"
 cp -R src build.gradle settings.gradle gradle.properties "$snapshot/"
 mkdir "$snapshot/.gradle-fullpack"
 ln -s "$root/run-fullpack" "$snapshot/run-fullpack"
+cp tools/prepare_trial.gradle "$snapshot/"
+JAVA_HOME="$jdk" GRADLE_USER_HOME="$cache" NPC_LAB_ROOT="$snapshot" python3 -B -c 'from tools.integration_lab import prepare; prepare()'
 install -m600 tools/{npc_astra,integration_lab,extension_runner}.py "$base/"
 if [[ ! -e "$base/extensions/Table.java" ]]; then install -m600 tools/extensions/Table.java "$base/extensions/"; fi
 python3 - "$jdk" "$cache" "$snapshot" "$conf/npc-astra.service" <<'PY'

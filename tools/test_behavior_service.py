@@ -1,10 +1,32 @@
 """Offline checks for the private extension runner. Requires Java 21, prlimit and Bubblewrap."""
 from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
 
 from extension_runner import expand
+from integration_lab import evaluate, trial
+
+
+class BehaviorTrials(unittest.TestCase):
+    def test_candidate_tests_cannot_stand_in_for_integration_tests(self):
+        for name in ("candidateone","candidatetwo"):
+            with self.assertRaises(ValueError):
+                evaluate({}, [name])
+
+    @unittest.skipUnless(os.getenv("NPC_QUARRY_TEST")=="true","requires staged GameTest pack")
+    def test_gather_with_dead_required_branch(self):
+        result=trial({
+            "scene":"quarry","stock":{"minecraft:iron_axe":1},"state":{},"required":["wait"],
+            "plan":{"skill":"logs","action":"plan","goal":{"item":"minecraft:oak_log","count":1},
+                    "steps":[{"action":"if","var":"missing","op":"gt","value":0,
+                              "then":[{"action":"wait","ticks":5}]},
+                             {"action":"gather","block":"minecraft:oak_log","count":1,"radius":8}]}
+        })
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["report"].count("Required action never executed: wait"),2)
+
 
 
 class Extensions(unittest.TestCase):

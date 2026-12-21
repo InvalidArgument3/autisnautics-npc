@@ -163,6 +163,7 @@ public final class Behavior {
                 step.addProperty("count",Math.min(left,amount(step)));
             }
             root=api.order(step,player,true);
+            program.dispatched(step);
             if(root==null) { sleeping=true; hold(); return; }
             bot.brain.accept(root);
             return;
@@ -202,6 +203,7 @@ public final class Behavior {
         int ticks=bot.tickCount-started, spent=Math.max(0,fuel-coal());
         var event=new JsonObject();
         event.addProperty("step",index);
+        event.add("actions",new Gson().toJsonTree(program.actions()));
         int net=stock(plan.getAsJsonObject("goal"))-initial;
         event.addProperty("requested",required-initial);
         event.addProperty("netGain",net);
@@ -225,10 +227,15 @@ public final class Behavior {
             // Never run a speculative replacement in the live world after a verified skill fails.
             String reason="Repair the failed or slow version "+plan+" based on "+event;
             var target=plan.getAsJsonObject("goal");
-            String args=target.get("item").getAsString()+" "+amount(target)+" "+reason;
+            String options=SkillBook.options(incumbent);
+            String args=target.get("item").getAsString()+" "+amount(target)+" "+options+reason;
             var player=BotManager.get().onlineOwner(bot.record);
             cancel();
             if(book.auto() && player!=null && LlmService.active()) {
+                if(!book.reserveRepair(System.currentTimeMillis())) {
+                    say("Automatic repair cooling down. Use develop or improve to start manually.");
+                    return;
+                }
                 boolean improve=book.get(name)!=null;
                 String text=improve?reason:args;
                 say(development.start(player,name,text.substring(0,Math.min(text.length(),600)),improve,false));

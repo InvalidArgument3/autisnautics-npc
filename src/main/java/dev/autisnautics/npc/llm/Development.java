@@ -18,6 +18,7 @@ final class Development {
     private UUID owner;
     private JsonObject goal, candidate, incumbent;
     private int attempts;
+    private TrialScene scene;
     private Set<String> required=Set.of();
     private CompletableFuture<JsonObject> future;
     private boolean testing, extension;
@@ -50,7 +51,7 @@ final class Development {
             if(improve) {
                 if(incumbent==null || !dimension.equals(incumbent.get("dimension").getAsString())) return "No verified local version.";
                 goal=incumbent.getAsJsonObject("plan").getAsJsonObject("goal").deepCopy();
-                instruction="Lower the measured cost of this existing behavior. "+text;
+                instruction=SkillBook.options(incumbent)+text;
             } else {
                 if(incumbent!=null) return "Use improve for an existing skill.";
                 String[] args=text.split(" +",3);
@@ -62,10 +63,18 @@ final class Development {
                 instruction=args.length==3?args[2]:"Use available inventory.";
             }
             required=Set.of();
-            if(instruction.startsWith("require=")) {
-                String list=instruction.split(" ",2)[0].substring(8);
-                if(!list.matches("[a-z_]{1,20}(,[a-z_]{1,20}){0,7}")) return "Invalid required actions.";
-                required=Set.of(list.split(","));
+            scene=TrialScene.BENCH;
+            while(instruction.startsWith("require=") || instruction.startsWith("scene=")) {
+                String[] option=instruction.split(" +",2);
+                instruction=option.length==2?option[1]:"";
+                if(option[0].startsWith("scene=")) {
+                    try { scene=TrialScene.parse(option[0].substring(6)); }
+                    catch(IllegalArgumentException invalid) { return "Choose scene=bench, workshop or quarry."; }
+                } else {
+                    String list=option[0].substring(8);
+                    if(!list.matches("[a-z_]{1,20}(,[a-z_]{1,20}){0,7}")) return "Invalid required actions.";
+                    required=Set.of(list.split(","));
+                }
             }
             if(instruction.length()>600) return "Use a shorter instruction.";
             attempts=0;
@@ -103,7 +112,8 @@ final class Development {
         testing=false;
         String prompt="Develop a reusable program, return action plan ONLY. Required skill "+name+
             " and exact additional inventory goal "+goal+". "+
-            "An isolated flat arena has your plain inventory, crafting table at 2,0,0, barrel at 2,0,1, furnace at 2,0,2. Use relative offsets only. "+
+            "An isolated arena has your plain inventory, crafting table at 2,0,0, barrel at 2,0,1, furnace at 2,0,2. Use relative offsets only. "+scene.description+
+            " Execute these actions in both trials: "+required+". "+(incumbent==null?"":"Lower the measured cost. ")+
             "Owner instruction: "+instruction+" Existing version: "+incumbent+" Previous candidate: "+candidate+
             " Trial feedback: "+feedback;
         var request=new Request(bot.record.id,owner,bot.record.name,
@@ -143,11 +153,13 @@ final class Development {
         candidate=spec.deepCopy();
         var input=new JsonObject();
         input.add("plan",candidate);
+        input.addProperty("scene",scene.id());
+        input.add("required",new Gson().toJsonTree(required));
         input.add("stock",new Gson().toJsonTree(stock()));
         input.add("state",new Gson().toJsonTree(bot.record.skills.state()));
         testing=true;
         future=submit("trial",input);
-        report("Testing "+name+" twice in an isolated world.");
+        report("Testing "+name+" twice in the isolated "+scene.id()+".");
     }
     private CompletableFuture<JsonObject> submit(String path,JsonObject input) {
         var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:19128/"+path))
@@ -178,13 +190,7 @@ final class Development {
             if(!Double.isFinite(a+b) || a<0 || b<0) throw new IllegalStateException();
             Behavior.compile(candidate,player,new Primitives(bot),bot.record.skills);
             var book=bot.record.skills;
-            for(double cost:new double[]{a,b}) {
-                var event=new JsonObject();
-                event.addProperty("at",dimension+" isolated");
-                event.addProperty("attempt",attempts);
-                event.addProperty("report","Independent sandbox trial passed");
-                book.record(candidate,event,true,cost);
-            }
+            book.isolated(candidate,dimension,attempts,scene,required,a,b);
             if(book.get(name)!=null && candidate.equals(book.get(name).get("plan"))) {
                 report("Promoted "+name+" after two trials. Mean cost "+((a+b)/2)+". Ready to run.");
             } else propose("Mean cost "+((a+b)/2)+" did not beat the current version.");

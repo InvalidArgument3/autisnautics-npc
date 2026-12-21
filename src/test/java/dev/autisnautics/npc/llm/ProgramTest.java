@@ -43,4 +43,14 @@ class ProgramTest {
             {"steps":[{"action":"if","var":"a","op":"eq","value":1,"then":[{"action":"shell"}]}]}
             """));
     }
+    @Test void skippedBranchAndUndispatchedActionDoNotCount() {
+        var p=compile("""
+            {"steps":[{"action":"if","var":"flag","op":"gt","value":0,"then":[{"action":"wait","ticks":2}]},
+            {"action":"craft"}]}
+            """);
+        var step=p.next(0,s->0);
+        assertEquals(java.util.Set.of("if"),p.actions());
+        p.dispatched(step);
+        assertEquals(java.util.Set.of("if","craft"),p.actions());
+    }
 }

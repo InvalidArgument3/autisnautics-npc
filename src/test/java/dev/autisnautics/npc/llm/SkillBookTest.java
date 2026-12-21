@@ -42,4 +42,27 @@ class SkillBookTest {
         assertNull(copy.get("table"));
         assertNotNull(book.get("table"));
     }
+    @Test void isolatedPairCannotBorrowAPreviousWin() {
+        var book=new SkillBook();
+        trial(book,"base",true,20);
+        trial(book,"base",true,20);
+        trial(book,"next",true,1);
+        var required=java.util.Set.of("sense","if");
+        book.isolated(plan("next"),"minecraft:overworld",1,TrialScene.QUARRY,required,1,50);
+        assertEquals(plan("base"),book.get("table").get("plan"));
+        book.isolated(plan("next"),"minecraft:overworld",2,TrialScene.QUARRY,required,5,15);
+        assertEquals(10,book.get("table").get("average").getAsDouble());
+        assertEquals("scene=quarry require=if,sense ",SkillBook.options(book.get("table")));
+    }
+
+    @Test void repairCooldownSurvivesReload() {
+        var book=new SkillBook();
+        assertFalse(book.reserveRepair(1));
+        book.auto(true);
+        assertTrue(book.reserveRepair(1));
+        var copy=new SkillBook();
+        book.save().forEach(copy::load);
+        assertFalse(copy.reserveRepair(600000));
+        assertTrue(copy.reserveRepair(600001));
+    }
 }

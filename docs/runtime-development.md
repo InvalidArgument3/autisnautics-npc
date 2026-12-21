@@ -16,12 +16,29 @@ Give Cora four plain oak planks and put her on a standing order.
 /npc skill Cora last
 ```
 
-The optional `require=` list checks that the requested instruction types appear in the program. The live item gain still determines success. For a subsequent experiment, restock the worker and use `/npc skill Cora improve table Try a faster approach`. A replacement must preserve the goal and beat the verified version's average cost. Cost is elapsed game ticks plus 100 per health point lost and 20 per net coal or charcoal consumed. Trials run on the same server build with two different test bots. The goal measures the increase in the requested item, excluding initial stock. Failure reports include the step, net gain and reason. Up to three candidate attempts are allowed. A rejected or timed-out service request does not install a version.
+### Choosing a test scene
+
+Put the scene and optional required actions before the free-form instructions. Both trials start with a copy of the NPC’s plain inventory. Give the worker the inputs and tools first.
+
+```text
+/npc skill Cora develop sheets create:iron_sheet 1 scene=workshop require=craft Press one iron ingot into a sheet.
+/npc skill Cora develop logs minecraft:oak_log 1 scene=quarry require=gather Gather an oak log within eight blocks.
+```
+
+| Scene | Available equipment and terrain |
+| --- | --- |
+| `bench` (default) | Flat floor, crafting table, barrel and furnace |
+| `workshop` | Bench equipment plus a Create press and depot, a heated basin and mixer, and motors set to 64 and 96 RPM in successive fixtures |
+| `quarry` | Bench equipment plus stone ledges, exposed iron ore and two oak logs. The stair approach changes sides between trials. |
+
+These are synthetic environments. The player must provide corresponding resources in the live world. Use `show` to see the saved scene and requirements. Improvements inherit those settings unless you explicitly supply new options. The same options work before a Java extension name.
+
+The optional `require=` list checks that both trial bots execute each requested instruction type. An untaken branch or a skipped order does not count. The check records dispatched orders and does not prove that a particular action caused the gain. The live item gain still determines success. For a subsequent experiment, restock the worker and use `/npc skill Cora improve table Try a faster approach`. A replacement must preserve the goal and beat the verified version's average cost. Cost is elapsed game ticks plus 100 per health point lost and 20 per net coal or charcoal consumed. Trials run on the same server build with two different test bots. The goal measures the increase in the requested item, excluding initial stock. Failure reports include the step, net gain and reason. Up to three candidate attempts are allowed. A rejected or timed-out service request does not install a version.
 
 * `/npc skill Cora stop` cancels the request or active execution. An isolated job already launched may finish, but its result will be ignored.
 * `/npc skill Cora rollback table` restores the prior verified implementation if one exists. It cannot undo world changes.
 * `/npc skill Cora share table Alice` copies the verified program to another NPC you own. Its runtime state remains local.
-* `/npc skill Cora auto on` opts into isolated repair when verified replay fails or its cost exceeds twice the incumbent average and 40 points. Use `auto off` to disable. Failed replay restores a previous version when available. Repair consumes model allowance and may start multiple test servers in succession.
+* `/npc skill Cora auto on` opts into isolated repair when verified replay fails or its cost exceeds twice the incumbent average and 40 points. Use `auto off` to disable. Failed replay restores a previous version when available. Each bot can start one automatic repair every ten minutes. This limit survives reloads. Manual experiments remain available. A repair can consume up to three model requests and start multiple test servers in succession.
 
 Ordinary `/npc ask` plans retain their short live order set. Use `develop` to generate advanced programs. The game rejects responses after an intervening order, mode change, dimension change or lost owner. Development requires an idle, awake worker. Avoid other requests to that worker during an experiment.
 
@@ -51,7 +68,7 @@ Movement, harvesting, crafting and transfers use existing NPC orders. Navigation
 
 The fixture uses a flat arena, a crafting table, a barrel, a furnace, the worker's plain main inventory and saved integer state. It does not copy the player's world, other players, backpacks, claims, machines, mobs or networks. A strategy that requires a specialized installation may fail validation. Two passes are evidence for the fixture only. Real execution can consume materials and change blocks. Programs persist, while in-flight experiment jobs and program counters are transient.
 
-The [Astra adapter](astra.md) runs the trials through the existing Bubblewrap integration lab. Each candidate starts an offline Gradle build and a fresh GameTest JVM with a disposable writable directory and no player saves, credentials or network. Only one candidate runs at once. The test run can consume several minutes, multiple gigabytes of RAM and scratch disk space. Keep the checkout and build files trusted. Never expose the adapter publicly.
+The [Astra adapter](astra.md) runs the trials through the existing Bubblewrap integration lab. Installation runs an offline Gradle build and tests once per pinned snapshot. Each behavior candidate launches a fresh GameTest JVM with read-only compiled files and dependencies, a disposable writable directory and no player saves, credentials or network. Java integration patches still receive their own build. Allow about 2 GiB per installed snapshot plus space for the temporary world. Only one candidate runs at once. The test run can consume several minutes, multiple gigabytes of RAM and scratch disk space. Keep the checkout and build files trusted. Never expose the adapter publicly.
 
 ## Reviewed Java extensions
 
@@ -61,4 +78,6 @@ The output is subject to the same goal validation and double trial as a model ca
 
 ## Verification
 
-Run `python3 -B tools/test_behavior_service.py` with JAVA_HOME set to Java 21. To test live development from the staged GameTest server set `NPC_DEVELOP_TEST=true`, `NPC_RETEST=runtimedevelopment,programrecovery,monitorrollback` and XDG_CONFIG_HOME to the Prism Flatpak configuration directory. The worker selects candidateone and candidatetwo separately and reads the fixture only from the disposable directory. The live test uses your Codex allowance. Check individual results and the final required-test count because the launcher can exit successfully after a mod loading error.
+Run `python3 -B tools/test_behavior_service.py` with JAVA_HOME set to Java 21. For the quarry rejection test also set `NPC_QUARRY_TEST=true`, `NPC_LAB_ROOT` to the installed snapshot and `GRADLE_USER_HOME` to the warmed cache from the service file. This test starts a separate offline server without calling the planner.
+
+To test live development from the staged GameTest server set `NPC_DEVELOP_TEST=true`, `NPC_RETEST=runtimedevelopment,programrecovery,monitorrollback,workshoptrial,quarrytrial` and XDG_CONFIG_HOME to the Prism Flatpak configuration directory. The worker selects candidateone and candidatetwo separately and reads the fixture only from the disposable directory. The live test uses your Codex allowance. Check individual results and the final required-test count because the launcher can exit successfully after a mod loading error.

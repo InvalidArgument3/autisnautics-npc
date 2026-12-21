@@ -7,6 +7,35 @@ import java.util.*;
 public final class SkillBook {
     private final Map<String,JsonObject> stable=new LinkedHashMap<>(), previous=new LinkedHashMap<>(), trials=new LinkedHashMap<>();
     private boolean auto;
+    private long nextRepair;
+    boolean reserveRepair(long now) {
+        if(!auto || now<nextRepair) return false;
+        nextRepair=now+600_000L;
+        return true;
+    }
+
+    static String options(JsonObject entry) {
+        if(entry==null) return "";
+        String scene=entry.has("scene")?"scene="+entry.get("scene").getAsString()+" ":"";
+        return scene+(entry.has("require")?"require="+entry.get("require").getAsString()+" ":"");
+    }
+
+    void isolated(JsonObject plan,String dimension,int attempt,TrialScene scene,Set<String> required,double a,double b) {
+        String name=plan.get("skill").getAsString();
+        trials.remove(name);
+        for(double cost:new double[]{a,b}) {
+            var event=new JsonObject();
+            event.addProperty("at",dimension+" isolated");
+            event.addProperty("attempt",attempt);
+            event.addProperty("report",scene.id()+" sandbox trial passed");
+            record(plan,event,true,cost);
+        }
+        var entry=get(name);
+        if(entry!=null && plan.equals(entry.get("plan"))) {
+            entry.addProperty("scene",scene.id());
+            if(!required.isEmpty()) entry.addProperty("require",String.join(",",new TreeSet<>(required)));
+        } else trials.remove(name);
+    }
     boolean auto() { return auto; }
     void auto(boolean value) { auto=value; }
     private final Map<String,Integer> state=new LinkedHashMap<>();
@@ -87,6 +116,7 @@ public final class SkillBook {
     public Map<String,String> save() {
         var tag=new LinkedHashMap<String,String>();
         var gson=new Gson();
+        tag.put("nextRepair",Long.toString(nextRepair));
         tag.put("auto",Boolean.toString(auto));
         for(var entry:Map.of("stable",stable,"previous",previous,"trials",trials,"facts",facts).entrySet())
             entry.getValue().forEach((k,v)->tag.put(entry.getKey()+"/"+k,gson.toJson(v)));
@@ -97,6 +127,7 @@ public final class SkillBook {
 
     public void load(String path,String data) {
         var value=JsonParser.parseString(data);
+        if(path.equals("nextRepair")) { nextRepair=value.getAsLong(); return; }
         if(path.equals("auto")) { auto=value.getAsBoolean(); return; }
         if(path.equals("events")) {
             for(var e:value.getAsJsonArray()) events.add(e.getAsJsonObject());
