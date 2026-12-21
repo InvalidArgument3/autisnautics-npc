@@ -90,7 +90,9 @@ public final class Dolly {
                     Double.parseDouble(parts[3]),Double.parseDouble(parts[4])) : new Vec3(2,3,-6);
             };
         }
-        focus = focus.lerp(target,1-Math.exp(-dt*2.6));
+        // Keep fast vertical bubble rides in frame without changing the default shot.
+        double tracking = shot.startsWith("ride/") ? 12 : 2.6;
+        focus = focus.lerp(target,1-Math.exp(-dt*tracking));
         arm = arm.lerp(offset,1-Math.exp(-dt*1.4));
         Vec3 pos = focus.add(arm);
         eye.setPos(pos.x,pos.y-eye.getEyeHeight(),pos.z);
