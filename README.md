@@ -1,7 +1,8 @@
 # Autisnautics NPC
 
-AUtonomous Testing of Intelligent Systems"
-With nautics derived from the Latin nauticus, meaning “relating to navigation.”
+AUtonomous Testing of Intelligent Systems
+
+With "nautics" derived from the Latin nauticus, meaning “relating to navigation.”
 
 Hire a crew in Minecraft, give them tools and put them to work. Your allies can gather ore, tend crops, deliver supplies and guard a base. They act as players on the server, so they can use equipment and interact with machines from other mods.
 
