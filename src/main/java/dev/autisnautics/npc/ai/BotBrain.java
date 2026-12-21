@@ -35,6 +35,7 @@ public final class BotBrain {
     private static final int FOLLOW_START = 6, FOLLOW_STOP = 3;
     private static final int FOLLOW_GIVE_UP = 128;
 
+    public final dev.autisnautics.npc.llm.Behavior behavior;
     private final BotPlayer bot;
     @javax.annotation.Nullable public dev.autisnautics.npc.compat.HarnessDrill activeDrill;
     final CliffWork cliff = new CliffWork();
@@ -70,6 +71,7 @@ public final class BotBrain {
 
     public BotBrain(BotPlayer bot) {
         this.bot = bot;
+        behavior=new dev.autisnautics.npc.llm.Behavior(bot);
         this.nav = new Navigator(bot, miner);
         this.combat = new Combat(bot, nav);
         this.gatherer = new Gatherer(bot, nav, miner, this);
@@ -91,6 +93,7 @@ public final class BotBrain {
 
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
     public void accept(Order order) {
+        behavior.changed(order);
         training.trainer.cancel();
         rec().trainingPlan=""; rec().trainingHome=null; rec().trainingMember=null;
         action = "order accepted";
@@ -148,6 +151,7 @@ public final class BotBrain {
             o.resume.checkedHarnessSupply=true;
             dev.autisnautics.npc.compat.HarnessFuel.maintain(bot);
         }
+        if(behavior.finished(o,failed,report.getString())) return;
         if (failed) {
             if (tryAskStuck(o, report)) return;
         } else {
@@ -263,6 +267,7 @@ public final class BotBrain {
     }
 
     public void tick(int elapsed) {
+        behavior.tick();
         miner.releaseFinished(bot);
         ticks++;
         bot.xxa = 0;
@@ -572,6 +577,7 @@ public final class BotBrain {
         }
         Navigator.State s = nav.moveTo(Target.feet(c, 0.6), pos.asLong());
         if (s == Navigator.State.FAILED) {
+            if(behavior.finished(rec().order,true,"Unreachable "+pos.toShortString())) return;
             say(Component.translatable("autisnautics_npc.msg.cant_reach", pos.toShortString()));
             nav.stop();
             retryTimer = 100;
@@ -592,14 +598,17 @@ public final class BotBrain {
     }
 
     private void goTo(BlockPos pos) {
+        if(Ships.nativeBlock(bot).equals(pos) && bot.onGround() && behavior.finished(rec().order,false,"Arrived")) return;
         if (nav.shortcut(pos)) return;
         Navigator.State s = nav.moveTo(Target.feet(Vec3.atBottomCenterOf(pos), 0.6), pos.asLong());
         if (s == Navigator.State.ARRIVED) {
+            if(behavior.finished(rec().order,false,"Arrived")) return;
             say(Component.translatable("autisnautics_npc.msg.arrived"));
             accept(Order.stay(Ships.nativeBlock(bot)));
             return;
         }
         if (s == Navigator.State.FAILED) {
+            if(behavior.finished(rec().order,true,"Unreachable "+pos.toShortString())) return;
             say(Component.translatable("autisnautics_npc.msg.cant_reach", pos.toShortString()));
             accept(Order.stay(Ships.nativeBlock(bot)));
             return;

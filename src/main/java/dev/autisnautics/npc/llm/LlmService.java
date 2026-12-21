@@ -23,6 +23,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * variable — never the TOML, which server configs send to clients.
  */
 public final class LlmService {
+    public static final String OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
+    public static final String EMBER = "meta/muse-ember-1.1";
+
     private LlmService() {
     }
 
@@ -38,8 +41,14 @@ public final class LlmService {
     /** Starts the client when enabled and a key is available. True when a client is running. */
     public static boolean start() {
         if (!NpcConfig.LLM_ENABLED.get()) return false;
-        String key = apiKey();
-        if (key.isBlank()) {
+        String url=NpcConfig.LLM_URL.get();
+        boolean local=url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
+        String key = local?"":OPENROUTER.equals(url)?openRouterKey():apiKey();
+        if (key.startsWith("sk-or-") && !OPENROUTER.equals(url)) {
+            LOG.warn("OpenRouter key requires the OpenRouter endpoint");
+            return false;
+        }
+        if (!local && key.isBlank()) {
             LOG.warn("[autisnautics_npc] llm is enabled but no key was found (config/" + NpcMod.MODID + "-llm.key or NPC_LLM_KEY); llm stays off");
             return false;
         }
@@ -88,6 +97,20 @@ public final class LlmService {
         Result r;
         while ((r = RESULTS.poll()) != null) out.add(r);
         return out;
+    }
+
+    /** A provider-specific key outside the instance and its exports. */
+    public static String openRouterKey() {
+        String env = System.getenv("NPC_LLM_KEY");
+        if (env != null && !env.isBlank()) return env.strip();
+        try {
+            String config = System.getenv("XDG_CONFIG_HOME");
+            Path base = config == null || config.isBlank()
+                ? Path.of(System.getProperty("user.home"), ".config") : Path.of(config);
+            Path file = base.resolve(NpcMod.MODID).resolve("openrouter.key");
+            if (Files.isRegularFile(file)) return Files.readString(file).strip();
+        } catch (Exception ignored) {}
+        return apiKey();
     }
 
     /** The configured key, or empty. Never logged. */

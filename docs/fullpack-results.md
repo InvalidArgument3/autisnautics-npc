@@ -30,4 +30,6 @@ The [search radius build](fullpack-radius.sha256) passed 132 unit tests and [9 h
 
 The [staff and gathering build](fullpack-issues.sha256) passed 132 unit tests and [20 headless checks](fullpack-issues.md) covering optional networking, staff selection and supplies, protected wildcard gathering, nearby wood, ores, schematics, harnesses and exploration.
 
-The [installed build](fullpack-jar.sha256) passed 132 unit tests and [56 headless checks](fullpack-autonomous.md) covering autonomous training, trading, evolution, EVs, ability items, team optimization, mounts, travel and other NPC regressions.
+The [autonomous trainer build](fullpack-autonomous.sha256) passed 132 unit tests and [56 headless checks](fullpack-autonomous.md) covering autonomous training, trading, evolution, EVs, ability items, team optimization, mounts, travel and other NPC regressions.
+
+The [installed build](fullpack-jar.sha256) passed 135 unit tests and [17 headless checks](fullpack-adaptive.md) including an OpenRouter Muse Ember 1.1 plan executed by a bot.

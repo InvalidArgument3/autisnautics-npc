@@ -450,11 +450,16 @@ public final class BotManager {
             for (int dy = -1; dy <= 1 && nearby.size() < 16; dy++)
                 for (int dz = -2; dz <= 2 && nearby.size() < 16; dz++) {
                     var st = bot.level().getBlockState(c.offset(dx, dy, dz));
-                    if (!st.isAir()) nearby.add(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString());
+                    if (!st.isAir()) {
+                        String id=net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).toString();
+                        if(nearby.add(id) && (st.hasBlockEntity() || id.endsWith("_ore")))
+                            bot.record.skills.remember(id,bot.level().dimension().location()+" "+c.offset(dx,dy,dz).toShortString());
+                    }
                 }
         Request request = new Request(bot.record.id, asker.getUUID(), bot.record.name,
-            bot.record.order.describe().getString(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
+            bot.record.order.describe().getString()+" | "+bot.record.skills.context(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
             inventory, List.copyOf(nearby), List.copyOf(recent));
+        bot.brain.behavior.sent(request);
         LlmService.ask(request);
         return AskResult.ASKED;
     }
@@ -479,12 +484,27 @@ public final class BotManager {
         BotRecord r = registry.get(result.request().botId());
         if (r == null || r.entity == null || !r.entity.isAlive()) return;
         BotPlayer bot = r.entity;
+        var behavior=bot.brain.behavior;
+        if(!behavior.receive(result.request())) return;
         if (result.error() != null || result.answer() == null) {
+            if(behavior.revising()) { behavior.rejected("No revision available."); return; }
             bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
             return;
         }
         ServerPlayer asker = server.getPlayerList().getPlayer(result.request().askerId());
         if (asker == null) return; // owner left before the answer came back: drop it quietly
+        var action=result.answer().get("action");
+        if(action!=null && action.isJsonPrimitive() && action.getAsString().equals("reuse") && !behavior.revising()) {
+            var skill=result.answer().get("skill");
+            if(skill!=null && skill.isJsonPrimitive())
+                bot.brain.say(Component.literal(behavior.command(asker,"run "+skill.getAsString())));
+            return;
+        }
+        if(result.answer().has("steps")) {
+            behavior.proposed(result.answer(),asker,result.request().recentMessages().getLast());
+            return;
+        }
+        if(behavior.revising()) { behavior.rejected("Expected revised behavior."); return; }
         OrderReader.Result read = OrderReader.read(result.answer(), bot, asker);
         if (read.error() != null) {
             bot.brain.say(Component.literal(read.error()));

@@ -23,22 +23,55 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         Actions: follow, stay, come, none; goto {x,y,z}; guard {radius}; attack {entity_type};
         gather {block,count,radius}; craft {item,count}; deposit and withdraw {x,y,z,item,count};
         say {text}. Positions are absolute block coordinates. Never order an attack on a player.
+        When a verified skill matches the request, use action reuse with its skill name.
+        For multi-step resource goals call give_order with action plan, a lowercase skill name,
+        goal {item,count} for ADDITIONAL inventory, and 1-12 steps. Each step is a normal goto,
+        craft, gather, withdraw or deposit. Always specify positive counts except goto. Transfers need
+        item and position. Optional unless_have {item,count} skips a step when already stocked.
+        Use full registry IDs. When revising preserve skill and goal and change steps using feedback.
         If the player's words need no order, answer none. If they are unclear, answer say with one short question.""";
 
     /** The one tool the model may call. Its input schema is the action object OrderReader checks (L1). */
     static final String TOOL_SCHEMA = """
         {"type":"object","properties":{
-        "action":{"type":"string","enum":["follow","stay","come","goto","guard","attack","gather","craft","deposit","withdraw","say","none"]},
+        "action":{"type":"string","enum":["follow","stay","come","goto","guard","attack","gather","craft","deposit","withdraw","say","none","plan","reuse"]},
+        "skill":{"type":"string"},"goal":{"type":"object","properties":{"item":{"type":"string"},"count":{"type":"integer"}}},
+        "steps":{"type":"array","items":{"type":"object"},"minItems":1,"maxItems":12},
         "x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},
         "radius":{"type":"integer"},"count":{"type":"integer"},
         "block":{"type":"string"},"item":{"type":"string"},"entity_type":{"type":"string"},"text":{"type":"string"}},
         "required":["action"]}""";
 
+    public JsonObject toChatJson(String model) {
+        JsonObject body=toApiJson(model);
+        body.remove("tools"); body.remove("tool_choice"); body.remove("system");
+        var messages=new JsonArray();
+        var system=new JsonObject();
+        system.addProperty("role","system");
+        system.addProperty("content",SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
+            "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
+            +" Example: {\"action\":\"plan\",\"skill\":\"boards\",\"goal\":{\"item\":\"minecraft:oak_planks\",\"count\":4},\"steps\":[{\"action\":\"craft\",\"item\":\"minecraft:oak_planks\",\"count\":4}]}");
+        messages.add(system);
+        messages.addAll(body.getAsJsonArray("messages"));
+        body.add("messages",messages);
+        body.addProperty("temperature",0);
+        if (LlmService.EMBER.equals(model)) {
+            var reasoning = new JsonObject();
+            reasoning.addProperty("effort", "low");
+            body.add("reasoning", reasoning);
+            body.addProperty("max_tokens", 4096);
+        }
+        var format=new JsonObject();
+        format.addProperty("type","json_object");
+        body.add("response_format",format);
+        return body;
+    }
+
     /** The Messages API body for this request. Contains no ids, addresses or secrets. */
     public JsonObject toApiJson(String model) {
         JsonObject body = new JsonObject();
         body.addProperty("model", model);
-        body.addProperty("max_tokens", 300);
+        body.addProperty("max_tokens", 1200);
         body.addProperty("system", SYSTEM);
         JsonArray tools = new JsonArray();
         JsonObject tool = new JsonObject();

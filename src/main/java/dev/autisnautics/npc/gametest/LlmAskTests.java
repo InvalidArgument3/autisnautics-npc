@@ -199,4 +199,122 @@ public final class LlmAskTests {
         cleanup(h, bot, asker);
         h.succeed();
     }
+    private static JsonObject makePlan(BotPlayer b,boolean broken) {
+        var p=b.blockPosition().east(3);
+        return answer("""
+            {"action":"plan","skill":"table","goal":{"item":"minecraft:crafting_table","count":1},
+            "steps":[{"action":"goto","x":%d,"y":%d,"z":%d},
+            {"action":"craft","item":"minecraft:crafting_table","count":1,
+            "unless_have":{"item":"minecraft:oak_planks","count":%d}}]}
+            """.formatted(p.getX(),p.getY(),p.getZ(),broken?1:60));
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=2000,batch="npc_learn")
+    public static void learnAndShare(GameTestHelper h) {
+        var owner=player(h);
+        var a=bot(h,owner,"Tutor");
+        a.record.llmMode=true;
+        var start=a.blockPosition();
+        var good=makePlan(a,false);
+        var bad=makePlan(a,true);
+        var plank=net.minecraft.world.item.Items.OAK_PLANKS;
+        var table=net.minecraft.world.item.Items.CRAFTING_TABLE;
+        a.getInventory().add(new net.minecraft.world.item.ItemStack(plank,12));
+        AtomicInteger calls=new AtomicInteger();
+        LlmService.installClient(q->{
+            int n=calls.incrementAndGet();
+            if(n==2) h.assertTrue(q.recentMessages().getLast().contains("Inventory target unmet"),"no feedback");
+            return CompletableFuture.completedFuture(n==1?bad:good);
+        });
+        BotManager.get().ask(a,owner,"make a table");
+        h.startSequence().thenWaitUntil(()->h.assertTrue(a.getInventory().countItem(table)==1 && a.record.order.type==Order.Type.STAY,
+            a.brain.debugAction()+" "+a.record.skills.last()))
+        .thenExecute(()->{
+            h.assertTrue(calls.get()==2 && a.blockPosition().closerThan(start.east(3),2) && a.record.skills.get("table")==null,"early promotion");
+            BotManager.get().ask(a,owner,"make another");
+        }).thenWaitUntil(()->h.assertTrue(a.record.skills.get("table")!=null,a.record.skills.last()))
+        .thenExecute(()->{
+            var saved=dev.autisnautics.npc.bot.BotRecord.load(a.record.save());
+            h.assertTrue(saved.skills.get("table").get("wins").getAsInt()==2,"lost experience");
+            LlmService.installClient(null);
+            var b=bot(h,owner,"Learner");
+            b.record.llmMode=true;
+            b.getInventory().add(new net.minecraft.world.item.ItemStack(plank,4));
+            h.assertTrue(a.brain.behavior.command(owner,"share table Learner").startsWith("Shared"),"share failed");
+            NpcGameTests.done(a);
+            b.brain.behavior.command(owner,"run table");
+            h.succeedWhen(()->{
+                h.assertTrue(b.getInventory().countItem(table)==1 && b.record.order.type==Order.Type.STAY && calls.get()==3,b.brain.debugAction());
+                cleanup(h,b,owner);
+            });
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=120,batch="npc_stale")
+    public static void rejectStalePlan(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"TestLate");
+        b.record.llmMode=true;
+        var invalid=makePlan(b,false);
+        invalid.getAsJsonArray("steps").get(1).getAsJsonObject().addProperty("action","execute");
+        var old=b.record.order;
+        b.brain.behavior.proposed(invalid,owner,"unsafe");
+        h.assertTrue(b.record.order==old,"partial action");
+        var pending=new CompletableFuture<JsonObject>();
+        LlmService.installClient(q->pending);
+        BotManager.get().ask(b,owner,"make a table");
+        var stay=Order.stay(b.blockPosition());
+        b.brain.accept(stay);
+        pending.complete(makePlan(b,false));
+        h.runAfterDelay(15,()->{
+            h.assertTrue(b.record.order==stay,"stale reply");
+            cleanup(h,b,owner); h.succeed();
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=5000,batch="npc_local_model")
+    public static void localModelPlan(GameTestHelper h) {
+        boolean ember="true".equals(System.getenv("NPC_EMBER_TEST"));
+        if(!ember && !"true".equals(System.getenv("NPC_LOCAL_MODEL_TEST"))) { h.succeed(); return; }
+        var owner=player(h);
+        var bot=bot(h,owner,"LocalAgent");
+        bot.record.llmMode=true;
+        bot.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS,4));
+        var client=new dev.autisnautics.npc.llm.AnthropicClient(
+            ember?LlmService.OPENROUTER:"http://127.0.0.1:19127/v1/chat/completions",
+            ember?LlmService.EMBER:"local",ember?LlmService.openRouterKey():"",
+            new dev.autisnautics.npc.llm.LlmBudget(16000,6,4));
+        LlmService.installClient(q->client.ask(q).thenApply(result->{
+            System.out.println((ember?"NPC_EMBER_TEST ":"NPC_LOCAL_MODEL_TEST ")+result);
+            return result;
+        }));
+        BotManager.get().ask(bot,owner,"Create a plan named table. My goal is 1 minecraft:crafting_table. First goto x="
+            +(bot.getBlockX()+3)+" y="+bot.getBlockY()+" z="+bot.getBlockZ()+", then craft one minecraft:crafting_table using existing planks.");
+        h.succeedWhen(()->{
+            h.assertTrue(bot.getInventory().countItem(net.minecraft.world.item.Items.CRAFTING_TABLE)==1 &&
+                bot.record.skills.last().contains("\"success\":true"),bot.brain.debugAction()+" "+bot.record.skills.last());
+            cleanup(h,bot,owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=800,batch="npc_surplus")
+    public static void recipeSurplus(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Sticks");
+        b.record.llmMode=true;
+        var sticks=net.minecraft.world.item.Items.STICK;
+        b.getInventory().add(new net.minecraft.world.item.ItemStack(sticks,6));
+        b.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS,8));
+        b.brain.behavior.proposed(answer("""
+            {"action":"plan","skill":"sticks","goal":{"item":"minecraft:stick","count":3},
+             "steps":[{"action":"craft","item":"minecraft:stick","count":2},
+                      {"action":"craft","item":"minecraft:stick","count":1}]}
+            """),owner,"make three more sticks");
+        h.succeedWhen(()->{
+            String result=b.record.skills.last();
+            h.assertTrue(b.getInventory().countItem(sticks)==10 && result.contains("\"netGain\":4")
+                && result.contains("\"surplus\":1"),result+" stock "+b.getInventory().countItem(sticks));
+            cleanup(h,b,owner);
+        });
+    }
 }

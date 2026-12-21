@@ -95,6 +95,15 @@ public class AnthropicClientTest {
     }
 
     @Test
+    void emberUsesChatFormatWithRoomForReasoning() {
+        var body = request().toChatJson(LlmService.EMBER);
+        assertEquals("low", body.getAsJsonObject("reasoning").get("effort").getAsString());
+        assertEquals(4096, body.get("max_tokens").getAsInt());
+        assertFalse(body.has("tools"));
+        assertFalse(request().toChatJson("local").has("reasoning"));
+    }
+
+    @Test
     void goodAnswer() throws Exception {
         stub.add(new String[] {"200", null, GOOD});
         var answer = client().ask(request()).get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -103,7 +112,7 @@ public class AnthropicClientTest {
         assertEquals("2023-06-01", seenVersion.get(0));
         String body = seenBodies.get(0);
         assertTrue(body.contains("\"give_order\""), body);
-        assertTrue(body.contains("\"max_tokens\":300"), body);
+        assertTrue(body.contains("\"max_tokens\":1200"), body);
         Request r = request();
         assertFalse(body.contains(r.botId().toString()), "bot id sent");
         assertFalse(body.contains(r.askerId().toString()), "asker id sent");

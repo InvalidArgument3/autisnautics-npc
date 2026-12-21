@@ -117,7 +117,7 @@ public final class NpcConfig {
         b.push("llm");
         LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")
             .define("enabled", false);
-        LLM_URL = b.comment("Messages API endpoint.").define("url", "https://api.anthropic.com/v1/messages");
+        LLM_URL = b.comment("Messages API or chat completions endpoint. For keyless local inference use http://127.0.0.1:PORT/v1/chat/completions.").define("url", "https://api.anthropic.com/v1/messages");
         LLM_MODEL = b.comment("Model to ask.").define("model", "claude-haiku-5-5");
         LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
         LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);

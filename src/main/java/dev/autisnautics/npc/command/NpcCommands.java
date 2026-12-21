@@ -197,6 +197,12 @@ public final class NpcCommands {
             .then(Commands.literal("mode").then(botArg()
                 .then(Commands.literal("script").executes(c -> mode(c, false)))
                 .then(Commands.literal("llm").executes(c -> mode(c, true)))))
+            .then(Commands.literal("skill").then(botArg().then(Commands.argument("operation",StringArgumentType.greedyString()).executes(c -> {
+                var r=resolve(c,true).get(0);
+                if(r.entity==null) throw NO_BOT.create();
+                return reply(c,Component.literal(r.entity.brain.behavior.command(c.getSource().getPlayerOrException(),
+                    StringArgumentType.getString(c,"operation"))));
+            }))))
             .then(Commands.literal("ask").then(botArg()
                 .then(Commands.argument("text", StringArgumentType.string()).executes(NpcCommands::ask))))
             .then(Commands.literal("give").then(botArg()
@@ -850,7 +856,10 @@ public final class NpcCommands {
 
     private static int mode(CommandContext<CommandSourceStack> c, boolean llm) throws CommandSyntaxException {
         List<BotRecord> bots = resolve(c, false);
-        for (BotRecord r : bots) r.llmMode = llm;
+        for (BotRecord r : bots) {
+            r.llmMode=llm;
+            if(!llm && r.entity!=null) r.entity.brain.behavior.stop();
+        }
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
     }
 
