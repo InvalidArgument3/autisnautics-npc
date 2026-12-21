@@ -219,7 +219,8 @@ public final class BotPlayer extends ServerPlayer {
         if (!isRemoved() && isAlive()) {
             gliders.tick(this);
             artifacts.tick(this);
-            brain.tick(rest); // sets movement inputs, attacks, uses items
+            if (!dev.autisnautics.npc.skill.OceanLab.controls(this)) brain.tick(rest); // sets movement inputs, attacks, uses items
+            brain.guardExpeditionEdge();
             wings.tick(this);
             dev.autisnautics.npc.compat.AirSwim.brake(this);
             jetpacks.tick(this);

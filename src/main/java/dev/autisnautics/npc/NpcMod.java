@@ -90,6 +90,7 @@ public final class NpcMod {
             BotManager.chat(e.getPlayer(), e.getRawText())); // never cancelled: the words still reach chat
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
+            if (Boolean.getBoolean("npc.oceanLab")) dev.autisnautics.npc.skill.OceanLab.tick(e.getServer());
             if (m != null) { m.tick(); m.debug.tick(m); }
         });
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
