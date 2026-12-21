@@ -6,6 +6,9 @@ import java.util.Set;
 public enum Providers {
     OPENAI("https://api.openai.com/v1/chat/completions"),
     OPENROUTER("https://openrouter.ai/api/v1/chat/completions"),
+    CLAUDE_ROUTER(OPENROUTER.endpoint),
+    GEMINI_LOGIN("Gemini CLI (local)"),
+    GROK_LOGIN("Grok Build (local)"),
     ANTHROPIC("https://api.anthropic.com/v1/messages"),
     GEMINI("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"),
     MISTRAL("https://api.mistral.ai/v1/chat/completions"),
@@ -17,6 +20,15 @@ public enum Providers {
     CODEX("http://127.0.0.1:19128/v1/chat/completions"), CUSTOM("");
     public final String endpoint;
     Providers(String endpoint){this.endpoint=endpoint;}
+    public boolean router(){return this==OPENROUTER || this==CLAUDE_ROUTER;}
+    public boolean localAccount(){return this==GEMINI_LOGIN || this==GROK_LOGIN;}
+    public String cli(){
+        return switch(this){
+            case GEMINI_LOGIN -> "gemini";
+            case GROK_LOGIN -> "grok";
+            default -> throw new IllegalStateException();
+        };
+    }
     public static String validate(String url) {
         URI u=URI.create(url);
         if(u.getHost()==null || u.getUserInfo()!=null || u.getQuery()!=null || u.getFragment()!=null ||

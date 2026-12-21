@@ -26,7 +26,7 @@ class ProviderTest {
         assertTrue(accepted.values().stream().allMatch(count->count<=12));
     }
     @Test void onlyEncryptedOrLoopback(){
-        for(var p:Providers.values())if(p!=Providers.CUSTOM)assertEquals(p.endpoint,Providers.validate(p.endpoint));
+        for(var p:Providers.values())if(p!=Providers.CUSTOM && !p.localAccount())assertEquals(p.endpoint,Providers.validate(p.endpoint));
         for(String url:List.of("http://example.org/v1/chat/completions","https://key@host/messages",
             "file:///messages","https://example.org/messages?key=test","http://localhost.evil/messages"))
             assertThrows(IllegalArgumentException.class,()->Providers.validate(url));

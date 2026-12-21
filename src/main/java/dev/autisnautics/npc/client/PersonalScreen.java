@@ -13,7 +13,7 @@ import java.util.*;
 
 /** Session only. No credential, endpoint or provider error goes into a payload or chat. */
 public final class PersonalScreen extends Screen {
-    private record Profile(AnthropicClient client,String persona,String secret) {
+    private record Profile(LlmClient client,String persona,String secret) {
         @Override public String toString(){return "Session profile";}
     }
     private static final Map<String,Profile> profiles=new HashMap<>();
@@ -37,8 +37,11 @@ public final class PersonalScreen extends Screen {
     }
     @Override protected void init(){
         int x=width/2-140;
+        provider=Providers.OPENAI;
+        login=null;
         npc=field("NPC","*",0,32);
         url=field("Endpoint",provider.endpoint,1,350);
+        url.setEditable(false);
         model=field("Model","",2,120);
         key=field("API key","",3,512);
         key.setFormatter((s,i)->net.minecraft.util.FormattedCharSequence.forward("*".repeat(s.length()),Style.EMPTY));
@@ -47,15 +50,26 @@ public final class PersonalScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal(provider.name()),b->{
             provider=Providers.values()[(provider.ordinal()+1)%Providers.values().length];
             login=null;
-            signIn.visible=provider==Providers.OPENROUTER;
-            signIn.setMessage(Component.literal("Sign in"));
+            signIn.visible=provider.router() || provider.localAccount();
+            signIn.active=true;
+            signIn.setMessage(Component.literal(provider.localAccount()?"Copy login command":"OpenRouter sign in"));
+            key.setEditable(!provider.localAccount());
+            url.setEditable(provider==Providers.CUSTOM);
             b.setMessage(Component.literal(provider.name()));
             url.setValue(provider.endpoint);
             key.setValue("");
-            model.setValue(provider==Providers.CODEX?LlmService.ASTRA:"");
+            model.setValue(provider==Providers.CODEX?LlmService.ASTRA:provider.localAccount()?"auto":
+                provider==Providers.CLAUDE_ROUTER?"anthropic/":"");
             status=provider==Providers.CODEX?"Requires local Codex login and NPC bridge":"Enter the provider model ID";
+            if(provider.localAccount())status="Run login in a terminal once. Leave API key blank.";
+            if(provider==Providers.CLAUDE_ROUTER)status="Claude via OpenRouter credits. Enter full model ID.";
         }).bounds(x,10,120,20).build());
         signIn=addRenderableWidget(Button.builder(Component.literal("Sign in"),b->{
+            if(provider.localAccount()){
+                minecraft.keyboardHandler.setClipboard("~/.local/bin/npc-login "+provider.cli());
+                status="Copied. Paste in a terminal, sign in, then Test.";
+                return;
+            }
             if(login==null){
                 login=new RouterLogin();
                 key.setValue("");
@@ -76,7 +90,7 @@ public final class PersonalScreen extends Screen {
                 }));
             }
         }).bounds(x+128,10,152,20).build());
-        signIn.visible=provider==Providers.OPENROUTER;
+        signIn.visible=provider.router() || provider.localAccount();
         addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,64,20).build());
         addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+68,172,68,20).build());
         addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+140,172,70,20).build());
@@ -86,17 +100,19 @@ public final class PersonalScreen extends Screen {
         if(login!=null){status="Redeem the code first";return;}
         try{
             String name=npc.getValue().trim().toLowerCase(Locale.ROOT);
-            String endpoint=Providers.validate(url.getValue().trim());
+            String endpoint=provider.localAccount()?provider.endpoint:Providers.validate(url.getValue().trim());
             String secret=key.getValue().strip(), id=model.getValue().strip();
             if(!name.matches("[a-z0-9_]{1,16}|[*]") || id.isBlank()) throw new IllegalArgumentException();
             if(provider!=Providers.CUSTOM && !endpoint.equals(provider.endpoint)) throw new IllegalArgumentException();
+            if(provider==Providers.CLAUDE_ROUTER && !id.matches("anthropic/claude-[a-zA-Z0-9._:-]+"))throw new IllegalArgumentException();
             if(provider==Providers.CODEX){
                 secret=LlmService.bridgeKey();
                 if(secret.isEmpty() || !id.equals(LlmService.ASTRA)) throw new IllegalArgumentException();
             }
             int tokens=Integer.parseInt(limit.getValue());
             if(tokens<100 || tokens>1000000) throw new IllegalArgumentException();
-            var client=new AnthropicClient(endpoint,id,secret,new LlmBudget(tokens,6,6));
+            var budget=new LlmBudget(tokens,6,6);
+            LlmClient client=provider.localAccount()?new AccountClient(provider,id,budget):new AnthropicClient(endpoint,id,secret,budget);
             if(test){
                 status="Testing...";
                 var uuid=minecraft.player.getUUID();
@@ -107,7 +123,7 @@ public final class PersonalScreen extends Screen {
             profiles.put(name,new Profile(client,persona.getValue(),secret));
             key.setValue("");
             status="Enabled for "+name+" on this connection";
-        }catch(RuntimeException invalid){status="Check model, endpoint, budget and credentials";}
+        }catch(RuntimeException invalid){status=provider.localAccount()?"Check login helper, model and budget":"Check model, endpoint, budget and credentials";}
     }
     @Override public void render(GuiGraphics g,int x,int y,float delta){
         super.render(g,x,y,delta);
