@@ -35,6 +35,18 @@ For point-and-click orders, craft a **Command Staff** with a gold ingot above tw
 
 **Status** — v0.1.0 is available. The guide tracks development on `main` and may include changes since release. Optional integrations depend on installed mods and versions. Some tests skip missing mods, so check the [test setup and coverage](docs/fullpack-testing.md) for your use case.
 
+## Undersea diamond retrieval
+
+[![Watch three survival bots start work at separate oak trees on an island above the ocean.](docs/media/undersea-real-demo-v3.jpg)][undersea-video]
+
+**[Watch the demo][undersea-video]** · MP4 · 2:44.5 · 720p30 · 9.28 MB · [Experiment notes](docs/experiment-e-undersea-real.md)
+
+Three bots started empty-handed in survival mode. `BlockClaims` gave each bot a different log to chop. Iris and Finn gathered gravel for a `#gravity_fill` shaft through 54 blocks of water. Ada mined the ore at Y=-37 and climbed back to Y=23 with **one diamond**. All three survived.
+
+The opt-in experiment uses known ore coordinates. **147/147 JUnit tests passed** on both Java 21 and 25.
+
+[undersea-video]: docs/media/undersea-real-demo-v3-web.mp4?raw=true
+
 ## What the load test measured
 
 In a historical run on **one BC-250 blade**, scripts issued orders through the server console. The gameplay shot shows **550 bots** and the session peaked at **600**. Dropped items needed cleanup, and pathfinding became a bottleneck. The peak counts bots present, without measuring how many could reliably finish a job. This run measured neither autonomous decision-making nor LLM performance.
