@@ -36,4 +36,6 @@ The [adaptive build](fullpack-adaptive.sha256) passed 135 unit tests and [17 hea
 
 The [team build](fullpack-teams.sha256) passed 141 unit tests and [21 headless checks](fullpack-teams.md) including shared targets from Muse Ember 1.1, worker interruption and registry checkpointing.
 
-The [installed build](fullpack-jar.sha256) passed 142 unit tests and [23 headless checks](fullpack-pool.md) including a real Ember team request, material sharing and partial delivery to a nearly full barrel.
+The [pooling build](fullpack-pool.sha256) passed 142 unit tests and [23 headless checks](fullpack-pool.md) including a real Ember team request, material sharing and partial delivery to a nearly full barrel.
+
+The [installed build](fullpack-jar.sha256) passed 142 unit tests and [23 headless checks](fullpack-astra.md) with the local [Astra adapter](astra.md).

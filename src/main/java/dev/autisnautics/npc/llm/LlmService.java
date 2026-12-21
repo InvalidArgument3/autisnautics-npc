@@ -24,6 +24,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public final class LlmService {
     public static final String OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
+    public static final String ASTRA_URL = "http://127.0.0.1:19128/v1/chat/completions";
+    public static final String ASTRA = "gpt-6.3-astra";
     public static final String EMBER = "meta/muse-ember-1.1";
 
     private LlmService() {
@@ -43,7 +45,16 @@ public final class LlmService {
         if (!NpcConfig.LLM_ENABLED.get()) return false;
         String url=NpcConfig.LLM_URL.get();
         boolean local=url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
-        String key = local?"":OPENROUTER.equals(url)?openRouterKey():apiKey();
+        boolean astra=ASTRA_URL.equals(url);
+        if (astra != ASTRA.equals(NpcConfig.LLM_MODEL.get())) {
+            LOG.warn("Use the private Astra endpoint and model together.");
+            return false;
+        }
+        String key = astra ? bridgeKey() : local?"":OPENROUTER.equals(url)?openRouterKey():apiKey();
+        if (astra && key.isEmpty()) {
+            LOG.warn("Missing private Astra bridge secret. NPC inference disabled.");
+            return false;
+        }
         if (key.startsWith("sk-or-") && !OPENROUTER.equals(url)) {
             LOG.warn("OpenRouter key requires the OpenRouter endpoint");
             return false;
@@ -97,6 +108,18 @@ public final class LlmService {
         Result r;
         while ((r = RESULTS.poll()) != null) out.add(r);
         return out;
+    }
+
+    /** Local bridge secret only. Never read the CLI login or another provider's key here. */
+    public static String bridgeKey() {
+        try {
+            String config = System.getenv("XDG_CONFIG_HOME");
+            Path base = config == null || config.isBlank()
+                ? Path.of(System.getProperty("user.home"), ".config") : Path.of(config);
+            String key = Files.readString(base.resolve(NpcMod.MODID).resolve("astra-bridge.key")).strip();
+            if (key.matches("[a-f0-9]{64}")) return key;
+        } catch (Exception ignored) {}
+        return "";
     }
 
     /** A provider-specific key outside the instance and its exports. */

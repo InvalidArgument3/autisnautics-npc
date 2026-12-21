@@ -275,20 +275,27 @@ public final class LlmAskTests {
         });
     }
 
+    private static boolean astra() { return "true".equals(System.getenv("NPC_ASTRA_TEST")); }
+
+    private static LlmClient astraClient() {
+        return new dev.autisnautics.npc.llm.AnthropicClient(LlmService.ASTRA_URL,
+            LlmService.ASTRA,LlmService.bridgeKey(),new dev.autisnautics.npc.llm.LlmBudget(200000,6,4));
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=5000,batch="npc_local_model")
     public static void localModelPlan(GameTestHelper h) {
         boolean ember="true".equals(System.getenv("NPC_EMBER_TEST"));
-        if(!ember && !"true".equals(System.getenv("NPC_LOCAL_MODEL_TEST"))) { h.succeed(); return; }
+        if(!astra() && !ember && !"true".equals(System.getenv("NPC_LOCAL_MODEL_TEST"))) { h.succeed(); return; }
         var owner=player(h);
         var bot=bot(h,owner,"LocalAgent");
         bot.record.llmMode=true;
         bot.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS,4));
-        var client=new dev.autisnautics.npc.llm.AnthropicClient(
+        var client=astra() ? astraClient() : new dev.autisnautics.npc.llm.AnthropicClient(
             ember?LlmService.OPENROUTER:"http://127.0.0.1:19127/v1/chat/completions",
             ember?LlmService.EMBER:"local",ember?LlmService.openRouterKey():"",
             new dev.autisnautics.npc.llm.LlmBudget(16000,6,4));
         LlmService.installClient(q->client.ask(q).thenApply(result->{
-            System.out.println((ember?"NPC_EMBER_TEST ":"NPC_LOCAL_MODEL_TEST ")+result);
+            System.out.println((astra()?"NPC_ASTRA_TEST ":ember?"NPC_EMBER_TEST ":"NPC_LOCAL_MODEL_TEST ")+result);
             return result;
         }));
         BotManager.get().ask(bot,owner,"Create a plan named table. My goal is 1 minecraft:crafting_table. First goto x="
@@ -343,8 +350,8 @@ public final class LlmAskTests {
         var calls=new AtomicInteger();
         var fake=new Fake();
         fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":16,\"batch\":8}");
-        boolean live="true".equals(System.getenv("NPC_EMBER_TEST"));
-        LlmClient client=live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
+        boolean live=astra() || "true".equals(System.getenv("NPC_EMBER_TEST"));
+        LlmClient client=astra() ? astraClient() : live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
             LlmService.EMBER,LlmService.openRouterKey(),new dev.autisnautics.npc.llm.LlmBudget(16000,6,4)) : fake;
         LlmService.installClient(q->{
             calls.incrementAndGet();
@@ -435,8 +442,8 @@ public final class LlmAskTests {
         var calls=new AtomicInteger();
         var fake=new Fake();
         fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":16,\"batch\":8}");
-        boolean live="true".equals(System.getenv("NPC_EMBER_TEST"));
-        LlmClient client=live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
+        boolean live=astra() || "true".equals(System.getenv("NPC_EMBER_TEST"));
+        LlmClient client=astra() ? astraClient() : live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
             LlmService.EMBER,LlmService.openRouterKey(),new dev.autisnautics.npc.llm.LlmBudget(16000,6,4)) : fake;
         LlmService.installClient(q->{
             calls.incrementAndGet();

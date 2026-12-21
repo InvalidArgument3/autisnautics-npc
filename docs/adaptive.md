@@ -1,5 +1,7 @@
 # Adaptive NPCs
 
+For GPT-6.3 Astra through a local ChatGPT-authenticated Codex installation, see [Astra setup](astra.md).
+
 The mod ships with inference off. Configure the server that runs the NPCs. In single player this is the integrated server in your instance. For [Muse Ember 1.1](https://openrouter.ai/meta/muse-ember-1.1), set these entries in `config/autisnautics_npc-server.toml` and restart.
 
 ```toml
