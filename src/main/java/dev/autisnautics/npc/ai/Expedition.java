@@ -19,7 +19,11 @@ final class Expedition {
     private final BlockPos goal = new BlockPos(Integer.getInteger("npc.oreX", 0),
             Integer.getInteger("npc.oreY", -37), Integer.getInteger("npc.oreZ", -5));
 
-    Expedition(BotPlayer bot) { this.bot = bot; }
+    private final BubbleDive dive;
+    Expedition(BotPlayer bot) {
+        this.bot = bot;
+        dive = "dive".equals(System.getProperty("npc.expedition.mode")) ? new BubbleDive(bot) : null;
+    }
 
     Job.Boundary deckBoundary() {
         return new Job.Boundary(-30000000, -2048, -30000000, 30000000, deck, 30000000);
@@ -67,7 +71,15 @@ final class Expedition {
                 .findFirst().orElse(null);
         if (leader == null || leader.entity == null) return false;
         boolean lead = bot == leader.entity;
-        if (stage == 8 && lead) return shaft();
+        if (stage == 8 && lead) {
+            if (dive == null) return shaft();
+            if (dive.tick(goal, deck)) {
+                stage++;
+                System.out.println("EXP returned " + bot.blockPosition() + " diamonds=" + count(Items.DIAMOND));
+                issue(Order.stay(bot.blockPosition()));
+            }
+            return true;
+        }
         if (stage == 7 && lead && count(Items.GRAVEL) >= required()) {
             stage++;
             issue(Order.stay(bot.blockPosition()));
@@ -106,7 +118,10 @@ final class Expedition {
                 else stage++;
             }
             case 6 -> {
-                if (count(Items.STONE_SHOVEL) == 0) craft("stone_shovel");
+                if (dive != null) {
+                    stage = lead ? 8 : 9;
+                    issue(Order.stay(bot.blockPosition()));
+                } else if (count(Items.STONE_SHOVEL) == 0) craft("stone_shovel");
                 else stage++;
             }
             case 7 -> {
