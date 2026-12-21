@@ -47,8 +47,6 @@ With JDK 21 installed, run `./gradlew build` on Linux or macOS, or `.\gradlew.ba
 
 The [remote planning experiment](docs/remote-brains.md) sends terrain snapshots to Java workers for route searches and block scans. The server validates the results and controls the bots.
 
-**Research question** — At what crew size does remote planning improve job completion time? A useful comparison would replay the same orders locally and remotely, tracking failed routes, completed jobs and server tick times under the same item cleanup rules. [Share a reproduction or propose an experiment](https://github.com/InvalidArgument3/autisnautics-npc/issues).
-
 ## License and credits
 
 Autisnautics NPC is released under the [GNU GPL v3 or later](LICENSE) (`GPL-3.0-or-later`). The Command Staff and order system draw on Warhost (LlaGuiT0) and Ancient Warfare 2 (Shadowmage, P3pp3rF1y and Stalking Dragons). See the [design notes](docs/architecture.md#5-warhost--ancient-warfare-2-reuse-decision).
