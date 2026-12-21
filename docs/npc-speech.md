@@ -10,6 +10,14 @@ NPC whispers remain private. The owner hears a nearby NPC through a Simple Voice
 
 The name's Java hash selects Amy for even values (Ada) and Kristin for odd ones (Iris). The companion linearly resamples 24 kHz output. The mod zero-pads the last 20 ms frame and hands the samples to the API's Opus audio player. One synthesis thread has eight queue slots. The server skips lines over 200 UTF-16 units, responses longer than 15 seconds, starts older than five seconds, and overlapping playback for the same owner. At most eight players run concurrently. Connection and read timeouts are 500 ms and four seconds. A synthesis error backs off for 30 seconds. Busy or unavailable audio can drop lines. Text is sent first.
 
+## Optional masculine preset
+
+Install `python -m pip install praat-parselmouth==0.4.7` in the companion environment. Restart the companion and add `-Dautisnautics_npc.masculine=Iris,Theo` to the server JVM. Names are matched exactly ignoring case, across all owners. Omit the property to restore normal assignment. Selected names use /amy-masculine. Without the extra package the service warns and uses Amy. The extra package declares GPLv3 and stays separate from the mod.
+
+This is a processed Amy voice. Praat estimates the voiced median fundamental frequency over 85-420 Hz. Its Change gender operation resynthesizes with a target median of 72% and a separate formant ratio of 86%. Pitch range and duration factors stay at 1.0. The companion preserves the original sample count, limits peaks to 95% and leaves fully unvoiced input unchanged. No extra synthesis thread or model is needed.
+
+Run `python tools/test-npc-speech.py` to check pitch and formants separately and together on a synthetic vowel, verify duration and peak bounds on speech, and time ten conversions.
+
 ## Voices and distribution
 
 The [upstream model card and samples](https://huggingface.co/ampixa/sanoTTS/tree/7c78916f93f05b7c2252dd540a5354d0d96fcfa5) cover four English speaker families. Checked the english-{amy,kristin,hfc,heart}-1.mp3 clips and synthesized all four nano variants. The [HFC manifest](https://huggingface.co/ampixa/sanoTTS/blob/main/hfc-en-1p8m/manifest.json) explicitly identifies en_US-hfc_female-medium. No confirmed male English voice was found. Sample pitch alone cannot establish gender. This integration uses the Amy and Kristin female voices.
@@ -18,7 +26,8 @@ The model card declares GPL-3.0. [Upstream](https://github.com/Ampixa/sanoTTS#li
 
 ## Validation
 
-- 135 JUnit tests passed on each of Zulu 21 and 25, including PCM bounds, signed samples, padding, voice routing and redirect rejection. The build uses a Java 21 toolchain. The second run selected Java 25 for Gradle's Test executable.
+- 136 JUnit tests passed on each of Zulu 21 and 25, including PCM bounds, signed samples, padding, preset selection, voice routing and redirect rejection. The build uses a Java 21 toolchain. The second run selected Java 25 for Gradle's Test executable.
+- The [dev-only recording fixture](dialogue-scene.md) passed smoke checks in two fresh flat levels and after reset. With the same line the client received 192,000 samples per voice. Median pitch changed from 199.9 to 143.1 Hz. Peak magnitudes were 24,934 and 24,885. Local shift and conversion averaged about 17 ms per four-second line on the test host. The synthetic vowel test measured combined pitch and median formant ratios of 0.72 and 0.87.
 - The lightweight NPC Prism pack plus Voice Chat and the server-side Massive Turbines fix ran on a scratch Java 21 dedicated server. A Java 25 client connected over loopback. Both registered the plugin. A separate Java 25 dedicated server reached Done with Voice Chat absent and the speech property enabled.
 - For this test a reverse SSH loopback tunnel connected the test machine to the Python companion on a separate host. TCP 31216 and Voice Chat UDP 31217 were bound to 127.0.0.1.
 - The private 12-second MP4 pairs the screen with decoded ClientReceiveSoundEvent.EntitySound PCM captured by a temporary client-only plugin, synchronized by first receive times. It captures the two received voices before OpenAL spatial mixing. No microphone or ambient game sound is included. The client used a null sound device. A second listener, distance attenuation and audible speaker output were not tested. No full-pack GameTest suite was run.

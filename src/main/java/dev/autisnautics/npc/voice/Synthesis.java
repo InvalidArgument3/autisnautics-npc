@@ -11,8 +11,14 @@ import java.nio.charset.StandardCharsets;
 final class Synthesis {
     static final int MAX_BYTES = 48000 * 2 * 15;
 
+    static String voice(String name, String masculineNames) {
+        for (String selected : masculineNames.split(","))
+            if (name.equalsIgnoreCase(selected.strip())) return "amy-masculine";
+        return (name.hashCode() & 1) == 0 ? "amy-nano" : "kristin-nano";
+    }
+
     static short[] request(int port, String name, String line) throws IOException {
-        String voice = (name.hashCode() & 1) == 0 ? "amy-nano" : "kristin-nano";
+        String voice = voice(name, System.getProperty("autisnautics_npc.masculine", ""));
         var url = URI.create("http://127.0.0.1:" + port + "/" + voice).toURL();
         var http = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         try {

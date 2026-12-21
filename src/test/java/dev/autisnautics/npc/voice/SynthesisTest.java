@@ -10,6 +10,13 @@ import java.nio.charset.StandardCharsets;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SynthesisTest {
+    @Test void onlySelectedNamesUseMasculinePreset() {
+        assertEquals("amy-nano", Synthesis.voice("Ada", "Iris"));
+        assertEquals("kristin-nano", Synthesis.voice("Iris", ""));
+        assertEquals("amy-masculine", Synthesis.voice("Iris", "Bob, iris "));
+        assertEquals("amy-nano", Synthesis.voice("Ada", "Adam"));
+    }
+
     @Test void signedLittleEndianWithFinalFramePadding() throws IOException {
         short[] samples = Synthesis.frames(new byte[]{0, -128, -1, 127});
         assertEquals(960, samples.length);
