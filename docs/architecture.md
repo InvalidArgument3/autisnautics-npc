@@ -255,11 +255,10 @@ that is our reference:
 | Command baton (`ItemCommandBaton`, `NpcCommand`: MOVE / ATTACK / ATTACK_AREA / GUARD / SET_HOME, ray-traced targets, selection of commanded NPCs) | **UX copied, code written ourselves** (`CommandStaffItem`). AW2's code is tied to its NPC entity class, 1.12 networking and key-bind packets; ours is a plain item with server-side ray-trace and `Order`s. |
 | Formations / army control | Fixed destinations from Formation and Formations. Numbered groups use the same orders. Moving formations follow the owner by travel heading. |
 | Hiring (AW2: player-owned NPCs made from an item, upkeep at a town hall) | Ours: contract item + config limit. Owner's ruling: paper + gold ingot + 3 emeralds, 4 bots per player, no upkeep. |
-| Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, compatible with our licence) (owner's ruling: port from AW2 only, not from Warhost). The bot builds a template by placing blocks itself, as a player would. |
+| Structure templates (`.aws` format, scanner, ticked builder, Warhost's 1.12→1.21 block converter and the MohawkyPack templates) | **Plan to port** in the building phase (hut/house presets): read AW2's `TemplateParser`/`StructureTemplate` (GPL-3.0, verify terms before porting) (owner's ruling: port from AW2 only, not from Warhost). The bot builds a template by placing blocks itself, as a player would. |
 | NPC AI, worksites, vehicles, factions | Not reused: our bots are players with their own controller; worksites map onto our gather/craft orders later. |
 
-Licence consequence: whatever we port from AW2 is GPL-3.0; the mod is GPL-3.0-or-later from the first commit
-(`LICENSE`), so there is no conflict. No Baritone code is used.
+This project declares GPL-3.0-or-later. Before copying any upstream material, check its exact licence, attribution requirements and compatibility with that declaration. No Baritone code is used.
 
 ## 6. Pack compatibility notes (from the full Autisnautics boot)
 
