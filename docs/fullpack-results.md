@@ -38,4 +38,6 @@ The [team build](fullpack-teams.sha256) passed 141 unit tests and [21 headless c
 
 The [pooling build](fullpack-pool.sha256) passed 142 unit tests and [23 headless checks](fullpack-pool.md) including a real Ember team request, material sharing and partial delivery to a nearly full barrel.
 
-The [installed build](fullpack-jar.sha256) passed 142 unit tests and [23 headless checks](fullpack-astra.md) with the local [Astra adapter](astra.md).
+The [Astra build](fullpack-astra.sha256) passed 142 unit tests and [23 headless checks](fullpack-astra.md) with the local [Astra adapter](astra.md).
+
+The [installed build](fullpack-jar.sha256) passed 145 unit tests and [26 headless checks](fullpack-development.md) including Astra program generation, two isolated trials and live replay without another inference call.

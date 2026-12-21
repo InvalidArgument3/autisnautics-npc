@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("NPC_LAB_ROOT",Path(__file__).resolve().parents[1]))
 JAVA = Path("src/main/java/dev/autisnautics/npc")
 STAGE = ROOT / "run-fullpack"
 NAME = re.compile(r"(?:[a-z][a-z0-9_]*/)*[A-Z][A-Za-z0-9_]*\.java")
@@ -51,6 +51,8 @@ def sandbox(work, tests):
          "--bind",str(work),"/work","--chdir","/work","--clearenv",
          "--setenv","HOME","/work","--setenv","JAVA_HOME","/jdk","--setenv","PATH","/jdk/bin:/usr/bin",
          "--setenv","GRADLE_USER_HOME","/work/cache","--setenv","LANG","C.UTF-8"]
+    if tests==["candidateone","candidatetwo"]:
+        cmd+=["--setenv","JAVA_TOOL_OPTIONS","-XX:ActiveProcessorCount=4"]
     if tests:
         cmd+=["--ro-bind",str(STAGE/"mods"),"/work/run-fullpack/mods","--setenv","NPC_RETEST",",".join(tests)]
     cmd+=["/gradle/bin/gradle","--no-daemon","--offline","--max-workers=4","-PfullPack","test","jar"]
@@ -60,6 +62,15 @@ def sandbox(work, tests):
         result=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,timeout=900)
         log.seek(0)
         report=log.read(32*1024*1024).decode(errors="replace")
+    if tests == ["candidateone","candidatetwo"]:
+        details = [line[:360] for line in report.splitlines() if line.startswith(("NPC_TRIAL ", "NPC_TEST_FAILED ", "NPC_TEST_PASSED ")) or "error:" in line]
+        print("Sandbox exit", result.returncode, *details, report[-220:], sep="\n",flush=True)
+        runs = [json.loads(line[10:]) for line in details if line.startswith("NPC_TRIAL ")]
+        ok = result.returncode==0 and "BUILD SUCCESSFUL" in report and all("NPC_TEST_PASSED "+test in details for test in tests)
+        if not ok or len(runs)!=2:
+            raise RuntimeError("Sandbox failed")
+        return {"passed":all(run["ok"] for run in runs),"costs":[run["cost"] for run in runs],
+                "report":str(runs)[:740]}
     passed=set(re.findall(r"^NPC_TEST_PASSED (\w+)$",report,re.M))
     ok=result.returncode==0 and "BUILD SUCCESSFUL" in report and set(tests)<=passed
     errors=[x[:400] for x in report.splitlines() if "error:" in x or "NPC_TEST_FAILED" in x or "FATAL" in x or "has failed to load" in x or "Caused by:" in x or "Unknown GameTests" in x or "NPC_TEST_PASSED" in x]
@@ -69,6 +80,15 @@ def sandbox(work, tests):
         if start!=-1:
             details+=report[start:start+1200]+"\n"
     return ok, details+"\n".join(errors[-12:])+"\n"+report[-2300:]
+
+
+def trial(data):
+    with tempfile.TemporaryDirectory(prefix="npc-world-",dir=ROOT/".gradle-fullpack") as directory:
+        work=Path(directory)
+        shutil.copytree(ROOT/"src",work/"src")
+        (work/"run-fullpack").mkdir()
+        (work/"run-fullpack/npc-trial.json").write_text(json.dumps(data))
+        return sandbox(work,["candidateone","candidatetwo"])
 
 
 def evaluate(files, tests):

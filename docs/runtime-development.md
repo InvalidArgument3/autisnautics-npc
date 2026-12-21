@@ -1,0 +1,64 @@
+# Developing NPC behaviors while the server runs
+
+This is an opt-in development loop for a private game. The owner sets an inventory gain and a skill name. The configured planner can change the implementation. A separate headless development service runs two trials before making the new version available in the running world. Review the program with `show` before using it. Installation does not perform the job in the live world.
+
+## Try it
+
+Give Cora four plain oak planks and put her on a standing order.
+
+```text
+/npc mode Cora llm
+/npc skill Cora inspect minecraft:crafting_table
+/npc skill Cora develop table minecraft:crafting_table 1 require=sense,if Sense oak plank stock and craft if there are at least four.
+/npc skill Cora status
+/npc skill Cora show table
+/npc skill Cora run table
+/npc skill Cora last
+```
+
+The optional `require=` list checks that the requested instruction types appear in the program. The live item gain still determines success. For a subsequent experiment, restock the worker and use `/npc skill Cora improve table Try a faster approach`. A replacement must preserve the goal and beat the verified version's average cost. Cost is elapsed game ticks plus 100 per health point lost and 20 per net coal or charcoal consumed. Trials run on the same server build with two different test bots. The goal measures the increase in the requested item, excluding initial stock. Failure reports include the step, net gain and reason. Up to three candidate attempts are allowed. A rejected or timed-out service request does not install a version.
+
+* `/npc skill Cora stop` cancels the request or active execution. An isolated job already launched may finish, but its result will be ignored.
+* `/npc skill Cora rollback table` restores the prior verified implementation if one exists. It cannot undo world changes.
+* `/npc skill Cora share table Alice` copies the verified program to another NPC you own. Its runtime state remains local.
+* `/npc skill Cora auto on` opts into isolated repair when verified replay fails or its cost exceeds twice the incumbent average and 40 points. Use `auto off` to disable. Failed replay restores a previous version when available. Repair consumes model allowance and may start multiple test servers in succession.
+
+Ordinary `/npc ask` plans retain their short live order set. Use `develop` to generate advanced programs. The game rejects responses after an intervening order, mode change, dimension change or lost owner. Development requires an idle, awake worker. Avoid other requests to that worker during an experiment.
+
+## Language
+
+Each program has action `plan`, a skill, a goal with item and count, and a steps array. Optional functions contain named arrays. Syntax example:
+
+```json
+{
+  "action":"plan", "skill":"table",
+  "goal":{"item":"minecraft:crafting_table","count":1},
+  "functions":{"make":[{"action":"craft","item":"minecraft:crafting_table","count":1}]},
+  "steps":[
+    {"action":"sense","source":"stock","item":"minecraft:oak_planks","var":"wood"},
+    {"action":"if","var":"wood","op":"ge","value":4,"then":[{"action":"call","name":"make"}]}
+  ]
+}
+```
+
+Use `set`, `add`, `load` and `store` with named integers. Unset values start at zero. A store writes per-bot state only on success. `if` and `check` compare a variable with a constant using eq, ne, lt, le, gt or ge. Optional `else` takes an array. `repeat` takes times (1–8) and steps. `parallel` joins 2–4 lanes of steps. Timers overlap, while one body performs one physical order at a time. `wait` takes 1–200 ticks. A triggered `on_failure` or `on_damage` replaces remaining work with a one-shot recovery sequence. All branches are validated before execution. Program size is limited to 6,000 characters, 96 expanded instructions and six nesting levels.
+
+Sensors include stock, health, nearby hostile count, harness, fuel, same-ID recipe existence, block identity, exposed slots, first tank fluid amount and Create RPM. Inventory and fluid observations use the top face. Missing capabilities or unsupported RPM return zero. `inspect` reports registry and same-ID recipe details with nearby machine observations. It is not a complete recipe search.
+
+Movement, harvesting, crafting and transfers use existing NPC orders. Navigation selects climbing or flight according to availability. Extra primitives include attack, equip (select a plain held item), top-face use and placement, fishing, ME crafting and ME bucket transfer. Positions use dx, dy, dz relative to the starting block. Model code never receives a shell or direct JVM access.
+
+## Limits and isolation
+
+The fixture uses a flat arena, a crafting table, a barrel, a furnace, the worker's plain main inventory and saved integer state. It does not copy the player's world, other players, backpacks, claims, machines, mobs or networks. A strategy that requires a specialized installation may fail validation. Two passes are evidence for the fixture only. Real execution can consume materials and change blocks. Programs persist, while in-flight experiment jobs and program counters are transient.
+
+The [Astra adapter](astra.md) runs the trials through the existing Bubblewrap integration lab. Each candidate starts an offline Gradle build and a fresh GameTest JVM with a disposable writable directory and no player saves, credentials or network. Only one candidate runs at once. The test run can consume several minutes, multiple gigabytes of RAM and scratch disk space. Keep the checkout and build files trusted. Never expose the adapter publicly.
+
+## Reviewed Java extensions
+
+Use `/npc skill Cora extend table minecraft:crafting_table 1 Table` on a worker with no existing table skill. The owner names an approved extension. The service compiles the matching source under `~/.local/share/npc-astra/extensions` with Java 21 in a fresh Bubblewrap namespace. Each invocation picks up source changes. The class reads JSON containing skill, goal, stock and inspection information from stdin and prints a plan. It is a strategy generator. It has no Minecraft classpath, live world access, host home directory or network. New block mechanics still require reviewed mod code through the [integration lab](adaptive.md#integration-lab).
+
+The output is subject to the same goal validation and double trial as a model candidate. No extension installs itself or gets loaded into the running game's JVM. Install only reviewed source. The included example is deliberately specific to one crafting-table task. The runner limits CPU, process output file size, heap and execution time. These are not full host resource quotas.
+
+## Verification
+
+Run `python3 -B tools/test_behavior_service.py` with JAVA_HOME set to Java 21. To test live development from the staged GameTest server set `NPC_DEVELOP_TEST=true`, `NPC_RETEST=runtimedevelopment,programrecovery,monitorrollback` and XDG_CONFIG_HOME to the Prism Flatpak configuration directory. The worker selects candidateone and candidatetwo separately and reads the fixture only from the disposable directory. The live test uses your Codex allowance. Check individual results and the final required-test count because the launcher can exit successfully after a mod loading error.

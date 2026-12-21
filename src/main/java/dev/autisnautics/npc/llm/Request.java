@@ -14,7 +14,20 @@ import java.util.UUID;
  */
 public record Request(UUID botId, UUID askerId, String botName, String orderText,
                       double x, double y, double z, float health,
-                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages, List<UUID> workers, dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
+                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages, List<UUID> workers, dev.autisnautics.npc.ai.TeamGoal.Destination destination, boolean development) {
+    public Request(UUID botId, UUID askerId, String botName, String orderText, double x, double y, double z, float health,
+                   Map<String,Integer> inventory,List<String> nearbyBlocks,List<String> recentMessages,List<UUID> workers,
+                   dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
+        this(botId,askerId,botName,orderText,x,y,z,health,inventory,nearbyBlocks,recentMessages,workers,destination,false);
+    }
+    private static final String DEVELOPER = """
+        You give orders to one Minecraft bot by developing a reusable behavior program.
+        Return a JSON object with action plan, skill, goal {item,count}, and steps. Preserve the requested goal.
+        Implement explicit conditions and instructions, even if a shorter program would work for this test.
+        For a conditional, first sense the relevant value and then branch on that named variable.
+        Example step: {"action":"sense","source":"stock","item":"minecraft:oak_planks","var":"wood"}.
+        Each craft uses item and count; gather uses block and count; use full registry IDs.
+        """ + Program.GUIDE;
     // Worker IDs only route the reply on the server. Never put them in the provider payload.
     private static final String TEAM = """
         Interpret the owner's request as one shared Minecraft acquisition target for the whole team.
@@ -49,7 +62,8 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         {"type":"object","properties":{
         "action":{"type":"string","enum":["follow","stay","come","goto","guard","attack","gather","craft","deposit","withdraw","say","none","plan","reuse"]},
         "skill":{"type":"string"},"goal":{"type":"object","properties":{"item":{"type":"string"},"count":{"type":"integer"}}},
-        "steps":{"type":"array","items":{"type":"object"},"minItems":1,"maxItems":12},
+        "steps":{"type":"array","items":{"type":"object"},"minItems":1,"maxItems":96},
+        "functions":{"type":"object"},"on_failure":{"type":"array","items":{"type":"object"}},"on_damage":{"type":"array","items":{"type":"object"}},
         "x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},
         "radius":{"type":"integer"},"count":{"type":"integer"},
         "block":{"type":"string"},"item":{"type":"string"},"entity_type":{"type":"string"},"text":{"type":"string"}},
@@ -61,7 +75,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         var messages=new JsonArray();
         var system=new JsonObject();
         system.addProperty("role","system");
-        system.addProperty("content",!workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
+        system.addProperty("content",development ? DEVELOPER : !workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
             "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
             +" Example: {\"action\":\"plan\",\"skill\":\"boards\",\"goal\":{\"item\":\"minecraft:oak_planks\",\"count\":4},\"steps\":[{\"action\":\"craft\",\"item\":\"minecraft:oak_planks\",\"count\":4}]}");
         messages.add(system);
@@ -85,7 +99,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         JsonObject body = new JsonObject();
         body.addProperty("model", model);
         body.addProperty("max_tokens", 1200);
-        body.addProperty("system", workers.isEmpty() ? SYSTEM : TEAM+" Call give_order once.");
+        body.addProperty("system", development ? DEVELOPER+" Call give_order once." : workers.isEmpty() ? SYSTEM : TEAM+" Call give_order once.");
         JsonArray tools = new JsonArray();
         JsonObject tool = new JsonObject();
         tool.addProperty("name", "give_order");

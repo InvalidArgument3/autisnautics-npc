@@ -6,6 +6,12 @@ import java.util.*;
 /** Bounded personal experience. Shared solutions are copies, scoped to the same owner. */
 public final class SkillBook {
     private final Map<String,JsonObject> stable=new LinkedHashMap<>(), previous=new LinkedHashMap<>(), trials=new LinkedHashMap<>();
+    private boolean auto;
+    boolean auto() { return auto; }
+    void auto(boolean value) { auto=value; }
+    private final Map<String,Integer> state=new LinkedHashMap<>();
+    public Map<String,Integer> state() { return Map.copyOf(state); }
+    void commit(Map<String,Integer> values) { values.forEach((k,v)->put(state,k,v)); }
     private final Deque<JsonObject> events=new ArrayDeque<>();
     private final Map<String,String> facts=new LinkedHashMap<>();
 
@@ -72,6 +78,8 @@ public final class SkillBook {
                 || current.get("average").getAsDouble()<=trial.get("average").getAsDouble()) return;
             put(previous,name,current);
         }
+        int prior=current==null?0:current.has("version")?current.get("version").getAsInt():1;
+        trial.addProperty("version",prior+1);
         put(stable,name,trial);
         trials.remove(name);
     }
@@ -79,14 +87,17 @@ public final class SkillBook {
     public Map<String,String> save() {
         var tag=new LinkedHashMap<String,String>();
         var gson=new Gson();
+        tag.put("auto",Boolean.toString(auto));
         for(var entry:Map.of("stable",stable,"previous",previous,"trials",trials,"facts",facts).entrySet())
             entry.getValue().forEach((k,v)->tag.put(entry.getKey()+"/"+k,gson.toJson(v)));
+        state.forEach((k,v)->tag.put("state/"+k,v.toString()));
         tag.put("events",gson.toJson(events));
         return tag;
     }
 
     public void load(String path,String data) {
         var value=JsonParser.parseString(data);
+        if(path.equals("auto")) { auto=value.getAsBoolean(); return; }
         if(path.equals("events")) {
             for(var e:value.getAsJsonArray()) events.add(e.getAsJsonObject());
             return;
@@ -94,6 +105,7 @@ public final class SkillBook {
         String[] parts=path.split("/",2);
         if(parts.length!=2) return;
         switch(parts[0]) {
+            case "state" -> put(state,parts[1],value.getAsInt());
             case "facts" -> remember(parts[1],value.getAsString());
             case "stable" -> put(stable,parts[1],value.getAsJsonObject());
             case "previous" -> put(previous,parts[1],value.getAsJsonObject());

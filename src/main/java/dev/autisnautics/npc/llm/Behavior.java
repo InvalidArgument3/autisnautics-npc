@@ -16,22 +16,30 @@ public final class Behavior {
     private Request pending;
     private Order root;
     private JsonObject plan;
+    private Program program;
+    private Primitives api;
+    private boolean sleeping, internal, replay;
+    private final Development development;
+    public String status() { return development.status(); }
     private String dimension, original;
     private int index, revisions, required, initial, fuel, started;
     private float health, damage;
     private boolean repairing;
     private UUID owner;
-    public Behavior(BotPlayer bot) { this.bot=bot; }
+    public Behavior(BotPlayer bot) { this.bot=bot; development=new Development(bot); }
 
     public void cancel() {
-        pending=null; root=null; plan=null; repairing=false; revisions=0;
+        development.cancel(); sleeping=false; program=null; api=null;
+        replay=false; pending=null; root=null; plan=null; repairing=false; revisions=0;
     }
     public void changed(Order order) {
-        if(root==null) { pending=null; return; }
+        if(internal) return;
+        development.cancel();
+        if(root==null) { pending=null; if(plan!=null) cancel(); return; }
         for(Order o=order;o!=null;o=o.resume) if(o==root) return;
         cancel();
     }
-    public boolean idle() { return pending==null && plan==null; }
+    public boolean idle() { return pending==null && plan==null && !development.active(); }
     public void sent(Request req) { pending=req; }
     public boolean receive(Request req) {
         if(req!=pending) return false;
@@ -53,39 +61,50 @@ public final class Behavior {
         if(item==Items.AIR) throw new IllegalArgumentException();
         return bot.getInventory().countItem(item);
     }
-    private String validate(JsonObject spec,ServerPlayer player) {
-        if(!"plan".equals(spec.get("action").getAsString())) return "Expected plan.";
-        if(spec.toString().length()>6000 || !spec.get("skill").getAsString().matches("[a-z0-9_]{1,40}")) return "Invalid skill name or size.";
+    static Program compile(JsonObject spec,ServerPlayer player,Primitives api,SkillBook book) {
+        if(!"plan".equals(spec.get("action").getAsString()) || spec.toString().length()>6000 ||
+            !spec.get("skill").getAsString().matches("[a-z0-9_]{1,40}"))
+            throw new IllegalArgumentException("Invalid plan header");
         var goal=spec.getAsJsonObject("goal");
-        stock(goal); amount(goal);
-        var steps=spec.getAsJsonArray("steps");
-        if(steps.isEmpty() || steps.size()>12) return "Expected 1–12 steps.";
-        for(var e:steps) {
-            var s=e.getAsJsonObject();
-            var kind=s.get("action").getAsString();
-            if(!Set.of("goto","gather","withdraw","deposit","craft").contains(kind)) return "Forbidden behavior step.";
-            if(!kind.equals("goto")) amount(s);
-            if(s.has("unless_have")) {
-                var condition=s.getAsJsonObject("unless_have");
-                stock(condition); amount(condition);
-            }
-            if(kind.equals("withdraw") || kind.equals("deposit")) stock(s);
-            var check=OrderReader.read(s,bot,player);
-            if(check.error()!=null) return check.error();
-        }
-        return null;
+        Primitives.item(goal.get("item").getAsString());
+        amount(goal);
+        return new Program(spec,book.state(),s->api.order(s,player,false));
+    }
+    private void hold() {
+        internal=true;
+        try { bot.brain.accept(Order.stay(bot.blockPosition())); }
+        finally { internal=false; }
     }
     public void proposed(JsonObject spec,ServerPlayer player,String goalText) {
+        // Ordinary live messages remain limited to the original short order language.
         try {
-            String error=validate(spec,player);
-            if(error!=null) { rejected(error); return; }
+            if(spec.has("functions") || spec.has("on_damage") || spec.has("on_failure") || spec.getAsJsonArray("steps").size()>12)
+                throw new IllegalArgumentException();
+            for(var step:spec.getAsJsonArray("steps"))
+                if(!Set.of("goto","craft","gather","deposit","withdraw").contains(step.getAsJsonObject().get("action").getAsString()))
+                    throw new IllegalArgumentException();
+        } catch(RuntimeException invalid) { rejected("Use skill develop for advanced behavior."); return; }
+        runProgram(spec,player,goalText,false);
+    }
+    public void experiment(JsonObject spec,ServerPlayer player) {
+        if(bot.serverLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)
+            runProgram(spec,player,"sandbox",false);
+    }
+    private void runProgram(JsonObject spec,ServerPlayer player,String goalText,boolean verified) {
+        try {
+            if(!bot.record.owner.equals(player.getUUID()) || !bot.record.llmMode || bot.record.team!=null) {
+                rejected("Not available for a behavior."); return;
+            }
+            var nextApi=new Primitives(bot);
+            var next=compile(spec,player,nextApi,bot.record.skills);
             if(repairing) {
                 if(!plan.get("goal").equals(spec.get("goal")) || !plan.get("skill").equals(spec.get("skill"))
-                    || plan.get("steps").equals(spec.get("steps"))) {
+                    || plan.equals(spec)) {
                     rejected("Revision must change steps and preserve goal and skill."); return;
                 }
             } else {
                 cancel();
+                replay=verified;
                 original=goalText;
                 dimension=world();
                 owner=player.getUUID();
@@ -93,6 +112,10 @@ public final class Behavior {
                 required=initial+amount(spec.getAsJsonObject("goal"));
             }
             repairing=false;
+            program=next;
+            api=nextApi;
+            root=null;
+            sleeping=false;
             plan=spec.deepCopy();
             index=0; started=bot.tickCount; health=bot.getHealth(); damage=0; fuel=coal();
             say("Trying "+plan.get("skill").getAsString());
@@ -109,9 +132,25 @@ public final class Behavior {
         say(why);
     }
     private void advance(ServerPlayer player) {
-        var steps=plan.getAsJsonArray("steps");
-        while(index<steps.size()) {
-            var step=steps.get(index++).getAsJsonObject();
+        try { dispatch(player); }
+        catch(RuntimeException e) { fail(String.valueOf(e.getMessage())); }
+    }
+    private void fail(String report) {
+        if(program!=null && program.event("on_failure")) { root=null; sleeping=true; hold(); }
+        else end(false,report);
+    }
+    private void dispatch(ServerPlayer player) {
+        sleeping=false;
+        root=null;
+        while(true) {
+            var step=program.next(bot.tickCount,api::read);
+            index=program.executed();
+            if(step==null) {
+                if(program.finished(bot.tickCount)) break;
+                sleeping=true;
+                hold();
+                return;
+            }
             if(step.has("unless_have")) {
                 var condition=step.getAsJsonObject("unless_have");
                 if(stock(condition)>=amount(condition)) continue;
@@ -123,9 +162,8 @@ public final class Behavior {
                 step=step.deepCopy();
                 step.addProperty("count",Math.min(left,amount(step)));
             }
-            var result=OrderReader.read(step,bot,player);
-            if(result.error()!=null) { end(false,result.error()); return; }
-            root=result.order();
+            root=api.order(step,player,true);
+            if(root==null) { sleeping=true; hold(); return; }
             bot.brain.accept(root);
             return;
         }
@@ -137,7 +175,7 @@ public final class Behavior {
         var player=BotManager.get().onlineOwner(bot.record);
         if(!allowed(player)) { stop(); return true; }
         if(failed || (order.type==Order.Type.WITHDRAW || order.type==Order.Type.DEPOSIT || order.type==Order.Type.GATHER)
-            && order.progress<order.count) end(false,report);
+            && order.progress<order.count) fail(report);
         else advance(player);
         return true;
     }
@@ -145,12 +183,15 @@ public final class Behavior {
         return player!=null && player.getUUID().equals(owner) && bot.record.llmMode && world().equals(dimension);
     }
     public void tick() {
+        development.tick();
         if(plan==null) return;
         if(!allowed(BotManager.get().onlineOwner(bot.record))) { stop(); return; }
-        damage+=Math.max(0,health-bot.getHealth()); health=bot.getHealth();
+        float lost=Math.max(0,health-bot.getHealth());
+        damage+=lost; health=bot.getHealth();
+        if(!repairing && lost>0 && program.event("on_damage")) { root=null; sleeping=true; hold(); }
         if(bot.tickCount-started>12000) {
             if(repairing) stop(); else end(false,"Timed out");
-        }
+        } else if(sleeping && !repairing) advance(BotManager.get().onlineOwner(bot.record));
     }
     public void stop() {
         boolean running=plan!=null;
@@ -170,10 +211,30 @@ public final class Behavior {
         event.addProperty("coalDelta",spent);
         event.addProperty("at",world()+" "+bot.blockPosition().toShortString());
         event.addProperty("report",why.substring(0,Math.min(why.length(),180)));
-        bot.record.skills.record(plan,event,ok,ticks+damage*100+spent*20);
-        root=null;
-        bot.brain.accept(Order.stay(bot.blockPosition()));
+        var book=bot.record.skills;
+        String name=plan.get("skill").getAsString();
+        var incumbent=book.get(name);
+        double cost=ticks+damage*100+spent*20;
+        boolean degraded=incumbent!=null && cost>Math.max(40,incumbent.get("average").getAsDouble()*2);
+        if(ok) book.commit(program.writes());
+        book.record(plan,event,ok,cost);
+        root=null; sleeping=false;
+        hold();
         say(event.toString());
+        if(replay && (!ok || degraded)) {
+            // Never run a speculative replacement in the live world after a verified skill fails.
+            String reason="Repair the failed or slow version "+plan+" based on "+event;
+            var target=plan.getAsJsonObject("goal");
+            String args=target.get("item").getAsString()+" "+amount(target)+" "+reason;
+            var player=BotManager.get().onlineOwner(bot.record);
+            cancel();
+            if(book.auto() && player!=null && LlmService.active()) {
+                boolean improve=book.get(name)!=null;
+                String text=improve?reason:args;
+                say(development.start(player,name,text.substring(0,Math.min(text.length(),600)),improve,false));
+            }
+            return;
+        }
         if(!ok && revisions++<2 && LlmService.active()) {
             repairing=true; started=bot.tickCount;
             var player=BotManager.get().onlineOwner(bot.record);
@@ -188,6 +249,11 @@ public final class Behavior {
         String[] args=text.trim().split(" +",3);
         var book=bot.record.skills;
         if(args[0].equals("stop")) { stop(); return "Behavior stopped."; }
+        if(args[0].equals("status")) return development.status();
+        if(args[0].equals("inspect") && args.length>1) {
+            try { return new Primitives(bot).describe(args[1]); }
+            catch(RuntimeException e) { return "Unknown item or unavailable metadata."; }
+        }
         if(args[0].equals("list")) return book.list();
         if(args[0].equals("last")) return book.last();
         if(args.length<2) return "Use list, last, run, rollback, share, remember or stop.";
@@ -196,6 +262,15 @@ public final class Behavior {
         if(args[0].equals("remember") && args.length==3) { book.remember(key,args[2]); return "Saved note."; }
         if(args[0].equals("rollback")) return book.rollback(key)?"Restored previous behavior.":"No previous version.";
         if(!bot.record.llmMode) return "Enable LLM mode first.";
+        if(args[0].equals("auto") && Set.of("on","off").contains(key)) {
+            book.auto(key.equals("on"));
+            return "Automatic isolated repair "+key;
+        }
+        if(args[0].equals("show") && book.get(key)!=null) return book.get(key).toString();
+        if(args[0].equals("develop") || args[0].equals("improve") || args[0].equals("extend")) {
+            if(!idle() || !bot.brain.availableForTeam()) return "Finish the active task first.";
+            return development.start(player,key,args.length==3?args[2]:"",args[0].equals("improve"),args[0].equals("extend"));
+        }
         if(args[0].equals("share") && args.length==3) {
             var other=BotManager.get().byName(args[2]);
             if(other==null || !other.owner.equals(bot.record.owner) || other==bot.record) return "Choose another bot you own.";
@@ -207,7 +282,7 @@ public final class Behavior {
             var saved=book.get(key);
             if(!world().equals(saved.get("dimension").getAsString())) return "Wrong dimension.";
             stop();
-            proposed(saved.getAsJsonObject("plan"),player,"Run "+key);
+            runProgram(saved.getAsJsonObject("plan"),player,"Run "+key,true);
             return "Checked "+key;
         }
         return "Unknown command or unverified behavior.";

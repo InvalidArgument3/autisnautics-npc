@@ -1,4 +1,5 @@
 """Private loopback adapter for trusted local NPC orders using ChatGPT-authenticated Codex."""
+import sys
 import hmac
 import json
 import os
@@ -11,6 +12,7 @@ MODEL = "gpt-6.3-astra"
 HOME = Path.home()
 CODEX = HOME / ".local/bin/codex"
 ENV = {"HOME": str(HOME), "PATH": f"{HOME}/.local/bin:/usr/bin:/bin"}
+LAB = threading.BoundedSemaphore(1)
 SLOTS = threading.BoundedSemaphore(2)
 ACTIONS = {"follow","stay","come","none","goto","guard","attack","gather","craft","deposit",
            "withdraw","say","plan","reuse"}
@@ -69,17 +71,26 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        if self.path != "/v1/chat/completions" or self.headers.get("Host") != "127.0.0.1:19128":
+        if self.path not in ("/v1/chat/completions","/trial","/extension") or self.headers.get("Host") != "127.0.0.1:19128":
             return self.send_error(404)
         if not hmac.compare_digest(self.headers.get("Authorization","").encode(), self.server.auth):
             return self.send_error(403)
-        if not SLOTS.acquire(False):
+        gate=LAB if self.path=="/trial" else SLOTS
+        if not gate.acquire(False):
             return self.send_error(429)
         try:
             length = int(self.headers.get("Content-Length","0"))
             if not 0 < length <= 65536:
                 return self.send_error(413)
-            response = json.dumps(infer(json.loads(self.rfile.read(length)))).encode()
+            data=json.loads(self.rfile.read(length))
+            if self.path=="/trial":
+                from integration_lab import trial
+                response=json.dumps(trial(data)).encode()
+            elif self.path=="/extension":
+                from extension_runner import expand
+                response=json.dumps(expand(data,Path(__file__).resolve().parent/"extensions")).encode()
+            else:
+                response=json.dumps(infer(data)).encode()
             self.send_response(200)
             self.send_header("Content-Type","application/json")
             self.send_header("Content-Length",str(len(response)))
@@ -92,10 +103,11 @@ class Handler(BaseHTTPRequestHandler):
             print("Codex unavailable:",type(exc).__name__,flush=True)
             self.send_error(424)
         finally:
-            SLOTS.release()
+            gate.release()
 
 
 if __name__ == "__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
     key = Path(os.environ["NPC_BRIDGE_KEY_FILE"]).read_bytes().strip()
     if len(key)!=64:
         raise SystemExit("Invalid bridge secret")

@@ -494,4 +494,150 @@ public final class LlmAskTests {
             cleanup(h,a,owner);
         });
     }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1300,batch="nocreds_one")
+    public static void candidateOne(GameTestHelper h) throws Exception { candidate(h,"TrialOne"); }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1300,batch="nocreds_two")
+    public static void candidateTwo(GameTestHelper h) throws Exception { candidate(h,"TrialTwo"); }
+
+    private static void candidate(GameTestHelper h,String name) throws Exception {
+        var file=java.nio.file.Path.of("npc-trial.json");
+        if(!java.nio.file.Files.isRegularFile(file)) { h.succeed(); return; }
+        h.assertTrue(System.getenv("NPC_BRIDGE_KEY_FILE")==null && System.getenv("NPC_LLM_KEY")==null &&
+            !java.nio.file.Files.exists(java.nio.file.Path.of("/home/wyseman")),"unexpected host access");
+        LlmService.stop();
+        var input=answer(java.nio.file.Files.readString(file));
+        var owner=player(h);
+        var b=bot(h,owner,name);
+        b.record.llmMode=true;
+        b.getInventory().clearContent();
+        for(var entry:input.getAsJsonObject("stock").entrySet()) {
+            var item=net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(
+                net.minecraft.resources.ResourceLocation.parse(entry.getKey())).orElseThrow();
+            int n=entry.getValue().getAsInt();
+            h.assertTrue(n>0 && n<=2304,"invalid fixture");
+            while(n>0) {
+                var stack=new ItemStack(item,Math.min(n,item.getDefaultInstance().getMaxStackSize()));
+                n-=stack.getCount();
+                h.assertTrue(b.getInventory().add(stack) && stack.isEmpty(),"fixture overflow");
+            }
+        }
+        input.getAsJsonObject("state").entrySet().forEach(e->b.record.skills.load("state/"+e.getKey(),e.getValue().toString()));
+        h.setBlock(10,1,4,Blocks.CRAFTING_TABLE);
+        h.setBlock(10,1,5,Blocks.BARREL);
+        h.setBlock(10,1,6,Blocks.FURNACE);
+        b.brain.behavior.experiment(input.getAsJsonObject("plan"),owner);
+        long start=h.getLevel().getGameTime();
+        h.onEachTick(()->{
+            if(!b.brain.behavior.idle() && h.getLevel().getGameTime()-start<1100) return;
+            var result=new JsonObject();
+            String last=b.record.skills.last();
+            if(last.startsWith("{")) {
+                var event=answer(last);
+                result.add("ok",event.get("success"));
+                result.add("cost",event.get("cost"));
+                result.add("step",event.get("step"));
+                result.add("net",event.get("netGain"));
+                result.add("report",event.get("report"));
+            } else {
+                result.addProperty("ok",false);
+                result.addProperty("cost",1100);
+                result.addProperty("report","Rejected or timeout: "+b.brain.debugAction().substring(0,Math.min(120,b.brain.debugAction().length())));
+            }
+            System.out.println("NPC_TRIAL "+result);
+            cleanup(h,b,owner);
+            h.succeed();
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=600000,batch="npc_develop")
+    public static void runtimeDevelopment(GameTestHelper h) {
+        if(!"true".equals(System.getenv("NPC_DEVELOP_TEST"))) { h.succeed(); return; }
+        var owner=player(h);
+        var b=bot(h,owner,"Inventor");
+        b.record.llmMode=true;
+        b.getInventory().add(new ItemStack(Items.OAK_PLANKS,4));
+        var client=astraClient();
+        LlmService.installClient(q->client.ask(q).thenApply(result->{
+            System.out.println("NPC_DEVELOP_CANDIDATE "+result);
+            return result;
+        }));
+        var behavior=b.brain.behavior;
+        String msg=behavior.command(owner,"develop table minecraft:crafting_table 1 require=sense,if Use a sense stock of minecraft:oak_planks into variable wood, then if wood ge 4 craft one minecraft:crafting_table.");
+        h.assertTrue(msg.startsWith("Designing"),msg);
+        h.startSequence().thenWaitUntil(()->h.assertTrue(behavior.idle(),behavior.status()))
+            .thenExecute(()->{
+                System.out.println("NPC_DEVELOP_STATUS "+behavior.status());
+                h.assertTrue(b.record.skills.get("table")!=null && b.record.skills.get("table").get("wins").getAsInt()==2,behavior.status());
+                var steps=b.record.skills.get("table").getAsJsonObject("plan").getAsJsonArray("steps").toString();
+                h.assertTrue(steps.contains("\"sense\"") && steps.contains("\"if\""),"required sensor and branch missing");
+                h.assertTrue(b.getInventory().countItem(Items.OAK_PLANKS)==4 && b.getInventory().countItem(Items.CRAFTING_TABLE)==0,"trial touched live stock");
+                LlmService.installClient(null);
+                behavior.command(owner,"run table");
+            }).thenWaitUntil(()->h.assertTrue(b.getInventory().countItem(Items.CRAFTING_TABLE)==1 && behavior.idle(),behavior.status()))
+            .thenExecute(()->{
+                System.out.println("NPC_DEVELOP_REPLAY earned one table after promotion");
+                cleanup(h,b,owner);
+            }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=600,batch="npc_program_recovery")
+    public static void programRecovery(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Recovery");
+        b.record.llmMode=true;
+        b.getInventory().add(new ItemStack(Items.OAK_PLANKS,4));
+        h.setBlock(10,1,4,Blocks.BARREL);
+        var plan=answer("""
+            {"action":"plan","skill":"react","goal":{"item":"minecraft:crafting_table","count":1},
+             "steps":[{"action":"parallel","lanes":[[{"action":"wait","ticks":6}],
+             [{"action":"sense","source":"slots","dx":2,"dy":0,"dz":0,"var":"capacity"}]]},
+             {"action":"check","var":"capacity","op":"gt","value":0},{"action":"store","var":"capacity"},
+             {"action":"check","var":"missing","op":"eq","value":1}],
+             "on_failure":[{"action":"craft","item":"minecraft:crafting_table","count":1}]}
+            """);
+        b.brain.behavior.experiment(plan,owner);
+        h.succeedWhen(()->{
+            h.assertTrue(b.getInventory().countItem(Items.CRAFTING_TABLE)==1 && b.brain.behavior.idle(),b.record.skills.last());
+            var saved=dev.autisnautics.npc.bot.BotRecord.load(b.record.save());
+            h.assertTrue(saved.skills.state().getOrDefault("capacity",0)==27,"sensor state not persisted");
+            cleanup(h,b,owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=500,batch="npc_monitor")
+    public static void monitorRollback(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Monitor");
+        b.record.llmMode=true;
+        var behavior=b.brain.behavior;
+        var old=makePlan(b,false);
+        var broken=answer("""
+            {"action":"plan","skill":"table","goal":{"item":"minecraft:crafting_table","count":1},
+            "steps":[{"action":"check","var":"absent","op":"gt","value":1}]}
+            """);
+        broken.add("goal",old.get("goal").deepCopy());
+        var book=b.record.skills;
+        for(var spec:java.util.List.of(old,old,broken,broken)) {
+            var event=new JsonObject();
+            event.addProperty("at",b.level().dimension().location().toString()+" fixture");
+            book.record(spec,event,true,spec==old?50:10);
+        }
+        h.assertTrue(book.get("table").get("version").getAsInt()==2,"no second version");
+        var pending=new CompletableFuture<JsonObject>();
+        var calls=new AtomicInteger();
+        LlmService.installClient(q->{calls.incrementAndGet(); return pending;});
+        if(!LlmService.bridgeKey().isEmpty()) behavior.command(owner,"auto on");
+        behavior.command(owner,"run table");
+        h.assertTrue(book.get("table").get("plan").equals(old),"previous version lost");
+        if(!LlmService.bridgeKey().isEmpty()) h.assertTrue(calls.get()==1,"no repair request");
+        behavior.command(owner,"stop");
+        pending.complete(broken);
+        h.runAfterDelay(8,()->{
+            h.assertTrue(behavior.idle() && book.get("table").get("plan").equals(old),"late result installed");
+            cleanup(h,b,owner);
+            h.succeed();
+        });
+    }
 }

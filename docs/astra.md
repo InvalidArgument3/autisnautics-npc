@@ -4,19 +4,13 @@ This Linux setup is for a trusted private game. It uses [non-interactive Codex](
 
 ## Installation for Prism Flatpak
 
-Install the matching mod jar. The supplied user service expects Codex at `~/.local/bin/codex`, Python 3 and a Linux user systemd session. Run from the repo root.
+Install the matching mod jar and stage a trusted full-pack checkout with a warm offline Gradle cache. The user service expects Codex at `~/.local/bin/codex`, Java 21, Python 3, Bubblewrap, OpenSSL, prlimit and a Linux user systemd session. Point `JAVA_HOME` and `GRADLE_USER_HOME` at the JDK and warmed cache. Run from the repository root.
 
 ```sh
-set -eu
-umask 077
-keys="$HOME/.var/app/org.prismlauncher.PrismLauncher/config/autisnautics_npc"
-mkdir -p "$keys" ~/.local/share/npc-astra/empty ~/.config/systemd/user
-test -e "$keys/astra-bridge.key" || openssl rand -hex 32 > "$keys/astra-bridge.key"
-install -m600 tools/npc_astra.py ~/.local/share/npc-astra/
-install -m600 tools/npc-astra.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now npc-astra.service
+bash tools/install_behavior_service.sh
 ```
+
+This installs the bridge, a source snapshot for the isolated worker and an example extension. The staged modpack and cache must remain available. Repeat after changing code, once current experiments finish. See [runtime development](runtime-development.md).
 
 Set these entries in the instance's `config/autisnautics_npc-server.toml` before starting the world.
 

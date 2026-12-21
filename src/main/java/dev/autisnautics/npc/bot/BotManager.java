@@ -700,6 +700,7 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if (r.entity!=null && !r.entity.brain.behavior.idle()) return true;
         if (r.team != null && !r.team.finished()) return true;
         if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
         return switch (r.order.type) {
