@@ -361,6 +361,7 @@ public final class BotManager {
             r.dimension = bot.level().dimension();
             r.lastPos = bot.blockPosition();
         }
+        bot.brain.suspendTeam();
         r.entity = null;
         r.sleeping = true;
         if (server.getPlayerList().getPlayer(bot.getUUID()) == bot) {
@@ -377,6 +378,7 @@ public final class BotManager {
         BotPlayer old = r.entity;
         if (old != null) {
             areas.release(r);
+            old.brain.suspendTeam();
             paths.cancel(old);
             r.entity = null;
             if (server.getPlayerList().getPlayer(r.id) == old) server.getPlayerList().remove(old);
@@ -458,10 +460,70 @@ public final class BotManager {
                 }
         Request request = new Request(bot.record.id, asker.getUUID(), bot.record.name,
             bot.record.order.describe().getString()+" | "+bot.record.skills.context(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
-            inventory, List.copyOf(nearby), List.copyOf(recent));
+            inventory, List.copyOf(nearby), List.copyOf(recent), List.of());
         bot.brain.behavior.sent(request);
         LlmService.ask(request);
         return AskResult.ASKED;
+    }
+
+    /** Capture the exact selection. Only one provider request is made for the whole team. */
+    public boolean askTeam(List<BotRecord> members, ServerPlayer owner, String text) {
+        if (!LlmService.active() || members.isEmpty() || members.size()>8 ||
+            members.stream().map(r -> r.id).distinct().count()!=members.size()) return false;
+        for (var r : members) {
+            if (!owner.getUUID().equals(r.owner) || !r.llmMode || r.entity==null ||
+                    !r.entity.isAlive() || !r.entity.brain.availableForTeam()) return false;
+        }
+        var lead=members.getFirst().entity;
+        var request=new Request(lead.record.id, owner.getUUID(), lead.record.name,
+                lead.record.order.describe().getString(), lead.getX(), lead.getY(), lead.getZ(),
+                lead.getHealth(), java.util.Map.of(), List.of(), List.of(text),
+                members.stream().map(r -> r.id).toList());
+        for (var r : members) r.entity.brain.behavior.sent(request);
+        LlmService.ask(request);
+        return true;
+    }
+
+    private void applyTeam(LlmService.Result result) {
+        var request=result.request();
+        var owner=server.getPlayerList().getPlayer(request.askerId());
+        var members=new ArrayList<BotPlayer>();
+        // Consume every matching ticket even if another worker left or got a newer order.
+        for (var id : request.workers()) {
+            var record=registry.get(id);
+            if (record==null || record.entity==null) continue;
+            var worker=record.entity;
+            if (worker.brain.behavior.receive(request) && worker.isAlive() && worker.brain.availableForTeam())
+                members.add(worker);
+        }
+        if (owner==null) return;
+        if (members.size()!=request.workers().size()) {
+            owner.sendSystemMessage(Component.literal("Team changed while waiting. No work started."));
+            return;
+        }
+        var spec=result.answer();
+        try {
+            if (result.error()!=null || spec==null || !"teamacquire".equals(spec.get("action").getAsString()))
+                throw new IllegalArgumentException();
+            var id=net.minecraft.resources.ResourceLocation.parse(spec.get("item").getAsString());
+            var item=net.minecraft.core.registries.BuiltInRegistries.ITEM.getOptional(id).orElseThrow();
+            if (item==net.minecraft.world.item.Items.AIR) throw new IllegalArgumentException();
+            int count=teamNumber(spec,"count",2304);
+            int batch=spec.has("batch") ? teamNumber(spec,"batch",32) : 8;
+            var goal=new dev.autisnautics.npc.ai.TeamGoal(id.toString(),count,members.size(),key -> batch);
+            for (int i=0;i<members.size();i++) members.get(i).brain.joinTeam(goal,i);
+            owner.sendSystemMessage(Component.literal("Team acquiring "+count+" "+id+" across "+members.size()+" workers."));
+        } catch (RuntimeException invalid) {
+            owner.sendSystemMessage(Component.literal("No valid team target. Use /npc teamacquire for an exact item and count."));
+        }
+    }
+
+    private static int teamNumber(com.google.gson.JsonObject spec, String key, int max) {
+        var n=spec.getAsJsonPrimitive(key);
+        if (!n.isNumber()) throw new IllegalArgumentException();
+        int value=n.getAsBigDecimal().intValueExact();
+        if (value<1 || value>max) throw new IllegalArgumentException();
+        return value;
     }
 
     /** Chat starting with {@code @<bot name>}: the bot in llm mode hears its owner; the chat itself is never cancelled. */
@@ -481,6 +543,7 @@ public final class BotManager {
 
     /** Applies one finished llm question: the checked order, said first, then done. A vanished bot or owner is no harm. */
     private void applyLlmResult(LlmService.Result result) {
+        if (!result.request().workers().isEmpty()) { applyTeam(result); return; }
         BotRecord r = registry.get(result.request().botId());
         if (r == null || r.entity == null || !r.entity.isAlive()) return;
         BotPlayer bot = r.entity;
@@ -559,6 +622,7 @@ public final class BotManager {
                 }
                 if (bot.isRemoved()) { // changed dimension or removed by something else
                     if (server.getPlayerList().getPlayer(r.id) != bot) {
+                        bot.brain.suspendTeam();
                         r.entity = null;
                         areas.release(r);
                     }
@@ -626,6 +690,7 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if (r.team != null && !r.team.finished()) return true;
         if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
         return switch (r.order.type) {
             // A resumed stay order still has to cross chunks to return from a delivery.
@@ -649,6 +714,7 @@ public final class BotManager {
             }
             return;
         }
+        r.team = null;
         r.order = order;
         r.formation = null;
         if (r.pendingSpawn || r.pendingRespawn || !ownerAllowsAwake(r)) return;

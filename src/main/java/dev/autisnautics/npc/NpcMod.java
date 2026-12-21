@@ -164,6 +164,7 @@ public final class NpcMod {
     }
 
     private static void gameTests(RegisterGameTestsEvent e) {
+        e.register(dev.autisnautics.npc.gametest.TeamGoalTests.class);
         if (Boolean.getBoolean("autisnautics_npc.equipmentAudit"))
             e.register(dev.autisnautics.npc.gametest.EquipmentAudit.class);
         e.register(NpcGameTests.class);

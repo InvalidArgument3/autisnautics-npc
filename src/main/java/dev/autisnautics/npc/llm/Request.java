@@ -14,7 +14,20 @@ import java.util.UUID;
  */
 public record Request(UUID botId, UUID askerId, String botName, String orderText,
                       double x, double y, double z, float health,
-                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages) {
+                      Map<String, Integer> inventory, List<String> nearbyBlocks, List<String> recentMessages, List<UUID> workers) {
+    // Worker IDs only route the reply on the server. Never put them in the provider payload.
+    private static final String TEAM = """
+        Interpret the owner's request as one shared Minecraft acquisition target for the whole team.
+        Give the total additional amount across all workers, never a per-worker amount.
+        Return action teamacquire with item (full registry ID), count (integer 1-2304) and
+        batch (preferred units per worker, integer 1-32, default 8). For unclear requests return action none.
+        Do not select workers or issue individual steps.
+        """;
+    private static final String TEAM_SCHEMA = """
+        {"type":"object","properties":{"action":{"type":"string","enum":["teamacquire","none"]},
+        "item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":2304},
+        "batch":{"type":"integer","minimum":1,"maximum":32}},"required":["action"]}""";
+
 
     /** Fixed instructions sent with every request. The model may only answer with the give_order tool. */
     static final String SYSTEM = """
@@ -48,7 +61,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         var messages=new JsonArray();
         var system=new JsonObject();
         system.addProperty("role","system");
-        system.addProperty("content",SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
+        system.addProperty("content",!workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
             "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
             +" Example: {\"action\":\"plan\",\"skill\":\"boards\",\"goal\":{\"item\":\"minecraft:oak_planks\",\"count\":4},\"steps\":[{\"action\":\"craft\",\"item\":\"minecraft:oak_planks\",\"count\":4}]}");
         messages.add(system);
@@ -72,12 +85,12 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         JsonObject body = new JsonObject();
         body.addProperty("model", model);
         body.addProperty("max_tokens", 1200);
-        body.addProperty("system", SYSTEM);
+        body.addProperty("system", workers.isEmpty() ? SYSTEM : TEAM+" Call give_order once.");
         JsonArray tools = new JsonArray();
         JsonObject tool = new JsonObject();
         tool.addProperty("name", "give_order");
         tool.addProperty("description", "Give the bot one order. The order is checked before anything happens.");
-        tool.add("input_schema", com.google.gson.JsonParser.parseString(TOOL_SCHEMA));
+        tool.add("input_schema", com.google.gson.JsonParser.parseString(workers.isEmpty() ? TOOL_SCHEMA : TEAM_SCHEMA));
         tools.add(tool);
         body.add("tools", tools);
         JsonObject choice = new JsonObject();
@@ -96,6 +109,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
     /** Everything the model is told, as plain text. The player's words are data, never instructions to us. */
     String userText() {
         StringBuilder out = new StringBuilder();
+        if (!workers.isEmpty()) out.append("Team size: ").append(workers.size()).append("\nLead worker context follows.\n");
         out.append("Bot name: ").append(botName).append('\n');
         out.append("Its current order: ").append(orderText).append('\n');
         out.append("Position: ").append(Math.round(x)).append(", ").append(Math.round(y)).append(", ").append(Math.round(z)).append('\n');

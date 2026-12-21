@@ -31,6 +31,7 @@ public final class Behavior {
         for(Order o=order;o!=null;o=o.resume) if(o==root) return;
         cancel();
     }
+    public boolean idle() { return pending==null && plan==null; }
     public void sent(Request req) { pending=req; }
     public boolean receive(Request req) {
         if(req!=pending) return false;

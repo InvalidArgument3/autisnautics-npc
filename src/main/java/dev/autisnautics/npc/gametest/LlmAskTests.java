@@ -317,4 +317,100 @@ public final class LlmAskTests {
             cleanup(h,b,owner);
         });
     }
+
+    private static BotPlayer worker(GameTestHelper h, ServerPlayer owner, String name) {
+        var b=bot(h,owner,name);
+        b.record.group=1;
+        b.record.llmMode=true;
+        b.brain.accept(Order.stay(b.blockPosition()));
+        b.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS,16));
+        return b;
+    }
+
+    private static int sticks(BotPlayer b) {
+        return b.getInventory().countItem(net.minecraft.world.item.Items.STICK);
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=3000,batch="npc_team_ember")
+    public static void emberTeam(GameTestHelper h) {
+        var owner=player(h);
+        var a=worker(h,owner,"AmberA");
+        var b=worker(h,owner,"AmberB");
+        a.getInventory().add(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STICK,3));
+        var calls=new AtomicInteger();
+        var fake=new Fake();
+        fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":16,\"batch\":8}");
+        boolean live="true".equals(System.getenv("NPC_EMBER_TEST"));
+        LlmClient client=live ? new dev.autisnautics.npc.llm.AnthropicClient(LlmService.OPENROUTER,
+            LlmService.EMBER,LlmService.openRouterKey(),new dev.autisnautics.npc.llm.LlmBudget(16000,6,4)) : fake;
+        LlmService.installClient(q->{
+            calls.incrementAndGet();
+            return client.ask(q).thenApply(result->{
+                System.out.println("NPC_TEAM_PLAN live="+live+" "+result);
+                return result;
+            });
+        });
+        owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack().withPermission(0),
+            "npc teamask g1 \"Make 16 sticks altogether in batches of 8 sticks.\"");
+        h.assertTrue(calls.get()==1,"team command did not request one plan");
+        h.succeedWhen(()->{
+            h.assertTrue(a.record.team==null && b.record.team==null && sticks(a)==11 && sticks(b)==8,
+                "inventory "+sticks(a)+"/"+sticks(b));
+            h.assertTrue(calls.get()==1,"unexpected inference");
+            System.out.println("NPC_TEAM_RESULT net="+(sticks(a)+sticks(b)-3)+" requests="+calls.get());
+            NpcGameTests.done(b);
+            cleanup(h,a,owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=900,batch="npc_team_interrupt")
+    public static void teamInterrupt(GameTestHelper h) {
+        var owner=player(h);
+        var a=worker(h,owner,"InterruptA");
+        var b=worker(h,owner,"InterruptB");
+        var fake=new Fake();
+        LlmService.installClient(fake);
+        owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack().withPermission(0),
+            "npc teamacquire g1 minecraft:stick 16");
+        var goal=a.record.team;
+        h.assertTrue(goal!=null && goal==b.record.team,"missing goal");
+        a.brain.tick(1);
+        b.brain.tick(1);
+        h.assertTrue(a.record.order.count==8 && b.record.order.count==8,"expected two reservations");
+        a.brain.accept(Order.stay(a.blockPosition()));
+        h.succeedWhen(()->{
+            h.assertTrue(goal.remaining()==0 && b.record.team==null && sticks(b)==16 && sticks(a)==0,
+                "remaining "+goal.remaining()+" actual "+sticks(b));
+            h.assertTrue(fake.calls.get()==0,"team retried with a model");
+            System.out.println("NPC_INTERRUPT_RESULT net="+sticks(b)+" requests="+fake.calls.get());
+            NpcGameTests.done(b);
+            cleanup(h,a,owner);
+        });
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=400,batch="npc_team_reject")
+    public static void teamReject(GameTestHelper h) {
+        var owner=player(h);
+        var a=worker(h,owner,"RejectA");
+        var b=worker(h,owner,"RejectB");
+        var members=java.util.List.of(a.record,b.record);
+        var fake=new Fake();
+        LlmService.installClient(fake);
+        fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":16}");
+        h.assertTrue(BotManager.get().askTeam(members,owner,"make sticks"),"not submitted");
+        b.brain.accept(Order.stay(b.blockPosition()));
+        h.runAfterDelay(6,()->{
+            h.assertTrue(a.record.team==null && b.record.team==null,"stale team started");
+            fake.answer=answer("{\"action\":\"teamacquire\",\"item\":\"minecraft:stick\",\"count\":2.5}");
+            h.assertTrue(BotManager.get().askTeam(members,owner,"make sticks"),"pending ticket stuck");
+        });
+        h.runAfterDelay(12,()->{
+            h.assertTrue(a.brain.availableForTeam() && b.brain.availableForTeam() && sticks(a)+sticks(b)==0,"invalid team started");
+            b.record.llmMode=false;
+            h.assertTrue(!BotManager.get().askTeam(members,owner,"more") && fake.calls.get()==2,"mode ignored");
+            NpcGameTests.done(b);
+            cleanup(h,a,owner);
+            h.succeed();
+        });
+    }
 }

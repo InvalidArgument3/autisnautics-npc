@@ -32,4 +32,6 @@ The [staff and gathering build](fullpack-issues.sha256) passed 132 unit tests an
 
 The [autonomous trainer build](fullpack-autonomous.sha256) passed 132 unit tests and [56 headless checks](fullpack-autonomous.md) covering autonomous training, trading, evolution, EVs, ability items, team optimization, mounts, travel and other NPC regressions.
 
-The [installed build](fullpack-jar.sha256) passed 135 unit tests and [17 headless checks](fullpack-adaptive.md) including an OpenRouter Muse Ember 1.1 plan executed by a bot.
+The [adaptive build](fullpack-adaptive.sha256) passed 135 unit tests and [17 headless checks](fullpack-adaptive.md) including an OpenRouter Muse Ember 1.1 plan executed by a bot.
+
+The [installed build](fullpack-jar.sha256) passed 141 unit tests and [21 headless checks](fullpack-teams.md) including shared targets from Muse Ember 1.1, worker interruption and registry checkpointing.
