@@ -55,8 +55,9 @@ public final class NpcConfig {
         IDLE_SLEEP_DISTANCE = b.comment("A bot with no work (stay, or follow with the owner far away) is saved and removed from the world",
                 "when no real player is within this many blocks, and comes back when one is. 0 disables.")
             .defineInRange("idleSleepDistance", 128, 0, 4096);
-        SLEEP_WHEN_OWNER_OFFLINE = b.comment("Offline owners' bots always sleep and hold no remote areas (retained for config compatibility).")
-            .define("sleepWhenOwnerOffline", true);
+        SLEEP_WHEN_OWNER_OFFLINE = b.comment("true: bots sleep (are saved and removed from the world) when their owner logs out.",
+                "false: bots stay online and continue their active tasks while their owner is offline.")
+            .define("sleepWhenOwnerOffline", false);
         RESPAWN_DELAY_TICKS = b.comment("Ticks after death before a bot respawns at its spawn point (bed, respawn anchor, or world spawn).").defineInRange("respawnDelayTicks", 100, 20, 72000);
         DROP_ITEMS_ON_DEATH = b.comment("true: a dying bot drops its items and experience like a player (the keepInventory gamerule still applies).",
                 "false: it keeps everything, including Curios and other accessory slots, and respawns with it.")
