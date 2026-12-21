@@ -735,6 +735,7 @@ public final class BotManager {
         if (owner == null) return;
         var whisper = ChatType.bind(ChatType.MSG_COMMAND_INCOMING, owner.registryAccess(), Component.literal(r.name));
         owner.sendSystemMessage(whisper.decorate(msg));
+        if (r.entity != null) dev.autisnautics.npc.voice.Dialogue.say(r.entity, owner, msg.getString());
     }
 
     /** Search the ring around the owner, up to three blocks away and one block up or down. */

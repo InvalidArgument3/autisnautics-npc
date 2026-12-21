@@ -116,6 +116,13 @@ public final class NpcCommands {
                     .then(Commands.argument("name", StringArgumentType.word())
                         .then(Commands.argument("pos", BlockPosArgument.blockPos())
                             .executes(NpcCommands::spawn)))))
+            .then(Commands.literal("speak").requires(s -> s.hasPermission(2)).then(botArg()
+                .then(Commands.argument("line", StringArgumentType.greedyString()).executes(c -> {
+                    BotRecord r = resolve(c, true).getFirst();
+                    if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
+                    r.entity.brain.say(Component.literal(StringArgumentType.getString(c, "line")));
+                    return 1;
+                }))))
             .then(Commands.literal("list").executes(NpcCommands::list))
             .then(Commands.literal("guide").executes(NpcCommands::guide))
             .then(Commands.literal("group").then(botArg()
