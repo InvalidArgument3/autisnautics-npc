@@ -328,7 +328,7 @@ What is left is planned task by task in [handoff.md](handoff.md).
 - **Phase 3 — player tasks** (done): craft from the recipe graph with auto-gather, FTB Teams parties, Create contraptions, getting out of water, Curios/accessory slots, backpacks (pack mule), eat/heal management, chests (deposit/withdraw).
 - **Phase 4 — combat breadth** (done): Iron's Arms & Artifice guns (aim, reload), Iron's Spellbooks casting, Better Combat / Simply Swords combos; Warhost-style formations and army orders, selection groups.
 - **Phase 5 — building:** AW2 `.aws` template port, hut/house presets, "build shelter" order.
-- **Phase 6 — LLM mode:** natural-language → `Order` calls through an allow-listed task API, consult-on-failure, token budget and caching, per-bot mode switch.
+- **Phase 6 — LLM mode:** natural-language → `Order` calls through an allow-listed task API, consult-on-failure, token budget and caching, per-bot mode switch. See [Mineflayer reference](mineflayer-reference.md) for mapped lessons and limits.
 - **Phase 7 — stretch:** Radial command wheel UI, bot-to-bot trading.
 
 ### Mod integration test profile

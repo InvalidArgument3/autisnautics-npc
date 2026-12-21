@@ -27,7 +27,7 @@ Retain deterministic commander weighting and vehicle AI. Add an optional languag
 ## Related projects
 - Mindcraft CE: https://github.com/mindcraft-ce/mindcraft-ce
 - SecondBrain: https://modrinth.com/mod/secondbrain
-- Mineflayer: https://github.com/PrismarineJS/mineflayer
+- Mineflayer: https://github.com/PrismarineJS/mineflayer (lessons and limits: [mineflayer-reference.md](mineflayer-reference.md))
 - Voyager: https://github.com/MineDojo/Voyager
 - Generative Agents: https://arxiv.org/abs/2304.03442
 
