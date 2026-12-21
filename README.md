@@ -1,5 +1,7 @@
 # Autisnautics NPC
 
+[Optional spoken NPC dialogue](docs/npc-speech.md) uses a local sanoTTS service and Simple Voice Chat. Text whispers work without either one.
+
 AUtonomous Testing of Intelligent Systems
 
 With "nautics" derived from the Latin nauticus, meaning “relating to navigation.”

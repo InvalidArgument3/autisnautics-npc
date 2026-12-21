@@ -51,6 +51,10 @@ neoForge {
 repositories {
     mavenCentral()
     exclusiveContent {
+        forRepository { maven { url = 'https://maven.maxhenkel.de/repository/public' } }
+        filter { includeGroup 'de.maxhenkel.voicechat' }
+    }
+    exclusiveContent {
         forRepository { maven { name = 'ryanhcode'; url = 'https://maven.ryanhcode.dev/releases' } }
         filter { includeGroupAndSubgroups('dev.ryanhcode') }
     }
@@ -65,6 +69,7 @@ repositories {
 }
 
 dependencies {
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.27'
     // MIT, made to be bundled: ship lookups that answer "no ships" when Sable is not installed
     implementation "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${sable_companion_version}"
     jarJar "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:[${sable_companion_version},1.7)"
