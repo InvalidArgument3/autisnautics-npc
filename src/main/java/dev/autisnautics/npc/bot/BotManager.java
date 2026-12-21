@@ -364,6 +364,7 @@ public final class BotManager {
             r.dimension = bot.level().dimension();
             r.lastPos = bot.blockPosition();
         }
+        bot.brain.suspendTeam();
         r.entity = null;
         r.sleeping = true;
         if (server.getPlayerList().getPlayer(bot.getUUID()) == bot) {
@@ -380,6 +381,7 @@ public final class BotManager {
         BotPlayer old = r.entity;
         if (old != null) {
             areas.release(r);
+            old.brain.suspendTeam();
             paths.cancel(old);
             r.entity = null;
             if (server.getPlayerList().getPlayer(r.id) == old) server.getPlayerList().remove(old);
@@ -543,6 +545,7 @@ public final class BotManager {
                 }
                 if (bot.isRemoved()) { // changed dimension or removed by something else
                     if (server.getPlayerList().getPlayer(r.id) != bot) {
+                        bot.brain.suspendTeam();
                         r.entity = null;
                         areas.release(r);
                     }
@@ -610,6 +613,7 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if (r.team != null && !r.team.finished()) return true;
         if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
         return switch (r.order.type) {
             // A resumed stay order still has to cross chunks to return from a delivery.
@@ -633,6 +637,7 @@ public final class BotManager {
             }
             return;
         }
+        r.team = null;
         r.order = order;
         r.formation = null;
         if (r.pendingSpawn || r.pendingRespawn || !ownerAllowsAwake(r)) return;
