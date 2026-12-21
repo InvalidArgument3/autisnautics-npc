@@ -14,7 +14,7 @@ public final class SkillRegistry {
     private final Path path;
     private List<Skill> history = List.of();
 
-    SkillRegistry(String file) {
+    public SkillRegistry(String file) {
         path = file == null || file.isBlank() ? null : Path.of(file).toAbsolutePath();
         reload();
     }

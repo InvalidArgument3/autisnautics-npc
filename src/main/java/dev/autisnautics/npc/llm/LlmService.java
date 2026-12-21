@@ -45,8 +45,12 @@ public final class LlmService {
         }
         LlmBudget budget = new LlmBudget(NpcConfig.LLM_MAX_TOKENS_PER_DAY.get(),
             NpcConfig.LLM_MAX_REQUESTS_PER_MINUTE.get(), NpcConfig.LLM_PER_PLAYER_PER_MINUTE.get());
-        client = new AnthropicClient(NpcConfig.LLM_URL.get(), NpcConfig.LLM_MODEL.get(), key, budget);
-        LOG.info("[autisnautics_npc] llm on (model {})", NpcConfig.LLM_MODEL.get());
+        String url = NpcConfig.LLM_URL.get();
+        String model = NpcConfig.LLM_MODEL.get();
+        client = url.contains("/chat/completions")
+            ? new OpenAiChatClient(url, model, key, budget)
+            : new AnthropicClient(url, model, key, budget);
+        LOG.info("[autisnautics_npc] llm on (model {})", model);
         return true;
     }
 
