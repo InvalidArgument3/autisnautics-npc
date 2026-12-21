@@ -3,6 +3,7 @@ package dev.autisnautics.npc.llm;
 import com.google.gson.JsonObject;
 import dev.autisnautics.npc.NpcMod;
 import dev.autisnautics.npc.config.NpcConfig;
+import dev.autisnautics.npc.status.NpcStatusSync;
 import net.neoforged.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,6 +72,25 @@ public final class LlmService {
     /** Test seam: drive questions with a fake client instead of the network. */
     public static void installClient(@Nullable LlmClient fake) {
         client = fake;
+    }
+
+    /** Asks for a specific bot, marking it THINKING until completion, failure, or timeout. */
+    public static CompletableFuture<JsonObject> askForBot(java.util.UUID botId, int entityId, Request request) {
+        if (botId != null) {
+            NpcStatusSync.beginThinking(botId, entityId);
+        }
+        try {
+            CompletableFuture<JsonObject> f = ask(request);
+            if (botId != null) {
+                f.whenComplete((answer, err) -> NpcStatusSync.endThinking(botId));
+            }
+            return f;
+        } catch (RuntimeException e) {
+            if (botId != null) {
+                NpcStatusSync.endThinking(botId);
+            }
+            throw e;
+        }
     }
 
     /** Asks, and puts the outcome on the results queue whatever happens. Nothing runs on the calling thread. */

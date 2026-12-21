@@ -123,6 +123,7 @@ public final class NpcMod {
             });
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
+        NeoForge.EVENT_BUS.addListener(NpcMod::startTracking);
         Compat.init();
         LOG.info("[autisnautics_npc] loaded");
     }
@@ -150,6 +151,9 @@ public final class NpcMod {
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.DebugPayload.TYPE,
             dev.autisnautics.npc.network.DebugPayload.CODEC,
             (payload, ctx) -> dev.autisnautics.npc.client.DebugOverlay.accept(payload));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.BotStatusPayload.TYPE,
+            dev.autisnautics.npc.network.BotStatusPayload.CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() -> dev.autisnautics.npc.client.NpcNameTagOverlay.accept(payload)));
         e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.WheelPayload.TYPE,
             dev.autisnautics.npc.network.WheelPayload.STREAM_CODEC,
             (payload, ctx) -> ctx.enqueueWork(() -> {
@@ -209,6 +213,12 @@ public final class NpcMod {
         if (e.getEntity() instanceof BotPlayer bot) {
             e.setDisplayName(Component.literal("[NPC] ").withStyle(ChatFormatting.DARK_AQUA)
                 .append(Component.literal(bot.getGameProfile().getName()).withStyle(ChatFormatting.WHITE)));
+        }
+    }
+
+    private static void startTracking(PlayerEvent.StartTracking e) {
+        if (e.getEntity() instanceof ServerPlayer viewer && e.getTarget() instanceof BotPlayer bot) {
+            dev.autisnautics.npc.status.NpcStatusSync.syncTo(viewer, bot);
         }
     }
 

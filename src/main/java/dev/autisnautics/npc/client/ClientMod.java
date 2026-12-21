@@ -33,8 +33,11 @@ public final class ClientMod {
         modBus.addListener((RegisterMenuScreensEvent e) -> e.register(NpcMod.BOT_INVENTORY.get(), BotInventoryScreen::new));
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->
-            DebugOverlay.clear());
+        NeoForge.EVENT_BUS.addListener(NpcNameTagOverlay::render);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) -> {
+            DebugOverlay.clear();
+            NpcNameTagOverlay.clear();
+        });
     }
 
     public static void showRoster(dev.autisnautics.npc.network.Roster roster) {

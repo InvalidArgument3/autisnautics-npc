@@ -43,6 +43,13 @@ public final class Tier2Router {
     public static Outcome handle(LifeTrace trace, Map<LifeTrace.Label, Skill> templates,
                                  SkillRegistry registry, Predicate<Skill> gate,
                                  @Nullable Function<LifeTrace, String> tier2Invoker, double threshold) {
+        return handle(trace, templates, registry, gate, tier2Invoker, threshold, () -> {}, () -> {});
+    }
+
+    public static Outcome handle(LifeTrace trace, Map<LifeTrace.Label, Skill> templates,
+                                 SkillRegistry registry, Predicate<Skill> gate,
+                                 @Nullable Function<LifeTrace, String> tier2Invoker, double threshold,
+                                 Runnable onThinkingStart, Runnable onThinkingEnd) {
         LifeTrace.Choice choice = trace.retrieve(templates);
         if (choice.guard().safeToRun() && choice.score().confidence() >= threshold) {
             return new Outcome(Status.TIER1_MATCH, templates.get(choice.label()), null, null);
@@ -51,11 +58,14 @@ public final class Tier2Router {
             return new Outcome(Status.DISABLED, null, null, "tier2 disabled");
         }
         String raw;
+        onThinkingStart.run();
         try {
             raw = tier2Invoker.apply(trace);
         } catch (RuntimeException e) {
             LOG.warn("[autisnautics_npc] tier2 invocation failed: {}", e.getMessage());
             return new Outcome(Status.REJECTED, null, null, "invocation failed: " + e.getMessage());
+        } finally {
+            onThinkingEnd.run();
         }
         Tier2Proposal proposal;
         try {
