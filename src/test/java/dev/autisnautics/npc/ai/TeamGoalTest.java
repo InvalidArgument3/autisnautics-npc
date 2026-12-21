@@ -40,4 +40,37 @@ class TeamGoalTest {
         assertEquals(200, goal.remaining());
         assertEquals(0, goal.claim(1, 999));
     }
+
+    @Test void restartKeepsLearningAndReleasesOnlyUnfinishedWork() {
+        var team = new TeamGoal("minecraft:stick", 40, 2, null);
+        team.claim(0, 0);
+        team.result(0, false, 10, 2);
+        team.claim(1, 10);
+        var restored = TeamGoal.restore(team.checkpoint(new int[]{0, 3}));
+        assertEquals(35, restored.remaining());
+        assertEquals(38, team.remaining());
+        assertEquals(0, restored.claim(0, 209));
+        assertEquals(4, restored.claim(0, 210));
+        for (int i = 0; i < 5; i++) {
+            restored.claim(0, 210 + i * 200);
+            restored.result(0, false, 210 + i * 200);
+        }
+        assertTrue(restored.exhausted());
+    }
+
+    @Test void repeatedUnloadAndRestartCannotDoubleCredit() {
+        var team = new TeamGoal("minecraft:stick", 10, 2, null);
+        assertEquals(5, team.claim(0, 0));
+        assertEquals(5, team.claim(1, 0));
+        team.release(0, 2);
+        team.release(0, 2);
+        team.result(1, true, 1);
+        assertEquals(3, team.remaining());
+        assertEquals(2, team.claim(1, 2));
+        var restored = TeamGoal.restore(team.checkpoint(new int[]{2, 2}));
+        assertEquals(1, restored.remaining());
+        assertEquals(1, restored.claim(0, 3));
+        restored.result(0, true, 4);
+        assertTrue(restored.finished());
+    }
 }

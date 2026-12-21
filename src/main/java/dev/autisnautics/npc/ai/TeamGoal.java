@@ -30,6 +30,10 @@ public final class TeamGoal {
     }
 
     public void result(int slot, boolean success, long now) {
+        result(slot, success, now, 0);
+    }
+
+    void result(int slot, boolean success, long now, int produced) {
         int amount = claims[slot];
         if (amount == 0) return;
         reserved -= amount;
@@ -38,10 +42,45 @@ public final class TeamGoal {
             remaining -= amount;
             preferences[slot] = Math.min(32, preferences[slot] + 1);
         } else {
-            failures++;
+            remaining -= Math.clamp(produced, 0, amount);
+            failures = Math.min(6, failures + 1);
             retryAt[slot] = now + 200;
             preferences[slot] = Math.max(1, preferences[slot] / 2);
         }
+    }
+
+    /** Retire a claim without penalizing an unloaded worker. */
+    public void release(int slot, int produced) {
+        remaining -= Math.clamp(produced, 0, claims[slot]);
+        reserved -= claims[slot];
+        claims[slot] = 0;
+    }
+
+    public int size() { return claims.length; }
+
+    // A checkpoint has no live leases. Strip their orders in the same registry snapshot.
+    public record Snapshot(String item, int left, int failures, int[] preferences, long[] retry) {}
+
+    public Snapshot checkpoint(int[] produced) {
+        int left = remaining;
+        for (int i = 0; i < claims.length; i++)
+            left -= Math.clamp(produced[i], 0, claims[i]);
+        return new Snapshot(item, left, failures, preferences.clone(), retryAt.clone());
+    }
+
+    public static TeamGoal restore(Snapshot tag) {
+        int[] prefs = tag.preferences();
+        long[] retries = tag.retry();
+        int left = tag.left();
+        if (left <= 0 || left > 2304 || prefs.length < 1 || prefs.length > 8
+                || retries.length != prefs.length || tag.item().isBlank()) return null;
+        var goal = new TeamGoal(tag.item(), left, prefs.length, null);
+        goal.failures = Math.clamp(tag.failures(), 0, 6);
+        for (int i = 0; i < prefs.length; i++) {
+            goal.preferences[i] = Math.clamp(prefs[i], 1, 32);
+            goal.retryAt[i] = retries[i];
+        }
+        return goal;
     }
 
     public boolean finished() { return remaining == 0 || (failures >= 6 && reserved == 0); }

@@ -190,7 +190,7 @@ public final class Crafter {
     }
 
     // Count real pickups as well as menu outputs. Re-evaluate after loss, even across a restart.
-    private void inventoryProgress(Order o) {
+    void inventoryProgress(Order o) {
         if (o.blocks.startsWith("@")) return;
         int now = have(item(o.blocks));
         if (o.initialStock < 0) o.initialStock = Math.max(0, now - o.progress);

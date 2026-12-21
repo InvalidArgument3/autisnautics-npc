@@ -27,6 +27,9 @@ public final class BotRecord {
     @Nullable public String skinValue, skinSignature;
     public final dev.autisnautics.npc.ai.StorageRoutes supplies = new dev.autisnautics.npc.ai.StorageRoutes();
     public final dev.autisnautics.npc.ai.StorageRoutes routes = new dev.autisnautics.npc.ai.StorageRoutes();
+    // Membership is serialized once per team by BotRegistry.
+    public dev.autisnautics.npc.ai.TeamGoal team;
+    public int teamSlot;
     public Order order = Order.follow();
     public ResourceKey<Level> dimension = Level.OVERWORLD;
     public BlockPos lastPos = BlockPos.ZERO;
