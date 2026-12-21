@@ -273,6 +273,7 @@ public final class NpcCommands {
                     .executes(c -> order(c, r -> Order.breed(ResourceLocationArgument.getId(c,"species").toString(),
                         r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, r.order.standing()))))))
             .then(acquisition("acquire"))
+            .then(acquisition("teamacquire"))
             .then(storageRules(build, false))
             .then(storageRules(build, true))
             .then(Commands.literal("recover").then(botArg().executes(c ->
@@ -474,9 +475,9 @@ public final class NpcCommands {
 
     private static ArgumentBuilder<CommandSourceStack, ?> acquisition(String verb) {
         return Commands.literal(verb).then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
-                .executes(c -> craft(c, 1))
+                .executes(c -> craft(c, 1, verb))
                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 2304))
-                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count"))))));
+                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count"), verb)))));
     }
 
     private static int waystone(CommandContext<CommandSourceStack> c, @Nullable BlockPos destination) throws CommandSyntaxException {
@@ -489,9 +490,18 @@ public final class NpcCommands {
         return reply(c, Component.literal(destination == null ? "Waystone activated." : "Arrived."));
     }
 
-    private static int craft(CommandContext<CommandSourceStack> c, int count) throws CommandSyntaxException {
+    private static int craft(CommandContext<CommandSourceStack> c, int count, String verb) throws CommandSyntaxException {
         ResourceLocation id = ResourceLocationArgument.getId(c, "item");
         if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
+        if (verb.equals("teamacquire")) {
+            var bots = resolve(c, false);
+            if (bots.isEmpty() || bots.size() > 8 || bots.stream().anyMatch(r ->
+                    r.entity == null || !r.entity.isAlive() || !r.entity.brain.availableForTeam()))
+                throw new SimpleCommandExceptionType(Component.literal("Select 1-8 awake bots on standing orders.")).create();
+            var goal = new dev.autisnautics.npc.ai.TeamGoal(id.toString(), count, bots.size(), null);
+            for (int i = 0; i < bots.size(); i++) bots.get(i).entity.brain.joinTeam(goal, i);
+            return reply(c, Component.literal("Team goal accepted."));
+        }
         return order(c, r -> Order.craft(id.toString(), count, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing()));
     }
 

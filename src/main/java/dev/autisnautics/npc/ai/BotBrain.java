@@ -87,6 +87,48 @@ public final class BotBrain {
         return bot.record;
     }
 
+    private TeamGoal team;
+    private int slot;
+    private Order batch, standing;
+
+    public boolean availableForTeam() {
+        return team == null && rec().order.standing() == rec().order && !stuckPending;
+    }
+
+    public void joinTeam(TeamGoal goal, int index) {
+        team = goal;
+        slot = index;
+        standing = rec().order;
+    }
+
+    private boolean inBatch(Order order) {
+        for (; order != null; order = order.resume)
+            if (order == batch) return true;
+        return false;
+    }
+
+    private void workTeam() {
+        if (team == null) return;
+        long now = bot.level().getGameTime();
+        if (batch != null && inBatch(rec().order)) return;
+        if (batch != null || rec().order != standing) {
+            team.result(slot, false, now);
+            team = null;
+            batch = null;
+            return;
+        }
+        if (team.finished()) {
+            say(Component.literal("Team goal ended with " + team.remaining() + " outstanding " + team.item));
+            team = null;
+            return;
+        }
+        int count = team.claim(slot, now);
+        if (count > 0) {
+            batch = Order.craft(team.item, count, Ships.nativeBlock(bot), NpcConfig.CRAFT_SEARCH_RADIUS.get(), standing);
+            accept(batch);
+        }
+    }
+
     // ------------------------------------------------------------------ orders (the task-call API)
 
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
@@ -149,9 +191,13 @@ public final class BotBrain {
             dev.autisnautics.npc.compat.HarnessFuel.maintain(bot);
         }
         if (failed) {
-            if (tryAskStuck(o, report)) return;
+            if (!inBatch(o) && tryAskStuck(o, report)) return;
         } else {
             stuckRow = 0;
+        }
+        if (o == batch) {
+            team.result(slot, !failed, bot.level().getGameTime());
+            batch = null;
         }
         accept(o.resume != null ? o.resume : Order.follow());
     }
@@ -263,6 +309,7 @@ public final class BotBrain {
     }
 
     public void tick(int elapsed) {
+        workTeam();
         miner.releaseFinished(bot);
         ticks++;
         bot.xxa = 0;
