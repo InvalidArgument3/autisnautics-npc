@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -74,7 +75,7 @@ public final class Planner {
     // per round
     private double[] cost, setCost;
     private Way[] way;
-    private int[] via, setBest, left;
+    private int[] via, setBest, left, craftDepth;
     private boolean[] settled;
 
     private final Set<String> nativeOres;
@@ -207,6 +208,7 @@ public final class Planner {
         way = new Way[n];
         Arrays.fill(way, Way.NONE);
         via = new int[n];
+        craftDepth = new int[n];
         settled = new boolean[n];
         setBest = new int[setTotal];
         Arrays.fill(setBest, -1);
@@ -290,7 +292,21 @@ public final class Planner {
     }
 
     private void offer(PriorityQueue<Entry> queue, int item, double c, Way w, int v) {
-        if (settled[item] || c >= cost[item]) return;
+        offer(queue, item, c, w, v, 0);
+    }
+
+    private void offer(PriorityQueue<Entry> queue, int item, double c, Way w, int v, int depth) {
+        if (settled[item] || c > cost[item]) return;
+        if (c == cost[item]) {
+            if (w != Way.RECIPE || way[item] != Way.RECIPE) return;
+            Recipe candidate = book.recipes[v], current = book.recipes[via[item]];
+            int cmp = Integer.compare(depth, craftDepth[item]);
+            int n = requested(item);
+            if (cmp == 0) cmp = Integer.compare(surplus(n, candidate.count()), surplus(n, current.count()));
+            if (cmp == 0) cmp = candidate.id().compareTo(current.id());
+            if (cmp >= 0) return;
+        }
+        craftDepth[item] = depth;
         cost[item] = c;
         way[item] = w;
         via[item] = v;
@@ -328,14 +344,45 @@ public final class Planner {
         return false;
     }
 
+    // Rank the actual operation. A mod can supply an ordinary grid recipe, and a
+    // vanilla blasting recipe can also run on a powered fan. Never amortize setup
+    // across a large batch. Keep machines below the cost of imaginary inputs.
+    private static double stationCost(@Nullable Station station) {
+        if (station == null) return 10_000;
+        return switch (station) {
+            case HAND -> 0;
+            case TABLE, STONECUTTER -> 0.1;
+            case FURNACE, SMOKER, BLAST_FURNACE, STOVE, SMITHING -> 1;
+            default -> 10_000;
+        };
+    }
+
+    private int requested(int item) {
+        return q.goal.length == 1 && q.goal[0] == item ? q.count : 1;
+    }
+
+    private static int surplus(int n, int batch) {
+        return Math.floorMod(-n, batch);
+    }
+
     private void ingredientReady(PriorityQueue<Entry> queue, int r) {
         if (left[r] == Integer.MAX_VALUE || --left[r] > 0) return;
         Recipe rec = book.recipes[r];
         double c = 0.2;
-        for (int i = 0; i < rec.sets().length; i++) c += setCost[rec.sets()[i]] * rec.counts()[i];
+        int depth = 1;
+        for (int i = 0; i < rec.sets().length; i++) {
+            int set = rec.sets()[i], input = setBest[set];
+            c += setCost[set] * rec.counts()[i];
+            if (input >= 0 && input < craftDepth.length) depth = Math.max(depth, 1 + craftDepth[input]);
+        }
         if (rec.station() != Station.HAND) c += 0.25 * setCost[stationBase + rec.station().ordinal()];
         if (rec.station().smelts()) c += 1 + 0.2 * Math.min(setCost[fuelSet], 50);
-        offer(queue, rec.output(), c / rec.count(), Way.RECIPE, r);
+        // Only the final demand is known here. Price whole batches for it and
+        // retain per-unit estimates for shared ingredients in the search graph.
+        int n = requested(rec.output());
+        double unit = q.goal.length == 1 && q.goal[0] == rec.output()
+                ? c * Math.ceilDiv(n, rec.count()) / n : c / rec.count();
+        offer(queue, rec.output(), unit + stationCost(rec.station()), Way.RECIPE, r, depth);
     }
 
     // ------------------------------------------------------------------ real amounts
@@ -457,6 +504,7 @@ public final class Planner {
                     price+=setCost[set]*r.counts()[i];
                 }
                 price*=Math.ceilDiv(n,r.count());
+                price+=stationCost(r.station());
                 if (price<score || best!=null && price==score && r.id().compareTo(best.id())<0) {
                     score=price;
                     best=r;
