@@ -28,6 +28,10 @@ neoForge {
         }
         gameTestServer {
             type = 'gameTestServer'
+            if (project.hasProperty('skillLab')) {
+                systemProperty 'autisnautics_npc.skillLab', 'true'
+                systemProperty 'autisnautics_npc.skills', project.file(project.property('skillLab')).absolutePath
+            }
             systemProperty "autisnautics_npc.equipmentAudit", "true"
             if (project.hasProperty("fullPack")) {
                 gameDirectory = project.file("run-fullpack")
@@ -69,6 +73,10 @@ repositories {
 }
 
 dependencies {
+    // NeoForge reflects over NpcGameTests (including its Sable signatures) before NPC_RETEST.
+    if (project.hasProperty('skillLab')) {
+        runtimeOnly("dev.ryanhcode.sable:sable-neoforge-1.21.1:${sable_version}") { transitive = false }
+    }
     compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.6.27'
     // MIT, made to be bundled: ship lookups that answer "no ships" when Sable is not installed
     implementation "dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${sable_companion_version}"
@@ -99,6 +107,15 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    if (project.hasProperty('testJava')) {
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(project.property('testJava').toInteger())
+        }
+    }
+    if (project.hasProperty('skillEvidence')) {
+        systemProperty 'skillEvidence', project.file(project.property('skillEvidence')).absolutePath
+        outputs.upToDateWhen { false }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
