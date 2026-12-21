@@ -486,7 +486,7 @@ public final class Trainer {
         if(goal.isEmpty()) return false;
         long now=b.level().getGameTime();
         if(now>=next) {
-            next=now+20;
+            next=now+b.brain.practice.style("TRAINING").choose(20,15,25);
             String end=now>until && !goal.equals("train") && !goal.equals("flyer") && !autonomous?"Trainer search timed out.":Compat.attempt("Trainer task","Trainer task failed.",()->step(b,now));
             if(end!=null) {
                 if(!autonomous) { finish(b); say(b,end); return false; }

@@ -760,7 +760,7 @@ public final class Crafter {
                 return false;
             }
             if ((bot.onGround() || bot.isInWater()) && --wait <= 0) { // afloat there is no place either, but it must not wait for ground
-                wait = 10;
+                wait = bot.brain.practice.work().choose(10,7,14);
                 station = putDown(o, b);
                 if (station == null && ++stalls > 3) {
                     if (have(b.asItem()) == 0) {
@@ -825,7 +825,7 @@ public final class Crafter {
         nav.stop();
         if (s==Station.STOVE || s==Station.DRAIN || s == Station.GRID || s == Station.SAW || s == Station.SPOUT || s.basin() || s == Station.DEPLOYER || s == Station.CUTTING_BOARD || s == Station.PRESS || s == Station.CRUSHER || s == Station.MILL) return true;
         if (--wait > 0) return false;
-        wait = 5;
+        wait = bot.brain.practice.work().choose(5,4,7);
         if (Clicks.open(bot, station)) return false; // next tick, like a screen coming up
         if (++stalls > 4) {
             avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString());

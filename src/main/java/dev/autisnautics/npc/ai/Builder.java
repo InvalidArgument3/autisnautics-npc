@@ -308,7 +308,7 @@ final class Builder {
                 if(!carried.contains(wanted.getBlock().asItem())) { cursor=idx+1; continue; }
                 if(!reach(cell)) return;
                 if(--wait>0) return;
-                wait=PLACE_EVERY;
+                wait=bot.brain.practice.work().choose(PLACE_EVERY,3,6);
                 int slot=CarriedSupplies.slot(bot,s->s.is(wanted.getBlock().asItem()),()->1);
                 if(slot>=0) {
                     InventoryHelper.select(bot,slot);
@@ -483,7 +483,7 @@ final class Builder {
             return false;
         }
         if (--wait > 0) return true;
-        wait = PLACE_EVERY;
+        wait=bot.brain.practice.work().choose(PLACE_EVERY,3,6);
         Item item = cell.state().getBlock().asItem();
         int slot = CarriedSupplies.slot(bot,s -> s.is(item),() -> remaining(item));
         if (slot < 0) {

@@ -17,7 +17,7 @@ public final class Training {
         battle = match;
         won = false;
         errors = 0;
-        lastChoice = bot.level().getGameTime();
+        started = lastChoice = bot.level().getGameTime();
     }
 
     static String duel(BotPlayer bot, ServerPlayer other) throws ReflectiveOperationException {
@@ -40,7 +40,7 @@ public final class Training {
         }
         return "started a duel.";
     }
-    private long lastChoice;
+    private long lastChoice, started;
     private int errors;
 
     public boolean active() { return battle != null; }
@@ -71,7 +71,7 @@ public final class Training {
             battle = result.getClass().getMethod("getBattle").invoke(result);
             actor = battle.getClass().getMethod("getActor", ServerPlayer.class).invoke(battle, bot);
             ai = engine;
-            lastChoice = bot.level().getGameTime();
+            started = lastChoice = bot.level().getGameTime();
             errors = 0;
             return "started training against " + target.getName().getString() + ".";
         });
@@ -80,10 +80,12 @@ public final class Training {
     public boolean tick(BotPlayer bot) {
         if (battle == null) return false;
         long now = bot.level().getGameTime();
-        if (now - lastChoice < 4 || now % 4 != 0) return true;
+        int interval=bot.brain.practice.style("TRAINING").choose(4,3,5);
+        if (now - lastChoice < interval || now % interval != 0) return true;
         boolean ok = Compat.attempt("Cobblemon turn", false, () -> {
             if ((boolean)battle.getClass().getMethod("getEnded").invoke(battle)) {
                 won = ((List<?>)battle.getClass().getMethod("getWinners").invoke(battle)).contains(actor);
+                bot.brain.practice.training(won,(int)Math.max(0,now-started));
                 battle = actor = ai = null;
                 bot.brain.say(net.minecraft.network.chat.Component.literal("Training finished. My party " + Cobble.roster(bot)));
                 return true;

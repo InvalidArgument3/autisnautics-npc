@@ -44,4 +44,6 @@ The [initial development build](fullpack-development.sha256) passed 145 unit tes
 
 The [scenes build](fullpack-scenes.sha256) passed 148 unit tests and [28 headless checks](fullpack-scenes.md), including quarry gathering, powered pressing and a live Astra development cycle.
 
-The [installed build](fullpack-jar.sha256) passed 151 unit tests and [18 headless checks](fullpack-live.md) including same-world skill development and revision with a scripted planner.
+The [live skills build](fullpack-live.sha256) passed 151 unit tests and [18 headless checks](fullpack-live.md) including same-world skill development and revision with a scripted planner.
+
+The [installed build](fullpack-jar.sha256) passed 153 unit tests and [33 headless checks](fullpack-autonomy.md) including same-world tactic comparisons and an Astra storage recommendation.

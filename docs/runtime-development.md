@@ -21,7 +21,36 @@ Wait for the candidate before running it. Repeat `/npc skill Cora run table` whe
 * A proposal waits for future `run` jobs. Two successful trials must beat the current live average when available. The score uses ticks, damage and fuel. A failed trial discards the proposal. A verified failure rolls back when possible. The last verified implementation stays available if there is no older one. Scores reflect actual job conditions, which can vary between runs.
 * `show NAME` displays the pending version first. Use `discard NAME` to keep the incumbent, `stop` to interrupt, `rollback NAME` to restore a previous skill, or `live off` while idle to clear proposals and return to isolated development. Rollback cannot undo block changes or refund resources. Mode, candidates, scores and skills are saved with the NPC. Interrupted jobs do not count as completed trials.
 * Live proposals can use conditions, sensors, timers and control flow. Direct production orders are limited to crafting or gathering the requested item within the job quantity. A replacement must use a production action already present in the skill. Crafting may involve normal prerequisite gathering and processing. Persistent writes and Java extensions are excluded from live proposals. Use isolated development for broader actions.
-* This applies to named skills. Ordinary movement, combat, team commands and arbitrary `ask` orders do not automatically train a skill. Automatic revisions use the configured model allowance. No planner call is needed to run a staged candidate.
+* These program rules apply to named skills. Ordinary actions can also teach the NPC tactics, described below. Automatic revisions use the configured model allowance. No planner call is needed to run a staged candidate.
+
+## Autonomous learning in the running world
+
+Use `/npc mode Cora llm` and `/npc skill Cora live on` once per NPC. No named skill is needed. The NPC observes its existing work, including tasks assigned by the team and the owner. It never creates a fight, extra trip or extra crafting job to collect samples.
+
+```text
+/npc skill Cora tactics
+/npc skill Cora tactics navigation
+/npc skill Cora tactics melee
+/npc skill Cora tactics deposit
+/npc skill Cora tactics reset
+```
+
+The first command lists observed activities. A detail query shows the current `best`, any `trial`, the number of `samples` and how many times a challenger won (`changes`). Reset clears all tactic history for this worker and preserves named skills. Use `live off` while idle to return to default behavior and pause learning. Turning it back on resumes saved tactic comparisons.
+
+| Activity | What can change |
+|---|---|
+| Navigation | Replanning, step timeout, failed path retry delay and when a long detour warrants powered travel |
+| Melee, ranged and creeper fights | Weapon reassessment, approach spacing, sidestep timing and width, shield lead time and additional creeper clearance |
+| Following, guarding and other standing orders | Follow distance, retry delay, equipment checks, support scans and storage polling |
+| Gathering, building, crafting, hauling, giving and fishing | Tool checks, search retry delay, placement pacing, station retries, transfer timing and recast delay |
+| Food and air | Hunger threshold, missing food retries, surfacing reserve and air searches |
+| Pokémon training | Search and battle decision intervals |
+
+The server keeps a separate comparison for each activity. After two observations with the current style it tries another of `BALANCED`, `QUICK` and `CAUTIOUS`. A failed challenger is dropped immediately. Two successful outcomes with a lower combined cost promote the challenger. The next comparison starts with two fresh observations. Counts and pending comparisons persist with the NPC. Different terrain, recipes and enemy equipment can affect scores. Two observations cannot establish that a style is universally better.
+
+Completed orders contribute elapsed time, food spent and damage. A failed baseline adds 10,000 cost. Travel uses time per block of starting distance. Combat tracks fights separately and credits kills attributed to the NPC. Standing orders use 200-tick windows when there is activity or a distance gap. Idling quietly, saying a message or breaking off an incomplete route does not establish a successful run.
+
+The local comparison works without inference. When an owner is online and a model is available, the NPC can ask it to select the next challenger using the recent outcome and comparison data. Food and air decisions stay local. Requests share the ten-minute automatic cooldown with named skills. Only a style choice can be applied, and stale advice is ignored. World protections, targeting rules, minimum breathing reserve and emergency responses remain in the game code. A style changes existing decisions and timings. It cannot teach unsupported machinery, change team objectives, invent new attack types or replace a mod’s own AI.
 
 ## Isolated development
 

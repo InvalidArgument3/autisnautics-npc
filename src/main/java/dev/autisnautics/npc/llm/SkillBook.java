@@ -7,6 +7,12 @@ import java.util.*;
 public final class SkillBook {
     private final Map<String,JsonObject> stable=new LinkedHashMap<>(), previous=new LinkedHashMap<>(), trials=new LinkedHashMap<>();
     private boolean auto, live;
+    final Map<String,Tactics> tactics=new TreeMap<>();
+    public String tactics(String key) {
+        if(key.isEmpty()) return "Activities "+tactics.keySet();
+        var t=tactics.get(key.toUpperCase(Locale.ROOT));
+        return t==null?"No observations yet.":t.save().toString();
+    }
     private final Map<String,JsonObject> pending=new LinkedHashMap<>();
     boolean live() { return live; }
     void live(boolean enabled) {
@@ -191,6 +197,7 @@ public final class SkillBook {
         var tag=new LinkedHashMap<String,String>();
         var gson=new Gson();
         tag.put("nextRepair",Long.toString(nextRepair));
+        tactics.forEach((key,t)->tag.put("tactics/"+key,t.save().toString()));
         tag.put("live",Boolean.toString(live));
         tag.put("auto",Boolean.toString(auto));
         for(var entry:Map.of("pending",pending,"stable",stable,"previous",previous,"trials",trials,"facts",facts).entrySet())
@@ -212,6 +219,7 @@ public final class SkillBook {
         String[] parts=path.split("/",2);
         if(parts.length!=2) return;
         switch(parts[0]) {
+            case "tactics" -> tactics.put(parts[1],Tactics.load(value.getAsJsonObject()));
             case "state" -> put(state,parts[1],value.getAsInt());
             case "facts" -> remember(parts[1],value.getAsString());
             case "pending" -> put(pending,parts[1],value.getAsJsonObject());

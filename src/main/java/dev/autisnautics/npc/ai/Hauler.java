@@ -179,7 +179,7 @@ final class Hauler {
                 if (left>0 && !readyAtDock(o)) return;
                 if(draining!=null) {
                     int result=draining.collect(bot);
-                    if(result==0) { wait=CLICK_EVERY; return; }
+                    if(result==0) { wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3); return; }
                     draining=null;
                     if(result<0) {
                         brain.finish(Component.literal("I couldn't collect the bottle from the drain."),true);
@@ -212,7 +212,7 @@ final class Hauler {
                             return;
                         }
                     }
-                    if(draining!=null) { wait=CLICK_EVERY; return; }
+                    if(draining!=null) { wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3); return; }
                     if(o.batchFluid<=250 && "create:honey_bucket".equals(o.blocks)
                             && tank!=null && tank.getTanks()==1 && tank.getFluidInTank(0).isEmpty()
                             && CreateProcessing.empty(bot,o.pos,dev.autisnautics.npc.craft.RecipeBook.Station.DRAIN)
@@ -228,7 +228,7 @@ final class Hauler {
                     moved=StoragePort.transfer(bot,o.pos,which,false,left);
                 }
                 o.progress += moved;
-                if (moved > 0) { wait = CLICK_EVERY; return; }
+                if (moved > 0) { wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3); return; }
                 if (o.supply && left>0) {
                     var buckets = BucketPort.missingBuckets(bot,o,which,left);
                     if (buckets!=null) { brain.accept(buckets); return; }
@@ -249,7 +249,7 @@ final class Hauler {
             return;
         }
         if (--wait > 0) return;
-        wait = CLICK_EVERY;
+        wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3);
         if (o.type == Order.Type.ME_FLUID) {
             var fluid = BuiltInRegistries.FLUID.get(ResourceLocation.parse(o.blocks));
             if (fluid == net.minecraft.world.level.material.Fluids.EMPTY || !MeTerminals.supports(bot.containerMenu)) {
@@ -345,7 +345,7 @@ final class Hauler {
             }
             handheldMenu = bot.containerMenu;
             open = true;
-            wait = CLICK_EVERY;
+            wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3);
             return;
         }
         if (bot.containerMenu!=handheldMenu || !handheldMenu.stillValid(bot)
@@ -354,7 +354,7 @@ final class Hauler {
             return;
         }
         if (--wait>0) return;
-        wait = CLICK_EVERY;
+        wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3);
         int left = o.automatic ? Integer.MAX_VALUE : o.count-o.progress;
         int moved = left<=0 ? 0 : deposit ? putOne(filter,left) : takeOne(filter,left);
         o.progress += moved;
@@ -499,7 +499,7 @@ final class Hauler {
             ? terminalTransfer(o,deposit,filter.and(s -> !device(s)),left) : 0;
         if (moved==0 && requestBuckets(o,filter,left)) return;
         o.progress += moved;
-        if (moved > 0 && (o.automatic || o.progress < o.count)) { wait = CLICK_EVERY; return; }
+        if (moved > 0 && (o.automatic || o.progress < o.count)) { wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3); return; }
         Clicks.close(bot);
         open = false;
         returnDevice();
@@ -511,7 +511,7 @@ final class Hauler {
     }
 
     private void craft(Order o, int left) {
-        wait = CLICK_EVERY;
+        wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3);
         ItemStack product = BuiltInRegistries.ITEM.get(ResourceLocation.parse(o.blocks)).getDefaultInstance();
         if (o.supply && (!bot.record.supplies.permitsSupply(bot, o, product) || device(product) || !RecipeSupplies.plain(product))) {
             finishCraft("The crafting supply rule changed or the item is not a plain ingredient.", true);

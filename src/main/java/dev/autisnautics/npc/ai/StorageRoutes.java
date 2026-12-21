@@ -212,7 +212,7 @@ public final class StorageRoutes {
         long now = bot.level().getGameTime();
         // A full gatherer needs an immediate decision even if it just polled while idle.
         if (standing.type!=Order.Type.GATHER && now < next) return null;
-        next = now + 40;
+        next = now + bot.brain.practice.work().choose(40,25,50);
         ResourceLocation dim = bot.level().dimension().location();
         List<ItemStack> stacks = new ArrayList<>(bot.getInventory().items);
         stacks.addAll(Packs.contents(bot));

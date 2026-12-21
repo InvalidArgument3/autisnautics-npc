@@ -147,7 +147,7 @@ public final class Combat {
         if (archer != null) {
             boolean drawing = archer.isAlive() && archer.level() == bot.level() && aimingAtUs(archer);
             // Vanilla bows release after 20 ticks. Include shield startup and arrow flight.
-            if (drawing && archer.getTicksUsingItem() >= 8)
+            if (drawing && archer.getTicksUsingItem() >= bot.brain.practice.style("RANGED").choose(8,7,5))
                 guardUntil = bot.tickCount + 4 + (int)Math.ceil(bot.distanceTo(archer) / 1.5);
             if (bot.tickCount < guardUntil && archer.level() == bot.level() && shield.available()) {
                 stopWeapon();
@@ -325,7 +325,7 @@ public final class Combat {
                 reset();
                 current = best; // Melee covers anything Combo declines, including empty hands.
             }
-            chooseAt = bot.tickCount + 10;
+            chooseAt = bot.tickCount + bot.brain.practice.fighting().choose(10,6,8);
         }
         if (!current.busy()) {
             int slot = current.slot(target, dist, visible);
@@ -333,7 +333,8 @@ public final class Combat {
         }
         if (target instanceof Creeper c && (current instanceof Melee || current instanceof Combo)) {
             if (c.isPowered() || needsRetreat(c) || !current.busy() && bot.getAttackStrengthScale(0.5f) < 0.95f) {
-                keepDistance(c, clearance(c), clearance(c) + 4, visible, dist);
+                double safe=clearance(c)+bot.brain.practice.fighting().choose(0,0,1);
+                keepDistance(c, safe, safe + 4, visible, dist);
                 return;
             }
         }
@@ -434,17 +435,19 @@ public final class Combat {
         if (f.lengthSqr() == 0) return false;
         if (bot.tickCount >= turnAt) {
             dodgeSign *= -1;
-            turnAt = bot.tickCount + 9;
+            turnAt = bot.tickCount + bot.brain.practice.fighting().choose(9,6,12);
         }
         for (int attempt = 0; attempt < 2; attempt++) {
             int sign = attempt == 0 ? dodgeSign : -dodgeSign;
-            double dx = 0.8 * f.x + sign * 0.6 * f.z;
-            double dz = 0.8 * f.z - sign * 0.6 * f.x;
+            float lateral=bot.brain.practice.fighting().choose(75,65,95)/100f;
+            double forward=1/Math.sqrt(1+lateral*lateral);
+            double dx=forward*(f.x+sign*lateral*f.z);
+            double dz=forward*(f.z-sign*lateral*f.x);
             if (!safeStep(dx, dz) || !safeStep(dx * 2, dz * 2)) continue;
             nav.stop();
             Look.face(bot, target.getX(), target.getZ());
             bot.zza = speed;
-            bot.xxa = sign * speed * 0.75f;
+            bot.xxa = sign * speed * lateral;
             bot.setSprinting(speed == 1 && bot.getFoodData().getFoodLevel() > 6);
             dodgeSign = sign;
             return true;
@@ -464,7 +467,7 @@ public final class Combat {
             if (bot.horizontalCollision && bot.onGround()) bot.setJumping(true);
         } else {
             if (repathCooldown-- <= 0) {
-                repathCooldown = 10;
+                repathCooldown = bot.brain.practice.fighting().choose(10,6,12);
                 nav.moveTo(Target.near(Ships.nativePos(target).add(0, 0.5, 0), 2.0), target.getId());
             }
             nav.tick();

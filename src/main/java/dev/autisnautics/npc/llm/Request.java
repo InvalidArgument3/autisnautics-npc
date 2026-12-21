@@ -20,6 +20,15 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
                    dev.autisnautics.npc.ai.TeamGoal.Destination destination) {
         this(botId,askerId,botName,orderText,x,y,z,health,inventory,nearbyBlocks,recentMessages,workers,destination,false);
     }
+    static final String COACH="Select a tactic for a live comparison";
+    private boolean coaching() { return development && orderText.equals(COACH); }
+    private static final String TACTICS="""
+        You give orders to one Minecraft bot by choosing one alternate style for the given activity.
+        Return only {"action":"plan","style":"QUICK"} with style QUICK, CAUTIOUS or BALANCED.
+        Choose a different style from best. QUICK reacts and replans sooner. CAUTIOUS favors
+        defensive preparation, wider dodges and more patient path execution. BALANCED is default.
+        Minimize time, damage, hunger and failure. Never return commands or steps.
+        """;
     private static final String DEVELOPER = """
         You give orders to one Minecraft bot by developing a reusable behavior program.
         Return a JSON object with action plan, skill, goal {item,count}, and steps. Preserve the requested goal.
@@ -75,7 +84,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         var messages=new JsonArray();
         var system=new JsonObject();
         system.addProperty("role","system");
-        system.addProperty("content",development ? DEVELOPER : !workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
+        system.addProperty("content",coaching() ? TACTICS : development ? DEVELOPER : !workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
             "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
             +" Example: {\"action\":\"plan\",\"skill\":\"boards\",\"goal\":{\"item\":\"minecraft:oak_planks\",\"count\":4},\"steps\":[{\"action\":\"craft\",\"item\":\"minecraft:oak_planks\",\"count\":4}]}");
         messages.add(system);
@@ -99,12 +108,14 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         JsonObject body = new JsonObject();
         body.addProperty("model", model);
         body.addProperty("max_tokens", 1200);
-        body.addProperty("system", development ? DEVELOPER+" Call give_order once." : workers.isEmpty() ? SYSTEM : TEAM+" Call give_order once.");
+        body.addProperty("system", coaching() ? TACTICS : development ? DEVELOPER+" Call give_order once." : workers.isEmpty() ? SYSTEM : TEAM+" Call give_order once.");
         JsonArray tools = new JsonArray();
         JsonObject tool = new JsonObject();
         tool.addProperty("name", "give_order");
         tool.addProperty("description", "Give the bot one order. The order is checked before anything happens.");
-        tool.add("input_schema", com.google.gson.JsonParser.parseString(workers.isEmpty() ? TOOL_SCHEMA : TEAM_SCHEMA));
+        tool.add("input_schema", com.google.gson.JsonParser.parseString(coaching() ? """
+            {"type":"object","properties":{"action":{"enum":["plan"]},"style":{"enum":["QUICK","CAUTIOUS","BALANCED"]}},"required":["action","style"]}
+            """ : workers.isEmpty() ? TOOL_SCHEMA : TEAM_SCHEMA));
         tools.add(tool);
         body.add("tools", tools);
         JsonObject choice = new JsonObject();

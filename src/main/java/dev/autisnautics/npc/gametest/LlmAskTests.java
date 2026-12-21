@@ -755,4 +755,107 @@ public final class LlmAskTests {
                 cleanup(h,b,owner);
             }).thenSucceed();
     }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1300,batch="npc_practice_route")
+    public static void practiceJourney(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Walker");
+        b.record.llmMode=true;
+        b.brain.behavior.command(owner,"live on");
+        var calls=new AtomicInteger();
+        LlmService.installClient(q->{
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(answer("{\"action\":\"plan\",\"style\":\"CAUTIOUS\"}"));
+        });
+        var seq=h.startSequence();
+        for(int i=0;i<4;i++) {
+            var pos=h.absolutePos(new BlockPos(i%2==0?2:13,1,4));
+            seq.thenExecute(()->b.brain.accept(Order.goTo(pos)))
+                .thenWaitUntil(()->h.assertTrue(b.record.order.type==Order.Type.STAY && b.blockPosition().closerThan(pos,1.5),
+                    b.brain.debugAction())).thenIdle(3);
+            if(i==1) seq.thenExecute(()->{
+                h.assertTrue(calls.get()==1,"expected one coach request "+calls);
+                h.assertTrue(b.record.skills.tactics("navigation").contains("CAUTIOUS"),b.record.skills.tactics("navigation"));
+            });
+        }
+        seq.thenExecute(()->{
+            var stats=answer(b.record.skills.tactics("navigation"));
+            h.assertTrue(stats.get("samples").getAsInt()==4 && !stats.has("trial"),stats.toString());
+            h.assertTrue(calls.get()==1,"cooldown failed");
+            b.brain.behavior.command(owner,"live off");
+            h.assertTrue(!b.brain.practice.enabled(),"still learning");
+            cleanup(h,b,owner);
+        }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1600,batch="npc_practice_fight")
+    public static void practiceFight(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Duelist");
+        b.record.llmMode=true;
+        b.brain.behavior.command(owner,"live on");
+        LlmService.installClient(null);
+        b.getInventory().add(new ItemStack(Items.DIAMOND_SWORD));
+        var seq=h.startSequence();
+        for(int i=1;i<=4;i++) {
+            int n=i;
+            seq.thenExecute(()->{
+                var z=h.spawn(net.minecraft.world.entity.EntityType.ZOMBIE,new BlockPos(n%2==1?3:13,1,4));
+                z.setNoAi(true);
+                z.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD,new ItemStack(Items.LEATHER_HELMET));
+                b.brain.accept(Order.attack(z.getUUID(),Order.stay(b.blockPosition())));
+            }).thenWaitUntil(()->h.assertTrue(b.record.skills.tactics("melee").contains("\"samples\":"+n),b.brain.debugAction()));
+        }
+        seq.thenExecute(()->{
+            var stats=answer(b.record.skills.tactics("MELEE"));
+            h.assertTrue(stats.get("round").getAsInt()==1 && !stats.has("trial"),stats.toString());
+            cleanup(h,b,owner);
+        }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=6000,batch="npc_practice_work")
+    public static void practiceWork(GameTestHelper h) {
+        var owner=player(h);
+        var b=bot(h,owner,"Sorter");
+        b.record.llmMode=true;
+        b.brain.behavior.command(owner,"live on");
+        b.getInventory().clearContent();
+        b.getInventory().add(new ItemStack(Items.OAK_LOG,4));
+        var pos=new BlockPos(10,1,4);
+        h.setBlock(pos,Blocks.BARREL);
+        net.minecraft.world.Container barrel=h.getBlockEntity(pos);
+        var home=Order.stay(b.blockPosition());
+        var seq=h.startSequence();
+        var advice=new CompletableFuture<JsonObject>();
+        boolean online="true".equals(System.getenv("NPC_TACTICS_TEST"));
+        LlmService.installClient(online?q->{
+            var response=astraClient().ask(q);
+            response.whenComplete((value,error)->{
+                if(error==null) advice.complete(value); else advice.completeExceptionally(error);
+            });
+            return response;
+        }:null);
+        for(int i=1;i<=4;i++) {
+            int n=i;
+            seq.thenExecute(()->b.brain.accept(Order.deposit(h.absolutePos(pos),"minecraft:oak_log",1,home)))
+                .thenWaitUntil(()->h.assertTrue(b.record.order==home && barrel.getItem(0).getCount()==n,
+                    b.brain.debugAction()+" "+b.record.skills.tactics("DEPOSIT")));
+            if(n==2 && online) seq.thenWaitUntil(()->h.assertTrue(advice.isDone(),"waiting for Astra"))
+                .thenIdle(3).thenExecute(()->{
+                    var data=advice.join();
+                    String style=data.get("style").getAsString();
+                    h.assertTrue(data.keySet().equals(java.util.Set.of("action","style"))
+                        && data.get("action").getAsString().equals("plan")
+                        && java.util.Set.of("QUICK","CAUTIOUS").contains(style)
+                        && b.record.skills.tactics("DEPOSIT").contains(style),"invalid advice "+data);
+                    System.out.println("NPC_TACTICS_TEST "+data);
+                });
+        }
+        seq.thenExecute(()->{
+            var stats=answer(b.record.skills.tactics("DEPOSIT"));
+            h.assertTrue(stats.get("samples").getAsInt()==4 && !stats.has("trial"),stats.toString());
+            h.assertTrue(b.getInventory().countItem(Items.OAK_LOG)==0,"cargo duplicated");
+            cleanup(h,b,owner);
+        }).thenSucceed();
+    }
 }

@@ -294,9 +294,16 @@ public final class Behavior {
         var book=bot.record.skills;
         if(args[0].equals("stop")) { stop(); return "Behavior stopped."; }
         if(args[0].equals("status")) return book.live()?"Live learning on. "+book.list()+" "+development.status():development.status();
+        if(args[0].equals("tactics") && args.length==2 && args[1].equals("reset")) {
+            bot.brain.practice.reset();
+            book.tactics.clear();
+            return "Cleared learned tactics. Named skills preserved.";
+        }
+        if(args[0].equals("tactics")) return book.tactics(args.length>1?args[1]:"");
         if(args[0].equals("live")) {
             if(args.length!=2 || !Set.of("on","off").contains(args[1])) return "Use live on or live off.";
             if(!idle()) return "Stop the active task first.";
+            bot.brain.practice.reset();
             book.live(args[1].equals("on"));
             return book.live()?"Live learning enabled. Runs use real resources.":"Live learning disabled. Candidates cleared.";
         }
