@@ -86,8 +86,10 @@ public final class NpcMod {
         }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> BotManager.start(e.getServer()));
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> BotManager.stop());
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.ServerChatEvent e) ->
-            BotManager.chat(e.getPlayer(), e.getRawText())); // never cancelled: the words still reach chat
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
+            (net.neoforged.neoforge.event.ServerChatEvent e) -> {
+                if(BotManager.chat(e.getPlayer(),e.getRawText()))e.setCanceled(true);
+            });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
             if (m != null) { m.tick(); m.debug.tick(m); }

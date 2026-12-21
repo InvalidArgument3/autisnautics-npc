@@ -222,7 +222,7 @@ public final class NpcCommands {
                     .then(Commands.literal("deliver").then(Commands.argument("destination",BlockPosArgument.blockPos())
                         .executes(c -> teamAsk(c,deliveryTarget(c))))))))
             .then(Commands.literal("ask").then(botArg()
-                .then(Commands.argument("text", StringArgumentType.string()).executes(NpcCommands::ask))))
+                .then(Commands.argument("text", StringArgumentType.greedyString()).executes(NpcCommands::ask))))
             .then(Commands.literal("give").then(botArg()
                 .then(Commands.argument("to", StringArgumentType.word()).suggests(RECEIVER_NAMES)
                     .then(Commands.argument("item", ResourceLocationArgument.id())
@@ -922,10 +922,12 @@ public final class NpcCommands {
         BotRecord r = resolve(c, true).get(0);
         if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
         String text = StringArgumentType.getString(c, "text");
+        if(text.length()>=2 && text.startsWith("\"") && text.endsWith("\""))
+            text=new com.mojang.brigadier.StringReader(text).readQuotedString();
         return switch (BotManager.get().ask(r.entity, player, text)) {
             case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
             case MODE_OFF -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name)).create();
+                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
             case DOWN -> throw new SimpleCommandExceptionType(
                 Component.translatable("autisnautics_npc.msg.llm_down")).create();
             case NOT_YOURS -> throw new SimpleCommandExceptionType(

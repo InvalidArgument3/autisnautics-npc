@@ -545,19 +545,21 @@ public final class BotManager {
         return value;
     }
 
-    /** Chat starting with {@code @<bot name>}: the bot in llm mode hears its owner; the chat itself is never cancelled. */
-    public static void chat(ServerPlayer player, String rawText) {
-        BotManager m = getOrNull();
-        if (m == null || rawText == null || !rawText.startsWith("@")) return;
-        String rest = rawText.substring(1);
-        int sp = rest.indexOf(' ');
-        if (sp < 0) return;
-        String name = rest.substring(0, sp).trim();
-        String text = rest.substring(sp + 1).trim();
-        if (name.isEmpty() || text.isEmpty()) return;
-        BotRecord r = m.byName(name);
-        if (r == null || r.entity == null || !r.llmMode) return; // script mode ignores chat
-        m.ask(r.entity, player, text);
+    /** Fallback for clients without the mention shortcut. Leave ordinary chat alone. */
+    public static boolean chat(ServerPlayer player,String rawText){
+        var m=getOrNull();
+        if(m==null || rawText==null)return false;
+        var address=dev.autisnautics.npc.llm.Address.parse(rawText,false);
+        if(address==null)return false;
+        var r=m.byName(address.name());
+        if(r==null || !r.isOwner(player))return false;
+        if(r.entity==null || !r.entity.isAlive())player.sendSystemMessage(Component.literal(r.name+" is unavailable."));
+        else switch(m.ask(r.entity,player,address.message())){
+            case ASKED -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.llm_asked",r.name));
+            case MODE_OFF -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.llm_mode_off_one",r.name,r.name));
+            default -> { }
+        }
+        return true;
     }
 
     /** Applies one finished llm question: the checked order, said first, then done. A vanished bot or owner is no harm. */
@@ -581,6 +583,17 @@ public final class BotManager {
             if(skill!=null && skill.isJsonPrimitive())
                 bot.brain.say(Component.literal(behavior.command(asker,"run "+skill.getAsString())));
             return;
+        }
+        if(!behavior.revising() && action!=null && action.isJsonPrimitive()){
+            if("say".equals(action.getAsString())){
+                var read=OrderReader.read(result.answer(),bot,asker);
+                tell(r,Component.literal(read.error()!=null?read.error():read.order().blocks));
+                return;
+            }
+            if("none".equals(action.getAsString())){
+                tell(r,Component.literal("I need more detail. What should I do?"));
+                return;
+            }
         }
         if(result.answer().has("steps")) {
             behavior.proposed(result.answer(),asker,result.request().recentMessages().getLast());

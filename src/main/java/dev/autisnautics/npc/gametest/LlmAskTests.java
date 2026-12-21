@@ -107,7 +107,9 @@ public final class LlmAskTests {
         Fake fake = new Fake();
         fake.answer = answer("{\"action\":\"guard\",\"radius\":3}");
         LlmService.installClient(fake);
-        BotManager.chat(asker, "@ChattyA guard me");
+        var event=new net.neoforged.neoforge.event.ServerChatEvent(asker,"!@chattya guard me",net.minecraft.network.chat.Component.literal("!@chattya guard me"));
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.post(event);
+        h.assertTrue(event.isCanceled() && fake.calls.get()==1,"Global mention missed or duplicated");
         h.succeedWhen(() -> {
             h.assertTrue(bot.record.order.type == Order.Type.GUARD && bot.record.order.radius == 3,
                 "order is " + bot.record.order.describe().getString());
@@ -944,5 +946,25 @@ public final class LlmAskTests {
                 manager.dismiss(s);
                 cleanup(h,bot,op,guest);
             }).thenSucceed();
+    }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=10000,batch="npc_mara")
+    public static void maraRelay(GameTestHelper h) throws Exception {
+        var owner=player(h);
+        var worker=bot(h,owner,"Mara");
+        worker.record.llmMode=true;
+        var fake=new Fake();
+        fake.answer=answer("{\"action\":\"gather\",\"block\":\"minecraft:andesite\",\"count\":16,\"radius\":64}");
+        var provider=astra()?astraClient():fake;
+        LlmService.installClient(q->provider.ask(q).thenApply(result->{System.out.println("NPC_MARA_REPLY "+result);return result;}));
+        var request=dev.autisnautics.npc.llm.Address.parse("can you ask mara's llm to gather 16 andesite",true);
+        int ok=h.getLevel().getServer().getCommands().getDispatcher().execute(request.command(),owner.createCommandSourceStack());
+        h.assertTrue(ok==1,"command rejected");
+        h.succeedWhen(()->{
+            var order=worker.record.order;
+            if(astra() && order.type==Order.Type.FOLLOW)java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+            h.assertTrue(order.type==Order.Type.GATHER && order.count==16 && order.blocks.contains("andesite"),order.describe().getString());
+            cleanup(h,worker,owner);
+        });
     }
 }

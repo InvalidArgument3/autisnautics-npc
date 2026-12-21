@@ -45,6 +45,11 @@ public final class PersonalScreen extends Screen {
         if(mc.player==null)return 0;
         if(message.isBlank()){display("/npcchat <message> or /npcchat clear");return 1;}
         if(message.equalsIgnoreCase("clear")){resetChat();display("Conversation reset.");return 1;}
+        var address=Address.parse(message,true);
+        if(address!=null){
+            mc.player.connection.sendCommand(address.command());
+            return 1;
+        }
         if(waiting){display("Waiting for a reply.");return 0;}
         var profile=profiles.get("*");
         if(profile==null && mc.hasSingleplayerServer()){

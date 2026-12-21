@@ -90,7 +90,18 @@ Personal inference sends observations to the selected CLI on stdin. The mod limi
 
 ## Direct chat and the model picker
 
-Type `/npcchat How do I wash crushed ore in Create?` in Minecraft. Use `/npcchat What about a depot?` to follow up. The client keeps the last four exchanges for the current connection. `/npcchat clear` resets context and drops a pending reply. It does not erase local chat logs or provider records. The command sends conversation text to the model. It has no world observations or NPC controls. Use `/npc ask Cora ...` for an order.
+Type `/npcchat How do I wash crushed ore in Create?` in Minecraft. Use `/npcchat What about a depot?` to follow up. The client keeps the last four exchanges for the current connection. `/npcchat clear` resets context and drops a pending reply. It does not erase local chat logs or provider records. Ordinary questions go to the conversation model without world observations. Explicit handoffs go directly to the named worker's controller. Model-generated text cannot initiate a handoff.
+
+For a hire in `llm` or `personal` mode, these are equivalent ways to send a request.
+
+```text
+@Mara gather 16 andesite
+/npcchat have Mara gather 16 andesite
+/npcchat ask Mara's LLM to gather 16 andesite
+/npc ask Mara gather 16 andesite
+```
+
+The client converts a leading mention of an online NPC to a command before public chat. Use the explicit command for an offline NPC or when unsure of the spelling. Ordinary mentions of unknown names can still reach public chat. The server checks ownership, availability and mode. “Asked Mara” means the request was submitted. Look for the following whisper with her reply, selected order, plan name or error. Conversational replies leave the existing job in place. A broad project request can start with a single supply run.
 
 In singleplayer, direct chat defaults to the local Astra bridge when installed. An enabled F8 profile for `*` overrides it. On multiplayer servers, enable a profile for `*` first. Per-NPC profiles do not switch direct chat. The local chat budget is separate from server inference.
 

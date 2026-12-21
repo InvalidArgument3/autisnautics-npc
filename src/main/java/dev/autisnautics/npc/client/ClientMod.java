@@ -37,6 +37,21 @@ public final class ClientMod {
                 .executes(c->PersonalScreen.chat(""))
                 .then(net.minecraft.commands.Commands.argument("message",com.mojang.brigadier.arguments.StringArgumentType.greedyString())
                     .executes(c->PersonalScreen.chat(com.mojang.brigadier.arguments.StringArgumentType.getString(c,"message"))))));
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
+            (net.neoforged.neoforge.client.event.ClientChatEvent e)->{
+                var address=dev.autisnautics.npc.llm.Address.parse(e.getMessage(),false);
+                var connection=Minecraft.getInstance().getConnection();
+                if(address==null || connection==null)return;
+                for(var info:connection.getOnlinePlayers()){
+                    var profile=info.getProfile();
+                    if(profile.getName().equalsIgnoreCase(address.name()) &&
+                        profile.getProperties().containsKey(dev.autisnautics.npc.bot.BotRecord.BOT_PROPERTY)){
+                        e.setCanceled(true);
+                        connection.sendCommand(address.command());
+                        return;
+                    }
+                }
+            });
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) ->

@@ -52,4 +52,6 @@ The [autonomous settlement build](fullpack-multiplayer.sha256) passed 158 unit t
 
 The [account bridge build](fullpack-accounts.sha256) passed 160 unit tests and PortableMC offline verification. The [account bridges](multiplayer.md#personal-account-bridges-on-linux) used simulated CLI responses and signed-out checks with Gemini CLI 0.71.1 and Grok Build 2.0.25. Browser approval, authenticated inference and the client UI were not exercised.
 
-The [installed build](fullpack-jar.sha256) passed 162 unit tests and PortableMC offline verification. The built jar recognized an existing ChatGPT login, listed cached Codex models and passed a live direct chat follow-up and separate NPC stay order. No graphical client or new browser login was tested.
+The [direct chat build](fullpack-chat.sha256) passed 162 unit tests and PortableMC offline verification. The built jar recognized an existing ChatGPT login, listed cached Codex models and passed a live direct chat follow-up and separate NPC stay order. No graphical client or new browser login was tested.
+
+The [installed build](fullpack-jar.sha256) passed 165 unit tests and six targeted NeoForge GameTests with ChTR, Sable and Create. A live Astra handoff placed Mara in the gather order for 16 andesite. A simulated planner handled a global mention once. The tests covered dispatch, ownership, disconnect, stale replies and service availability. They did not check client rendering or mining completion.
