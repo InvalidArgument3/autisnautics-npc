@@ -25,7 +25,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import java.util.List;
 
 /**
- * Registered only with Accessories loaded. It adds an armor-shaped slot per body part that its own screen never
+ * Passes without doing anything unless Accessories is loaded. It adds an armor-shaped slot per body part that its own screen never
  * shows (the screen puts the real armor slot there), so nothing may be put into those on an NPC.
  */
 @GameTestHolder(NpcMod.MODID)
@@ -36,6 +36,7 @@ public class ArmorSlotTests {
 
     @GameTest(template = "arena", timeoutTicks = 200)
     public static void shiftClickedSpareArmorStaysInInventory(GameTestHelper h) {
+        if (absent(h)) return;
         var owner = owner(h);
         var bot = hire(h, owner, "SpareArmor", false);
         for (int i = 0; i < SLOTS.length; i++) {
@@ -60,6 +61,7 @@ public class ArmorSlotTests {
 
     @GameTest(template = "arena", timeoutTicks = 200)
     public static void autoEquippedArmorGoesOnTheBody(GameTestHelper h) {
+        if (absent(h)) return;
         var owner = owner(h);
         var bot = hire(h, owner, "ArmorUp", true);
         for (int i = 0; i < SLOTS.length; i++) bot.getInventory().setItem(9 + i, new ItemStack(ARMOR.get(i)));
@@ -73,6 +75,7 @@ public class ArmorSlotTests {
     /** Worlds saved before the fix can hold armor in those slots. It must stay reachable. */
     @GameTest(template = "arena", timeoutTicks = 200)
     public static void armorAlreadyInAHiddenSlotCanBeTakenBack(GameTestHelper h) {
+        if (absent(h)) return;
         var owner = owner(h);
         var bot = hire(h, owner, "Stranded", false);
         var hidden = AccessoriesCapability.get(bot).getContainers().get("accessories:head").getAccessories();
@@ -91,6 +94,12 @@ public class ArmorSlotTests {
         h.assertTrue(bot.getInventory().countItem(Items.DIAMOND_HELMET) == 1, "helmet is not in the NPC inventory");
         owner.closeContainer();
         finish(h, owner, bot);
+    }
+
+    private static boolean absent(GameTestHelper h) {
+        if (net.neoforged.fml.ModList.get().isLoaded("accessories")) return false;
+        h.succeed();
+        return true;
     }
 
     private static ServerPlayer owner(GameTestHelper h) {
