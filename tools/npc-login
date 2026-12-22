@@ -1,0 +1,26 @@
+#!/bin/bash
+# Use provider-owned sign-in inside a dedicated Linux home. Never export a provider token.
+set -eu
+umask 077
+case "${1:-}" in
+    gemini|grok) provider=$1 ;;
+    *) echo "Usage: npc-login gemini|grok" >&2; exit 2 ;;
+esac
+base="$HOME/.local/share/autisnautics-npc/accounts/$provider"
+mkdir -p "$base/.local/bin" "$base/work"
+chmod 700 "$base"
+cd "$base/work"
+path="$base/.local/bin:/usr/bin:/bin"
+if ! PATH="$path" command -v "$provider" >/dev/null; then
+    echo "Install $provider in $base/.local/bin or /usr/bin first." >&2
+    exit 1
+fi
+environment=("HOME=$base" "PATH=$path" "TERM=${TERM:-xterm}" "LANG=C.UTF-8")
+for var in DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY; do
+    if [[ -n "${!var:-}" ]]; then environment+=("$var=${!var}"); fi
+done
+if [[ $provider == grok ]]; then
+    exec env -i "${environment[@]}" grok login --oauth
+fi
+echo 'Select Sign in with Google, then exit Gemini after login. Leave this profile free of extensions and hooks.'
+exec env -i "${environment[@]}" gemini

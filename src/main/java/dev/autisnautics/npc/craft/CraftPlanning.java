@@ -129,6 +129,25 @@ public final class CraftPlanning {
         return book(server).thenApplyAsync(k -> answer(k, q), thread);
     }
 
+    /** Non-blocking read of the same modpack index used by the planner. */
+    public String describeOutput(MinecraftServer server,String name) {
+        var snapshot=book(server).getNow(null);
+        if(snapshot==null)return "Recipe index still loading";
+        var data=snapshot.book;
+        int id=data.id(name);
+        if(id<0)return "No indexed recipes for "+name;
+        var out=new StringBuilder(name);
+        for(var recipe:data.allRecipes(id).stream().sorted(java.util.Comparator.comparing(r->r.station()==null)).limit(4).toList()){
+            out.append(" | ").append(recipe.id()).append(" yields ").append(recipe.count())
+               .append(" via ").append(recipe.station()==null?"unsupported "+recipe.type():recipe.station());
+            for(int i=0;i<recipe.sets().length && i<12 && out.length()<1100;i++){
+                out.append(" ").append(recipe.counts()[i]).append("x").append(data.options(recipe.sets()[i]).stream().limit(3).toList());
+            }
+        }
+        out.append(" | drops ").append(data.dropsOf(id).stream().limit(4).toList());
+        return out.toString();
+    }
+
     /** "n recipes, ..." for logs and /npc debugging. */
     public CompletableFuture<String> stats(MinecraftServer server) {
         return book(server).thenApply(k -> String.format("%d workable recipes (%d known in all), %d items, %d ingredient lists, built in %d ms",

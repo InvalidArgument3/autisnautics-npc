@@ -47,7 +47,7 @@ final class Support {
         if (danger != null && (bot.distanceToSqr(danger) <= 36 || bot.getHealth() >= bot.getMaxHealth() * .8f))
             return false;
         if (bot.tickCount < nextScan || combat.busy() || bot.isUsingItem()) return false;
-        nextScan = bot.tickCount + 20;
+        nextScan = bot.tickCount + bot.brain.practice.work().choose(20,15,12);
         var choices = api.available(bot);
         if (hurt(bot) && support(choices, SupportType.SELF, bot)) return true;
         if (choices.isEmpty() && !bot.record.autoEquip) return false;

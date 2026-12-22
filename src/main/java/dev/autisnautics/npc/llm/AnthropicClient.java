@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -33,7 +34,8 @@ public final class AnthropicClient implements LlmClient {
 
     private final HttpClient http;
     private final ExecutorService io;
-    private final String url, model, key;
+    private final String url, model, key, routine;
+    private final boolean chat;
     private final LlmBudget budget;
     private final Duration timeout;
     private final Set<Object> inFlight = ConcurrentHashMap.newKeySet();
@@ -41,11 +43,17 @@ public final class AnthropicClient implements LlmClient {
     private boolean loggedOff;
 
     public AnthropicClient(String url, String model, String key, LlmBudget budget) {
-        this(url, model, key, budget, Duration.ofSeconds(15));
+        this(url, model, key, budget, Duration.ofSeconds(url.endsWith("/chat/completions")?90:15));
     }
 
     AnthropicClient(String url, String model, String key, LlmBudget budget, Duration timeout) {
+        this(url,model,key,budget,timeout,"");
+    }
+
+    AnthropicClient(String url,String model,String key,LlmBudget budget,Duration timeout,String routine){
+        this.routine=routine.strip();
         this.url = url;
+        chat=URI.create(url).getPath().endsWith("/chat/completions");
         this.model = model;
         this.key = key;
         this.budget = budget;
@@ -58,17 +66,45 @@ public final class AnthropicClient implements LlmClient {
         });
     }
 
+    String select(Request request){
+        if(!routine.isEmpty() && !request.development() && request.workers().isEmpty()
+                && request.orderText().startsWith("WORK LOOP | routine | "))return routine;
+        return model;
+    }
+
     @Override
     public CompletableFuture<JsonObject> ask(Request request) {
+        var selected = select(request);
+        var payload = chat ? request.toChatJson(selected) : request.toApiJson(selected);
+        if (Providers.OPENAI.endpoint.equals(url)) {
+            payload.remove("temperature");
+            payload.remove("max_tokens");
+            payload.addProperty("max_completion_tokens", 4096);
+        }
+        return submit(request.botId(), request.askerId(), payload);
+    }
+
+    @Override
+    public CompletableFuture<String> order(UUID bot, UUID owner, String text) {
+        JsonObject body = new Request(bot, owner, "", "", 0, 0, 0, 0,
+            java.util.Map.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(), null).toApiJson(model);
+        body.addProperty("system", OrderParser.systemPrompt());
+        body.getAsJsonArray("messages").get(0).getAsJsonObject().addProperty("content", text);
+        body.getAsJsonArray("tools").get(0).getAsJsonObject().add("input_schema",
+            OrderParser.responseFormat().getAsJsonObject("json_schema").get("schema"));
+        return submit(bot, owner, body).thenApply(JsonObject::toString);
+    }
+
+    private CompletableFuture<JsonObject> submit(UUID bot, UUID owner, JsonObject payload) {
         if (off) return failed("llm is off");
-        if (!inFlight.add(request.botId())) return failed("already waiting for an answer for that bot");
-        if (!budget.tryAcquire(request.askerId())) {
-            inFlight.remove(request.botId());
+        if (!inFlight.add(bot)) return failed("already waiting for an answer for that bot");
+        if (!budget.tryAcquire(owner)) {
+            inFlight.remove(bot);
             return failed("llm budget used up");
         }
-        String body = request.toApiJson(model).toString();
+        String body = payload.toString();
         CompletableFuture<JsonObject> out = CompletableFuture.supplyAsync(() -> send(body, 0, body.length()), io);
-        out.whenComplete((answer, err) -> inFlight.remove(request.botId()));
+        out.whenComplete((answer, err) -> inFlight.remove(bot));
         return out;
     }
 
@@ -93,10 +129,11 @@ public final class AnthropicClient implements LlmClient {
     }
 
     private Answer sendOnce(String body, int attempt) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-            .timeout(timeout)
-            .header("x-api-key", key)
-            .header("anthropic-version", "2023-06-01")
+        var builder=HttpRequest.newBuilder(URI.create(url)).timeout(timeout);
+        if(chat) {
+            if(!key.isBlank()) builder.header("Authorization","Bearer "+key);
+        } else builder.header("x-api-key",key).header("anthropic-version","2023-06-01");
+        HttpRequest request=builder
             .header("content-type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build();
@@ -147,6 +184,17 @@ public final class AnthropicClient implements LlmClient {
             throw e;
         } catch (RuntimeException e) {
             throw new IllegalStateException("llm answer was not understood");
+        }
+        if(chat) {
+            try {
+                String data=root.getAsJsonArray("choices").get(0).getAsJsonObject().getAsJsonObject("message").get("content").getAsString();
+                data=data.strip();
+                if(data.startsWith("```json") && data.endsWith("```") && data.length()>=10)
+                    data=data.substring(7,data.length()-3).strip();
+                var usage=root.getAsJsonObject("usage");
+                return new Answer(JsonParser.parseString(data).getAsJsonObject(),
+                    usage!=null && usage.has("total_tokens")?usage.get("total_tokens").getAsInt():0);
+            } catch(RuntimeException invalid) { throw new IllegalStateException("Invalid chat action"); }
         }
         JsonObject input = null;
         JsonArray content = root.has("content") && root.get("content").isJsonArray() ? root.getAsJsonArray("content") : null;

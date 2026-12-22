@@ -1,0 +1,18 @@
+[Unit]
+Description=Private NPC Astra planner via ChatGPT Codex
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.local/share/npc-astra/npc_astra.py
+WorkingDirectory=%h/.local/share/npc-astra/empty
+Environment=NPC_BRIDGE_KEY_FILE=%h/.var/app/org.prismlauncher.PrismLauncher/config/autisnautics_npc/astra-bridge.key
+Environment=JAVA_HOME=%h/.local/opt/jdk-21.0.13+9
+Environment=GRADLE_USER_HOME=%h/Downloads/npc-handoff/github-npc/.gradle-fullpack/real
+Environment=NPC_LAB_ROOT=%h/Downloads/npc-handoff/github-npc
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

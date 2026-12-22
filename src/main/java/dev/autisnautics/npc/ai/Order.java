@@ -23,6 +23,7 @@ public final class Order {
     @Nullable public final UUID target;
     @Nullable public final String blocks; // GATHER: block id or #tag; CRAFT: item id, or @block for a tool that can harvest it; DEPOSIT, WITHDRAW: item id or #tag, null = all
     public final int count;               // GATHER: blocks to mine, 0 = until full; CRAFT: how many to make; DEPOSIT, WITHDRAW: how many items, 0 = all; BUILD: facing as a 2D direction value
+    public long machineOutput; // Target items collected directly from Create processing handlers.
     public int progress;                  // how much of count is done
     @Nullable public final Order resume;  // what to go back to
     /** CRAFT: its own crafting table and furnace, to be picked up again. */
@@ -273,6 +274,7 @@ public final class Order {
         if (scoutIndex > 0) t.putInt("scoutIndex", scoutIndex);
         if (scoutSite != null) t.putLong("scoutSite", scoutSite.asLong());
         if (toolAttempts > 0) t.putInt("toolAttempts", toolAttempts);
+        if(machineOutput>0)t.putLong("machineOutput",machineOutput);
         if (progress != 0) t.putInt("progress", progress);
         if (!placed.isEmpty()) t.putLongArray("placed", placed.stream().mapToLong(BlockPos::asLong).toArray());
         if (schematic!=null) {
@@ -347,6 +349,7 @@ public final class Order {
             if(o.blocks==null || o.count<1 || o.count>64 || !t.contains("marketDimension")) return follow();
             o.marketDimension=t.getString("marketDimension");
         }
+        o.machineOutput=t.getLong("machineOutput");
         o.progress = t.getInt("progress");
         for (long p : t.getLongArray("placed")) o.placed.add(BlockPos.of(p));
         return o;

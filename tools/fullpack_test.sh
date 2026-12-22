@@ -16,6 +16,18 @@ if [[ -d run-fullpack/world ]]; then
 fi
 log="run-fullpack/test-$stamp.log"
 echo "Headless output in $log"
+# Both phases must use the same staged world and hold the same test lock.
+if [[ "${NPC_RETEST:-}" == deliveryrestart ]]; then
+    for phase in save resume; do
+        log="run-fullpack/test-$stamp-$phase.log"
+        echo "Delivery restart $phase in $log"
+        NPC_DELIVERY_RESTART="$phase" ./gradlew --project-cache-dir .gradle-fullpack -PfullPack test jar runGameTestServer >"$log" 2>&1
+        grep -Fxq 'NPC_TEST_PASSED deliveryrestart' "$log"
+        grep -F "NPC_RESTART_$phase " "$log"
+        grep -F 'All 1 required tests passed' "$log"
+    done
+    exit 0
+fi
 result=0
 ./gradlew --project-cache-dir .gradle-fullpack -PfullPack test jar runGameTestServer >"$log" 2>&1 || result=$?
 grep -E 'NPC_TEST_FAILED|GAME TESTS COMPLETE|All [0-9]+ required tests passed|Encountered an unexpected exception|FATAL' "$log" || true

@@ -2,6 +2,10 @@
 
 Player-based NPC bots for Minecraft 1.21.1 NeoForge. [Overview](../README.md) ? [Design and status](architecture.md)
 
+## Learning in your world
+
+Use `/npc mode Cora llm` and `/npc skill Cora live on` to enable learning on your own NPC. Check `/npc skill Cora tactics` for observed activities and `/npc skill Cora tactics navigation` for one comparison. Use `/npc skill Cora live off` to pause. Automatic model calls use the configured allowance. See [live tactics and named skills](runtime-development.md) for trial rules and reset commands.
+
 ## Mod compatibility
 
 All integrations are optional; bots still work with only NeoForge installed. Supported when the mod is present:

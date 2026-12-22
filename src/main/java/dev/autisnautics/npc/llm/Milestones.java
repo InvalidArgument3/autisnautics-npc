@@ -1,0 +1,90 @@
+package dev.autisnautics.npc.llm;
+
+import com.google.gson.*;
+import java.util.*;
+import java.util.function.ToIntFunction;
+
+/** Prerequisites are historical facts. A later craft may consume a completed input.
+ * The job's final stock and destination are always checked separately. */
+public final class Milestones {
+    private record Step(String id, Set<String> needs, JsonObject order, String item, int total){}
+    private final List<Step> steps=new ArrayList<>();
+    private final Set<String> done=new LinkedHashSet<>();
+    private boolean blocked;
+
+    public static Milestones parse(JsonArray rows){
+        if(rows.isEmpty() || rows.size()>16 || rows.toString().length()>4800)throw new IllegalArgumentException("Invalid milestone count or size");
+        var plan=new Milestones();
+        var seen=new HashSet<String>();
+        for(var row:rows){
+            var spec=row.getAsJsonObject();
+            String id=Program.checkName(spec.get("id").getAsString());
+            var needs=new LinkedHashSet<String>();
+            if(spec.has("after"))for(var dep:spec.getAsJsonArray("after")){
+                if(!seen.contains(dep.getAsString()))throw new IllegalArgumentException("Prerequisite must precede "+id);
+                needs.add(dep.getAsString());
+            }
+            if(!seen.add(id))throw new IllegalArgumentException("Duplicate milestone");
+            String item=spec.get("item").getAsString();
+            if(!item.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))throw new IllegalArgumentException("Expected registry item");
+            String action=spec.get("action").getAsString();
+            if(!Set.of("gather","craft","withdraw").contains(action))throw new IllegalArgumentException("Expected supply action");
+            if(action.equals("gather") && !spec.has("block"))throw new IllegalArgumentException("Missing source block");
+            if(action.equals("withdraw"))for(String key:List.of("x","y","z"))Program.integer(spec,key,-30000000,30000000);
+            plan.steps.add(new Step(id,needs,spec.deepCopy(),item,Program.integer(spec,"count",1,2304)));
+        }
+        return plan;
+    }
+    boolean validItems(java.util.function.Predicate<String> installed){
+        return steps.stream().allMatch(s->installed.test(s.item));
+    }
+    private Step ready(){
+        for(var step:steps)if(!done.contains(step.id) && done.containsAll(step.needs))return step;
+        return null;
+    }
+    public JsonObject next(ToIntFunction<String> inventory){
+        if(blocked)return null;
+        for(Step s=ready();s!=null;s=ready()){
+            int left=s.total-inventory.applyAsInt(s.item);
+            if(left<=0){done.add(s.id);continue;}
+            var order=s.order.deepCopy();
+            order.addProperty("count",left);
+            return order;
+        }
+        return null;
+    }
+    public boolean confirm(ToIntFunction<String> inventory){
+        var step=ready();
+        if(step==null)return true;
+        if(inventory.applyAsInt(step.item)<step.total){blocked=true;return false;}
+        done.add(step.id);return true;
+    }
+    public void block(){blocked=true;}
+    public void retry(){blocked=false;}
+    public String status(){
+        var parts=new ArrayList<String>();
+        for(var s:steps)parts.add(s.id+" "+(done.contains(s.id)?"done":s.total+" "+s.item+" after "+s.needs));
+        return (blocked?"Needs revision. ":"")+String.join(" | ",parts);
+    }
+    public String materials(ToIntFunction<String> inventory){
+        var parts=new ArrayList<String>();
+        for(var s:steps)if(!done.contains(s.id)){
+            int have=inventory.applyAsInt(s.item);
+            parts.add(s.id+" "+s.item+" have "+have+", need "+s.total+", short "+Math.max(0,s.total-have));
+        }
+        return String.join(" | ",parts);
+    }
+    public String save(){
+        var json=new JsonObject();var rows=new JsonArray();
+        steps.forEach(s->rows.add(s.order));json.add("steps",rows);
+        json.add("done",new Gson().toJsonTree(done));json.addProperty("blocked",blocked);
+        return json.toString();
+    }
+    public static Milestones load(String text){
+        var json=JsonParser.parseString(text).getAsJsonObject();
+        var plan=parse(json.getAsJsonArray("steps"));
+        for(var id:json.getAsJsonArray("done"))plan.done.add(id.getAsString());
+        plan.blocked=json.get("blocked").getAsBoolean();
+        return plan;
+    }
+}

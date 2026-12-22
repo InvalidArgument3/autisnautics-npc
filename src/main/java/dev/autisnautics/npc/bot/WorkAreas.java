@@ -25,8 +25,18 @@ public final class WorkAreas {
     private final Map<String, ServerLevel> byDimension = new HashMap<>();
     private final AreaCore core = new AreaCore(new ServerBackend());
 
+    // Only remote ticket holders count. Natural-area admission happens for every
+    // active worker and must not scan the world roster.
+    private final Map<UUID,java.util.Set<UUID>> remote=new HashMap<>();
+
+    private void forget(BotRecord bot){
+        var ids=remote.get(bot.owner);
+        if(ids!=null && ids.remove(bot.id) && ids.isEmpty())remote.remove(bot.owner);
+    }
+
     public void tick(int tick) {
         core.tick(tick);
+        if(NpcConfig.REMOTE_CHUNKS.get()<=0)remote.clear();
     }
 
     /** Record newly loaded live full chunks so terrain safety checks avoid redundant disk reads. */
@@ -45,11 +55,20 @@ public final class WorkAreas {
         String dim = register(level);
         AreaCore.Cell current = new AreaCore.Cell(dim, pos.x, pos.z);
         AreaCore.Cell next = lookaheadPos == null ? null : new AreaCore.Cell(dim, lookaheadPos.x, lookaheadPos.z);
+        boolean held=core.holdsRemote(r.id);
+        if(active && !held){
+            int cap=Settlement.OWNER.equals(r.owner)?NpcConfig.FACTION_AREAS.get():NpcConfig.OWNER_AREAS.get();
+            int inUse=remote.getOrDefault(r.owner,java.util.Set.of()).size();
+            if(inUse>=cap) active=false;
+        }
         boolean scout = active && r.order.scouting() && NpcConfig.GENERATE_WHILE_SCOUTING.get()
             && NpcConfig.EXPLORE_RADIUS.get() > 0 && BotManager.get().onlineOwner(r) != null;
         boolean generate = scout && withinSearch(level, r, pos);
         AreaCore.Outcome out = core.admit(r.id, current, next, active, allowExistingGrace, generate,
             generate && lookaheadPos != null && withinSearch(level, r, lookaheadPos));
+        boolean holding=core.holdsRemote(r.id);
+        if(!held && holding)remote.computeIfAbsent(r.owner,k->new java.util.HashSet<>()).add(r.id);
+        if(held && !holding)forget(r);
         r.areaState = out.state();
         r.lookaheadBlocked = out.lookaheadBlocked();
         return out.ready();
@@ -66,6 +85,7 @@ public final class WorkAreas {
 
     public void release(BotRecord r) {
         core.release(r.id);
+        forget(r);
         r.areaState = "dormant";
         r.checkedArea = null;
         r.retryArea = 0;
@@ -74,6 +94,7 @@ public final class WorkAreas {
 
     public void clearAll() {
         core.clearAll();
+        remote.clear();
     }
 
     public boolean holdsRemote(BotRecord r) {

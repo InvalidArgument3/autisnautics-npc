@@ -54,7 +54,7 @@ final class Breath {
         if ((under || !bot.onGround()) && nav.state() != Navigator.State.MOVING && !bot.brain.miner.busy()) bot.setJumping(true); // or it would sink
         int supply = bot.getAirSupply();
         if (!gasping) {
-            if (!under || supply > reserve() || bot.canBreatheUnderwater() || net.minecraft.world.effect.MobEffectUtil.hasWaterBreathing(bot)) return false;
+            if (!under || supply > Math.min(ENOUGH-20,reserve()+bot.brain.practice.style("AIR").choose(0,10,25)) || bot.canBreatheUnderwater() || net.minecraft.world.effect.MobEffectUtil.hasWaterBreathing(bot)) return false;
             gasping = true;
             dives++;
             look = 0;
@@ -67,7 +67,7 @@ final class Breath {
             return true;
         }
         if (--look <= 0) { // under a roof: where is the nearest place to come up?
-            look = 40;
+            look = bot.brain.practice.style("AIR").choose(40,30,24);
             air = nearestAir();
             if (air == null) air = dry; // back the way it came
         }

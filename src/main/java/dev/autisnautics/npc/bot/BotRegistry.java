@@ -1,5 +1,6 @@
 package dev.autisnautics.npc.bot;
 
+import dev.autisnautics.npc.ai.TeamGoal;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -14,6 +15,7 @@ import java.util.UUID;
 /** All bots on the server, stored in data/autisnautics_npc_bots.dat of the overworld. */
 public final class BotRegistry extends SavedData {
     public static final String ID = "autisnautics_npc_bots";
+    public final Settlement director=new Settlement();
     public final TerrainZones zones=new TerrainZones();
     private final Map<UUID, BotRecord> bots = new LinkedHashMap<>();
 
@@ -26,6 +28,34 @@ public final class BotRegistry extends SavedData {
             BotRecord rec = BotRecord.load(list.getCompound(i));
             r.bots.put(rec.id, rec);
         }
+        ListTag teams = tag.getList("teams", Tag.TAG_COMPOUND);
+        for (int i = 0; i < teams.size(); i++) {
+            CompoundTag saved = teams.getCompound(i);
+            TeamGoal goal = TeamGoal.restore(new TeamGoal.Snapshot(saved.getString("item"),
+                    saved.getInt("left"), saved.getInt("failures"), saved.getIntArray("preferences"),
+                    saved.getLongArray("retry"),
+                    saved.contains("destination") ? new TeamGoal.Destination(saved.getString("destination"), saved.getLong("port")) : null,
+                    saved.getIntArray("cargo"), saved.getInt("missed")));
+            if (goal == null) continue;
+            var item = net.minecraft.resources.ResourceLocation.tryParse(goal.item);
+            if (item == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(item)) continue;
+            UUID owner = null;
+            for (int slot = 0; slot < goal.size(); slot++) {
+                String key = "member" + slot;
+                if (!saved.hasUUID(key)) continue;
+                BotRecord member = r.get(saved.getUUID(key));
+                if (member == null || member.team != null || member.order.standing() != member.order) continue;
+                if (owner == null) owner = member.owner;
+                if (!owner.equals(member.owner)) continue;
+                member.team = goal;
+                member.teamSlot = slot;
+            }
+            for (int slot=0;slot<goal.size();slot++) {
+                var member = saved.hasUUID("member"+slot) ? r.get(saved.getUUID("member"+slot)) : null;
+                if (member==null || member.team!=goal || member.teamSlot!=slot) goal.abandon(slot);
+            }
+        }
+        r.director.load(new String(tag.getByteArray("settlement"),java.nio.charset.StandardCharsets.UTF_8));
         r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
         return r;
     }
@@ -33,8 +63,39 @@ public final class BotRegistry extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider provider) {
         ListTag list = new ListTag();
-        for (BotRecord r : bots.values()) list.add(r.save());
+        Map<TeamGoal, CompoundTag> members = new LinkedHashMap<>();
+        Map<TeamGoal, int[]> progress = new LinkedHashMap<>();
+        for (BotRecord r : bots.values()) {
+            CompoundTag saved = r.save();
+            list.add(saved);
+            if (r.team == null) continue;
+            int[] counts = progress.computeIfAbsent(r.team, goal -> new int[goal.size()]);
+            if (r.entity != null) {
+                var brain = r.entity.brain;
+                counts[r.teamSlot] = brain.batchProgress();
+                saved.put("order", brain.checkpointOrder().save());
+            }
+            members.computeIfAbsent(r.team, goal -> new CompoundTag()).putUUID("member" + r.teamSlot, r.id);
+        }
+        ListTag teams = new ListTag();
+        members.forEach((goal, ids) -> {
+            var snapshot = goal.checkpoint(progress.get(goal));
+            ids.putString("item", snapshot.item());
+            ids.putInt("left", snapshot.left());
+            ids.putInt("failures", snapshot.failures());
+            ids.putIntArray("preferences", snapshot.preferences());
+            ids.putLongArray("retry", snapshot.retry());
+            if (snapshot.destination()!=null) {
+                ids.putString("destination",snapshot.destination().dimension());
+                ids.putLong("port",snapshot.destination().pos());
+                ids.putIntArray("cargo",snapshot.cargo());
+                ids.putInt("missed",snapshot.missed());
+            }
+            teams.add(ids);
+        });
+        tag.put("teams", teams);
         tag.put("bots", list);
+        tag.putByteArray("settlement",director.save().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         tag.put("terrainZones",zones.save());
         return tag;
     }
