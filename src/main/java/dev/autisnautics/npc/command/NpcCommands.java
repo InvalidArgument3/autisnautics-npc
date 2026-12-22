@@ -96,6 +96,54 @@ public final class NpcCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
         d.register(Commands.literal("npc")
+            .then(Commands.literal("sort")
+                .executes(c -> {
+                    ServerPlayer p = c.getSource().getPlayerOrException();
+                    BotManager m = BotManager.getOrNull();
+                    if (m == null) return reply(c, Component.literal("Bot manager not ready."));
+                    var bots = m.botsOf(p.getUUID());
+                    if (bots.isEmpty()) return reply(c, Component.literal("No NPC found."));
+                    BotPlayer bot = bots.get(0).entity;
+                    if (bot == null) return reply(c, Component.literal("NPC is not loaded."));
+                    int moved = dev.autisnautics.npc.sort.NpcSorter.runPass(bot);
+                    return reply(c, Component.literal("[NPC Sort] Moved " + moved + " items."));
+                })
+                .then(Commands.literal("status")
+                    .executes(c -> {
+                        ServerPlayer p = c.getSource().getPlayerOrException();
+                        var reg = dev.autisnautics.npc.sort.SortRegistry.get(p.serverLevel());
+                        return reply(c, Component.literal("[NPC Sort] " + reg.countForOwner(p.getUUID()) + " configured containers."));
+                    }))
+                .then(Commands.literal("role")
+                    .then(Commands.argument("role", StringArgumentType.word())
+                        .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                            .executes(c -> {
+                                ServerPlayer p = c.getSource().getPlayerOrException();
+                                BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                                var role = dev.autisnautics.npc.sort.SortFilter.Role.byName(StringArgumentType.getString(c, "role"));
+                                var reg = dev.autisnautics.npc.sort.SortRegistry.get(p.serverLevel());
+                                String dim = p.serverLevel().dimension().location().toString();
+                                var existing = reg.get(dim, pos);
+                                if (existing != null && !existing.owner().equals(p.getUUID()) && !p.hasPermissions(2))
+                                    return reply(c, Component.literal("[NPC Sort] Not your container."));
+                                var rules = existing == null ? List.<String>of() : existing.rules().stream().map(dev.autisnautics.npc.sort.SortFilter.Rule::raw).toList();
+                                boolean smart = existing == null || existing.smartMatch();
+                                reg.put(dim, pos, p.getUUID(), role, rules, smart);
+                                return reply(c, Component.literal("[NPC Sort] Set " + role.label + " at " + pos.toShortString()));
+                            }))))
+                .then(Commands.literal("clear")
+                    .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                        .executes(c -> {
+                            ServerPlayer p = c.getSource().getPlayerOrException();
+                            BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
+                            var reg = dev.autisnautics.npc.sort.SortRegistry.get(p.serverLevel());
+                            String dim = p.serverLevel().dimension().location().toString();
+                            var existing = reg.get(dim, pos);
+                            if (existing != null && !existing.owner().equals(p.getUUID()) && !p.hasPermissions(2))
+                                return reply(c, Component.literal("[NPC Sort] Not your container."));
+                            reg.remove(dim, pos);
+                            return reply(c, Component.literal("[NPC Sort] Cleared " + pos.toShortString()));
+                        }))))
             .then(Commands.literal("haltSettlement").requires(source->source.hasPermission(2))
                 .executes(c->reply(c,Component.literal(BotManager.get().registry.director.pause()))))
             .then(Commands.literal("settlement").then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->
