@@ -145,6 +145,7 @@ public final class NpcMod {
     }
 
     private static void payloads(net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent e) {
+        dev.autisnautics.npc.network.LlmAdmin.register(e.registrar("1").optional());
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.Roster.TYPE,
             dev.autisnautics.npc.network.Roster.CODEC,(payload,ctx)->ctx.enqueueWork(() ->
                 dev.autisnautics.npc.client.ClientMod.showRoster(payload)));
