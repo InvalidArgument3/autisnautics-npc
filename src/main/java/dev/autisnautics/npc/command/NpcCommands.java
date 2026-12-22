@@ -188,6 +188,7 @@ public final class NpcCommands {
                     r.entity.brain.say(Component.literal(StringArgumentType.getString(c, "line")));
                     return 1;
                 }))))
+            .then(SkinCommands.skin())
             .then(Commands.literal("list").executes(NpcCommands::list))
             .then(Commands.literal("guide").executes(NpcCommands::guide))
             .then(Commands.literal("group").then(botArg()
@@ -852,7 +853,7 @@ public final class NpcCommands {
         return order(c, r -> Order.gather(spec, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, radius, count));
     }
 
-    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> botArg() {
+    static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> botArg() {
         return Commands.argument("bot", StringArgumentType.word()).suggests(BOT_NAMES);
     }
 
@@ -865,7 +866,7 @@ public final class NpcCommands {
     }
 
     /** Bots named by the "bot" argument that the source may command. */
-    private static List<BotRecord> resolve(CommandContext<CommandSourceStack> c, boolean single) throws CommandSyntaxException {
+    static List<BotRecord> resolve(CommandContext<CommandSourceStack> c, boolean single) throws CommandSyntaxException {
         BotManager m = BotManager.get();
         String name = StringArgumentType.getString(c, "bot");
         ServerPlayer p = c.getSource().getPlayer();

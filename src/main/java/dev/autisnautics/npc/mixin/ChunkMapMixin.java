@@ -25,7 +25,7 @@ import java.util.List;
  * around them. They keep only the small ticket BotManager gives them.
  */
 @Mixin(ChunkMap.class)
-abstract class ChunkMapMixin {
+abstract class ChunkMapMixin implements dev.autisnautics.npc.skin.Retrack {
     @Inject(method = "skipPlayer", at = @At("HEAD"), cancellable = true)
     private void autisnauticsNpc$skipBots(ServerPlayer player, CallbackInfoReturnable<Boolean> cir) {
         if (player instanceof BotPlayer) cir.setReturnValue(true);
@@ -36,6 +36,14 @@ abstract class ChunkMapMixin {
 
     @Shadow @Final private Int2ObjectMap<ChunkMap.TrackedEntity> entityMap;
     @Shadow @Final ServerLevel level;
+
+    @Override
+    public void autisnauticsNpc$retrack(net.minecraft.world.entity.Entity entity) {
+        ChunkMap.TrackedEntity tracked = entityMap.get(entity.getId());
+        if (tracked == null) return;
+        for (ServerPlayer viewer : level.players()) tracked.removePlayer(viewer);
+        tracked.updatePlayers(level.players());
+    }
     @Shadow private void updatePlayerPos(ServerPlayer player) { throw new AssertionError(); }
 
     @Inject(method = "move", at = @At("HEAD"), cancellable = true)
