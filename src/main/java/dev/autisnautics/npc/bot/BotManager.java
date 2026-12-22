@@ -337,6 +337,8 @@ public final class BotManager {
             if (respawning) r.pendingRespawn = true;
             throw e;
         }
+        // A skin mod may dress joining players with a skin it saved for them; a skin chosen for the NPC wins.
+        if (r.worn != null) dev.autisnautics.npc.skin.Skins.refresh(server, r);
         dev.autisnautics.npc.compat.NeoOrigins.onLogin(bot);
         dev.autisnautics.npc.compat.LoginProtection.ready(bot);
         // NeoVitae grants operators on every development login, including synthetic players.

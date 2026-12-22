@@ -7,6 +7,7 @@ public final class NpcConfig {
     public static final int MAX_RESOURCE_RADIUS = 512;
     public static final ModConfigSpec SPEC;
     public static final ModConfigSpec.IntValue MAX_BOTS_PER_PLAYER;
+    public static final ModConfigSpec.BooleanValue SKIN_LINKS;
     public static final ModConfigSpec.IntValue PATH_NODES_PER_TICK;
     public static final ModConfigSpec.IntValue PATH_MAX_NODES;
     public static final ModConfigSpec.IntValue PATH_MAX_MICROS_PER_TICK;
@@ -140,6 +141,11 @@ public final class NpcConfig {
         LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
         LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);
         LLM_PER_PLAYER_PER_MINUTE = b.comment("llm requests per minute, per player.").defineInRange("perPlayerPerMinute", 4, 0, 10000);
+        b.pop();
+        b.push("skins");
+        SKIN_LINKS = b.comment("Allow /npc skin <bot> url. The link is sent to MineSkin (mineskin.org), which fetches the image, signs it",
+                "with a Mojang account and keeps a public copy. An optional MineSkin API key is read from",
+                "config/autisnautics_npc-mineskin.key; none is needed.").define("links", true);
         b.pop();
         SPEC = b.build();
     }
