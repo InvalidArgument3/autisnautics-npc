@@ -104,9 +104,13 @@ public final class InventoryHelper {
 
     public static int scaffoldSlot(Player p) {
         Inventory inv = p.getInventory();
-        if (isScaffold(inv.getSelected())) return inv.selected;
-        for (int i = 0; i < 36; i++) if (isScaffold(inv.getItem(i))) return i;
+        if (isScaffold(inv.getSelected()) && !reserved(p, inv.getSelected())) return inv.selected;
+        for (int i = 0; i < 36; i++) if (isScaffold(inv.getItem(i)) && !reserved(p, inv.getItem(i))) return i;
         return -1;
+    }
+
+    private static boolean reserved(Player p, ItemStack s) {
+        return p instanceof dev.autisnautics.npc.bot.BotPlayer b && b.brain != null && b.brain.reserved(s);
     }
 
     static int scaffolds(Player p) {

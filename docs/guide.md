@@ -81,6 +81,23 @@ If a craft order needs a machine the bot cannot operate, the bot can still gathe
 
 The bot whispers what still needs work and keeps the prepared items. Complete the machine step, give the result to the bot and repeat the order. Counts cover recipe item inputs the bot can identify. Check the machine recipe for fluids, special tools and additional attempts if the output is random.
 
+### Sorting containers
+
+A bot can empty an inbox into the containers you choose. Release R over **Select** and pick your bots, then choose **Sorting** on the wheel and right-click a container within reach. Set its role and save.
+
+| Role | What the bot does with it |
+| --- | --- |
+| Inbox | Takes items from it. |
+| Filtered | Puts items there that match its rules. |
+| Overflow | Puts anything there that no other container takes. |
+| None | Has no rules. With **Smart** on, it still receives items it already holds. |
+
+Add one rule at a time: an item (`diamond`, `create:andesite_alloy`), a tag (`#c:ingots`), a wildcard (`*_ore`), or any of these with `!` in front to exclude it. A name without a namespace means `minecraft:`. An exact item rule wins over a tag or wildcard, then a container that already holds the item (**Smart**), then overflow.
+
+To start, right-click anything that is not a container, or empty air, with the staff still on **Sorting**. `/npc sort` starts your nearest bot and `/npc sort Cora` a particular one. The bot carries the items on foot, so the job takes as long as the walking does. It stops when the inbox holds nothing more it can place and whispers what it left behind and why. It runs once; start it again after you add more to the inbox.
+
+The bot only uses containers you set up, that are in loaded chunks and that you are allowed to use. A double chest counts as one container. If the job is interrupted, items already picked up stay in the bot's inventory.
+
 ## Farm orders
 
 Start a bot at the farm. Substitute its name for Cora.
