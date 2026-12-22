@@ -2,10 +2,12 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Ae2StorageCompat;
+import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
@@ -149,6 +151,82 @@ public final class StorageIndex {
             if (!s.isEmpty() && s.is(sample.getItem())) return true;
         }
         return false;
+    }
+
+    /**
+     * Collect item IDs present in nearby owner-permitted cached containers (with bounded lazy
+     * discovery on cooldown). Used by {@link StorageRoutes#supplyItems} so crafting planners
+     * see Priority 2 undesignated chests even when manual storage rules are empty.
+     */
+    public static void collectNearbyItems(BotPlayer bot, Set<String> out, Set<String> supplyAttempts) {
+        if (!NpcConfig.AUTO_PULL_NEARBY.get()) return;
+        ServerLevel level = bot.serverLevel();
+        UUID owner = bot.record != null ? bot.record.owner : bot.getUUID();
+        int maxCached = NpcConfig.MAX_CACHED_STORAGES.get();
+        int radius = NpcConfig.STORAGE_SCAN_RADIUS.get();
+        ResourceLocation dim = level.dimension().location();
+
+        var cache = OWNER_CACHES.computeIfAbsent(owner,
+                id -> new Cache<>(maxCached, DEFAULT_TTL_TICKS, level::getGameTime));
+        cache.setMaxSize(maxCached);
+
+        for (PosKey key : cache.keys()) {
+            if (!key.dim().equals(dim)) continue;
+            BlockPos pos = key.pos();
+            if (!level.isLoaded(pos) || !pos.closerThan(bot.blockPosition(), radius + 4)) continue;
+            if (!Protection.canUse(bot, pos)) {
+                cache.invalidate(key);
+                continue;
+            }
+            var cap = cache.get(key);
+            if (cap != null) {
+                IItemHandler handler = cap.getCapability();
+                if (handler != null) collectHandlerItems(handler, pos, out, supplyAttempts);
+            }
+        }
+
+        long now = level.getGameTime();
+        long last = LAST_SCAN_TICK.getOrDefault(owner, Long.MIN_VALUE / 2);
+        if (now - last < 40L) return;
+        LAST_SCAN_TICK.put(owner, now);
+
+        BlockPos origin = bot.blockPosition();
+        int r = Math.min(radius, 32);
+        int found = 0;
+        for (int dy = -Math.min(r, 8); dy <= Math.min(r, 8); dy++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx * dx + dy * dy + dz * dz > r * r) continue;
+                    if (found >= maxCached) return;
+                    BlockPos pos = origin.offset(dx, dy, dz);
+                    if (!level.isLoaded(pos) || !Protection.canUse(bot, pos)) continue;
+                    boolean hasCap = level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null) != null;
+                    boolean isAe2 = Ae2StorageCompat.isAvailable() && Ae2StorageCompat.isGridHost(level, pos);
+                    if (!hasCap && !isAe2) continue;
+                    found++;
+                    PosKey pk = PosKey.of(dim, pos);
+                    BlockCapabilityCache<IItemHandler, Direction> capCache = hasCap
+                            ? BlockCapabilityCache.create(Capabilities.ItemHandler.BLOCK, level, pos.immutable(), null)
+                            : null;
+                    cache.put(pk, capCache, true);
+                    if (capCache != null) {
+                        IItemHandler h = capCache.getCapability();
+                        if (h != null) collectHandlerItems(h, pos, out, supplyAttempts);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void collectHandlerItems(IItemHandler handler, BlockPos pos, Set<String> out, Set<String> supplyAttempts) {
+        long posLong = pos.asLong();
+        for (int i = 0; i < handler.getSlots(); i++) {
+            ItemStack s = handler.getStackInSlot(i);
+            if (!s.isEmpty() && RecipeSupplies.plain(s) && !Packs.isPack(s)) {
+                String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
+                if (!supplyAttempts.contains(id + "@" + posLong)) out.add(id);
+            }
+        }
     }
 
     /**

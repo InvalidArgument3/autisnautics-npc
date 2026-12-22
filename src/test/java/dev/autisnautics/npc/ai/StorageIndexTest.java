@@ -91,4 +91,24 @@ class StorageIndexTest {
         assertEquals(0, StorageIndex.Cache.planExtract(10, 0, 64));
         assertEquals(0, StorageIndex.Cache.planExtract(10, 5, 0));
     }
+
+    @Test
+    void emptyDesignatedRulesStillDiscoverPermittedCachedContainer() {
+        AtomicLong clock = new AtomicLong(0);
+        var cache = new StorageIndex.Cache<String, String>(8, 600, clock::get);
+        cache.put("undesignated_chest", "oak_planks", true);
+
+        String picked = cache.selectBest(
+                List.of(),
+                k -> true,
+                k -> k.equals("undesignated_chest"));
+        assertEquals("undesignated_chest", picked);
+
+        // Claim-denied undesignated container is ignored
+        String denied = cache.selectBest(
+                List.of(),
+                k -> false,
+                k -> k.equals("undesignated_chest"));
+        assertNull(denied);
+    }
 }

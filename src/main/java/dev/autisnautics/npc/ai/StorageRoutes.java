@@ -111,7 +111,9 @@ public final class StorageRoutes {
     }
     /** Resolve datapack tags on the server thread before handing ids to the planner. */
     Set<String> supplyItems(BotPlayer bot, Order craft) {
-        if (rules.isEmpty() || craft.supplyAttempts.size() >= 32) return Set.of();
+        if (craft.supplyAttempts.size() >= 32) return Set.of();
+        boolean autoPull = dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get();
+        if (rules.isEmpty() && !autoPull) return Set.of();
         Set<String> ids = new TreeSet<>();
         for (Rule r : rules) {
             if (!r.dimension.equals(bot.level().dimension().location())) continue;
@@ -128,6 +130,9 @@ public final class StorageRoutes {
                 net.minecraft.core.registries.BuiltInRegistries.ITEM.getTag(tag).ifPresent(items ->
                     items.forEach(item -> ids.add(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.value()).toString())));
             }
+        }
+        if (autoPull) {
+            StorageIndex.collectNearbyItems(bot, ids, craft.supplyAttempts);
         }
         ids.removeAll(craft.supplyAttempts);
         if (craft.type == Order.Type.CRAFT) ids.remove(craft.blocks);
