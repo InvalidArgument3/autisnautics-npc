@@ -1,7 +1,9 @@
 package dev.autisnautics.npc.client;
 
+import dev.autisnautics.npc.network.SortOpenPayload;
 import dev.autisnautics.npc.network.SortRulePayload;
 import dev.autisnautics.npc.sort.SortFilter;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -25,18 +27,21 @@ public final class SortFilterScreen extends Screen {
     private final String dimension;
     private final BlockPos pos;
     private final List<String> rules = new ArrayList<>();
-    private SortFilter.Role role = SortFilter.Role.FILTERED;
-    private boolean smartMatch = true;
+    private SortFilter.Role role;
+    private boolean smartMatch;
     private String validationMsg = "";
     private EditBox ruleInput;
     private Button roleBtn;
     private Button smartBtn;
 
-    public SortFilterScreen(Screen parent, String dimension, BlockPos pos) {
+    public SortFilterScreen(Screen parent, SortOpenPayload open) {
         super(Component.literal("Sort Filter"));
         this.parent = parent;
-        this.dimension = dimension;
-        this.pos = pos;
+        this.dimension = open.dimension();
+        this.pos = BlockPos.of(open.pos());
+        this.role = SortFilter.Role.byName(open.role());
+        this.smartMatch = open.smartMatch();
+        this.rules.addAll(open.rules());
     }
 
     @Override
@@ -58,7 +63,7 @@ public final class SortFilterScreen extends Screen {
 
         ruleInput = new EditBox(font, left + 10, top + 48, 168, 18, Component.literal("Rule"));
         ruleInput.setMaxLength(SortFilter.MAX_RULE_LENGTH);
-        ruleInput.setHint(Component.literal("c:gems, create:*, !#c:trash"));
+        ruleInput.setHint(Component.literal("c:gems, create:*, !#c:trash").withStyle(ChatFormatting.DARK_GRAY));
         ruleInput.setResponder(text -> {
             if (text.isBlank()) {
                 validationMsg = "";
@@ -99,19 +104,40 @@ public final class SortFilterScreen extends Screen {
         validationMsg = "Added";
     }
 
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (ruleInput.isFocused() && (key == 257 || key == 335)) { // Enter
+            addCurrentRule();
+            return true;
+        }
+        return super.keyPressed(key, scan, modifiers);
+    }
+
     private void saveAndClose() {
+        // A rule still in the box counts: nobody types one to have Save throw it away.
+        if (!ruleInput.getValue().isBlank()) {
+            addCurrentRule();
+            if (!ruleInput.getValue().isBlank()) return;
+        }
         PacketDistributor.sendToServer(new SortRulePayload(dimension, pos.asLong(), role.name(), smartMatch, new ArrayList<>(rules)));
         onClose();
     }
 
+    /** The panel is part of the background: Screen.render blurs whatever was drawn before it. */
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g, mouseX, mouseY, partialTick);
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.renderBackground(g, mouseX, mouseY, partialTick);
         int left = (width - PANEL_W) / 2;
         int top = (height - PANEL_H) / 2;
-
         g.fill(left, top, left + PANEL_W, top + PANEL_H, 0xE6181A20);
         g.renderOutline(left, top, PANEL_W, PANEL_H, 0xFF555A66);
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        super.render(g, mouseX, mouseY, partialTick);
+        int left = (width - PANEL_W) / 2;
+        int top = (height - PANEL_H) / 2;
 
         g.drawString(font, "Sort Filter (" + pos.toShortString() + ")", left + 10, top + 8, 0xFFFFFFFF);
 
@@ -132,8 +158,6 @@ public final class SortFilterScreen extends Screen {
                 y += 11;
             }
         }
-
-        super.render(g, mouseX, mouseY, partialTick);
     }
 
     @Override

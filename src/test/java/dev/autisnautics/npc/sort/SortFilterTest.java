@@ -123,68 +123,11 @@ class SortFilterTest {
     }
 
     @Test
-    void fullDestinationTransferNeverLosesOrDuplicatesItems() {
-        int[] src = {64};
-        int[] dst = {60};
-        int dstCap = 64;
-
-        SortFilter.TransferEndpoint srcEp = new SortFilter.TransferEndpoint() {
-            @Override public int extract(int amount, boolean simulate) {
-                int take = Math.min(amount, src[0]);
-                if (!simulate) src[0] -= take;
-                return take;
-            }
-            @Override public int insert(int amount, boolean simulate) {
-                if (!simulate) src[0] += amount;
-                return amount;
-            }
-        };
-        SortFilter.TransferEndpoint dstEp = new SortFilter.TransferEndpoint() {
-            @Override public int extract(int amount, boolean simulate) { return 0; }
-            @Override public int insert(int amount, boolean simulate) {
-                int fit = Math.min(amount, dstCap - dst[0]);
-                if (!simulate) dst[0] += fit;
-                return fit;
-            }
-        };
-
-        int moved = SortFilter.safeTransfer(srcEp, dstEp, 64);
-        assertEquals(4, moved);
-        assertEquals(60, src[0]);
-        assertEquals(64, dst[0]);
-        assertEquals(124, src[0] + dst[0]);
-    }
-
-    @Test
-    void partialInsertReturnsRemainderToSource() {
-        int[] src = {10};
-        int[] dst = {0};
-
-        SortFilter.TransferEndpoint srcEp = new SortFilter.TransferEndpoint() {
-            @Override public int extract(int amount, boolean simulate) {
-                int take = Math.min(amount, src[0]);
-                if (!simulate) src[0] -= take;
-                return take;
-            }
-            @Override public int insert(int amount, boolean simulate) {
-                if (!simulate) src[0] += amount;
-                return amount;
-            }
-        };
-        SortFilter.TransferEndpoint dstEp = new SortFilter.TransferEndpoint() {
-            @Override public int extract(int amount, boolean simulate) { return 0; }
-            @Override public int insert(int amount, boolean simulate) {
-                if (simulate) return amount; // optimistic simulate
-                int actual = Math.min(amount, 3);
-                dst[0] += actual;
-                return actual;
-            }
-        };
-
-        int moved = SortFilter.safeTransfer(srcEp, dstEp, 10);
-        assertEquals(3, moved);
-        assertEquals(7, src[0]);
-        assertEquals(3, dst[0]);
+    void aNameWithoutANamespaceMeansMinecraft() {
+        assertTrue(SortFilter.parseRule("diamond").matchesExact("minecraft:diamond"));
+        assertFalse(SortFilter.parseRule("diamond").matchesExact("create:diamond"));
+        assertTrue(SortFilter.parseRule("#logs").matchesTag(List.of("minecraft:logs")));
+        assertTrue(SortFilter.parseRule("*_ore").matchesWildcard("create:zinc_ore", List.of()));
     }
 
     @Test

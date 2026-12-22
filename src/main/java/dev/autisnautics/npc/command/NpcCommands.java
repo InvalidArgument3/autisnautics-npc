@@ -17,6 +17,7 @@ import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.sort.SortContainers;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.PatchouliGuide;
 import dev.autisnautics.npc.ai.Formation;
@@ -97,17 +98,7 @@ public final class NpcCommands {
     public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
         d.register(Commands.literal("npc").then(LlmCommands.tree())
             .then(Commands.literal("sort")
-                .executes(c -> {
-                    ServerPlayer p = c.getSource().getPlayerOrException();
-                    BotManager m = BotManager.getOrNull();
-                    if (m == null) return reply(c, Component.literal("Bot manager not ready."));
-                    var bots = m.botsOf(p.getUUID());
-                    if (bots.isEmpty()) return reply(c, Component.literal("No NPC found."));
-                    BotPlayer bot = bots.get(0).entity;
-                    if (bot == null) return reply(c, Component.literal("NPC is not loaded."));
-                    int moved = dev.autisnautics.npc.sort.NpcSorter.runPass(bot);
-                    return reply(c, Component.literal("[NPC Sort] Moved " + moved + " items."));
-                })
+                .executes(c -> sort(c, null))
                 .then(Commands.literal("status")
                     .executes(c -> {
                         ServerPlayer p = c.getSource().getPlayerOrException();
@@ -121,14 +112,13 @@ public final class NpcCommands {
                                 ServerPlayer p = c.getSource().getPlayerOrException();
                                 BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
                                 var role = dev.autisnautics.npc.sort.SortFilter.Role.byName(StringArgumentType.getString(c, "role"));
-                                var reg = dev.autisnautics.npc.sort.SortRegistry.get(p.serverLevel());
-                                String dim = p.serverLevel().dimension().location().toString();
-                                var existing = reg.get(dim, pos);
-                                if (existing != null && !existing.owner().equals(p.getUUID()) && !p.hasPermissions(2))
-                                    return reply(c, Component.literal("[NPC Sort] Not your container."));
+                                Component denied = SortContainers.deny(p, pos);
+                                if (denied != null) return reply(c, denied);
+                                var existing = SortContainers.entry(p.serverLevel(), pos);
                                 var rules = existing == null ? List.<String>of() : existing.rules().stream().map(dev.autisnautics.npc.sort.SortFilter.Rule::raw).toList();
                                 boolean smart = existing == null || existing.smartMatch();
-                                reg.put(dim, pos, p.getUUID(), role, rules, smart);
+                                if (!SortContainers.put(p, pos, role, rules, smart))
+                                    return reply(c, Component.literal("[NPC Sort] Container limit reached."));
                                 return reply(c, Component.literal("[NPC Sort] Set " + role.label + " at " + pos.toShortString()));
                             }))))
                 .then(Commands.literal("clear")
@@ -138,12 +128,16 @@ public final class NpcCommands {
                             BlockPos pos = BlockPosArgument.getLoadedBlockPos(c, "pos");
                             var reg = dev.autisnautics.npc.sort.SortRegistry.get(p.serverLevel());
                             String dim = p.serverLevel().dimension().location().toString();
-                            var existing = reg.get(dim, pos);
-                            if (existing != null && !existing.owner().equals(p.getUUID()) && !p.hasPermissions(2))
-                                return reply(c, Component.literal("[NPC Sort] Not your container."));
-                            reg.remove(dim, pos);
+                            var halves = SortContainers.halves(p.serverLevel(), pos);
+                            for (BlockPos half : halves) {
+                                var existing = reg.get(dim, half);
+                                if (existing != null && !existing.owner().equals(p.getUUID()) && !p.hasPermissions(2))
+                                    return reply(c, Component.literal("[NPC Sort] Not your container."));
+                            }
+                            for (BlockPos half : halves) reg.remove(dim, half);
                             return reply(c, Component.literal("[NPC Sort] Cleared " + pos.toShortString()));
-                        }))))
+                        })))
+                .then(botArg().executes(c -> sort(c, resolve(c, false)))))
             .then(Commands.literal("haltSettlement").requires(source->source.hasPermission(2))
                 .executes(c->reply(c,Component.literal(BotManager.get().registry.director.pause()))))
             .then(Commands.literal("settlement").then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->
@@ -848,6 +842,24 @@ public final class NpcCommands {
 
     private interface Run {
         int run(CommandContext<CommandSourceStack> c) throws CommandSyntaxException;
+    }
+
+    /** Start a sort job: on the named bots, or on the caller's nearest one. */
+    private static int sort(CommandContext<CommandSourceStack> c, List<BotRecord> named) throws CommandSyntaxException {
+        BotManager m = BotManager.get();
+        List<BotRecord> bots = named;
+        if (bots == null) {
+            ServerPlayer p = c.getSource().getPlayerOrException();
+            bots = m.botsOf(p.getUUID()).stream()
+                .min(java.util.Comparator.comparingDouble(r -> r.entity != null && r.entity.level() == p.level()
+                    ? r.entity.distanceToSqr(p) : Double.MAX_VALUE))
+                .map(List::of).orElse(List.of());
+            if (bots.isEmpty()) throw NO_BOT.create();
+        }
+        int started = 0;
+        for (BotRecord r : bots) if (m.sort(r)) started++;
+        return reply(c, started == 0 ? Component.translatable("autisnautics_npc.sort.no_inbox")
+            : Component.translatable("autisnautics_npc.sort.started", started));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> bots(String literal, Run run) {

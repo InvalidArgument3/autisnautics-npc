@@ -8,6 +8,7 @@ import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.sort.SortContainers;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -50,7 +51,7 @@ import java.util.UUID;
  * selection (or to all your bots nearby if none are selected).
  */
 public class CommandStaffItem extends Item {
-    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP, SELECT, SUPPLY, PROTECT }
+    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP, SELECT, SUPPLY, PROTECT, SORT }
 
     private static final double RANGE = 64;
     private static final int GUARD_RADIUS = 8;
@@ -257,6 +258,25 @@ public class CommandStaffItem extends Item {
             }
             return;
         }
+        if(mode==Mode.SORT) {
+            // A container is set up; anything else (another block, a creature, the air) sends the bots off to sort.
+            if(block!=null && SortContainers.isContainer(sp.serverLevel(),block)) {
+                Component denied=SortContainers.deny(sp,block);
+                if(denied!=null) sp.displayClientMessage(denied,true);
+                else dev.autisnautics.npc.network.SortOpenPayload.send(sp,block);
+                return;
+            }
+            List<BotRecord> sorters=targets(sp,stack,m);
+            if(sorters.isEmpty()) {
+                sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.no_bots"), true);
+                return;
+            }
+            int started=0;
+            for(var r:sorters) if(m.sort(r)) started++;
+            sp.displayClientMessage(started==0 ? Component.translatable("autisnautics_npc.sort.no_inbox")
+                : Component.translatable("autisnautics_npc.sort.started",started).withStyle(ChatFormatting.GREEN), true);
+            return;
+        }
         if(mode==Mode.SUPPLY) {
             if(block==null || selection(stack).isEmpty() || !sp.canInteractWithBlock(block,0.5) || !sp.level().mayInteract(sp,block)) {
                 sp.displayClientMessage(Component.literal("Select your NPCs, then click an inventory within reach."),true);
@@ -318,7 +338,7 @@ public class CommandStaffItem extends Item {
                     : Order.craft(held, 1, botPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing());
                 case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, r.order.standing());
                 case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, r.order.standing());
-                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION, SELECT, SUPPLY, PROTECT -> null;
+                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION, SELECT, SUPPLY, PROTECT, SORT -> null;
             };
             if (o == null) {
                 sp.displayClientMessage(Component.translatable(mode == Mode.CRAFT ? "autisnautics_npc.staff.need_item" : "autisnautics_npc.staff.need_target"), true);
