@@ -273,33 +273,45 @@ public final class RecallAndLeashTests {
     @GameTest(template="arena",batch="npc_sable_deck",timeoutTicks=500)
     public static void sableDeckFollow(GameTestHelper h) {
         if(!net.neoforged.fml.ModList.get().isLoaded("sable")) { h.succeed(); return; }
-        stoneFloor(h,1,16,1,10);
-        var center=h.absolutePos(new BlockPos(9,1,5));
-        var lo=center.offset(-2,0,-2);
-        var hi=center.offset(2,0,2);
-        var deck=BlockPos.betweenClosedStream(lo,hi).map(BlockPos::immutable).toList();
-        for(var pos:deck) h.getLevel().setBlockAndUpdate(pos,Blocks.OAK_PLANKS.defaultBlockState());
-        var ship=dev.ryanhcode.sable.api.SubLevelAssemblyHelper.assembleBlocks(h.getLevel(),center,deck,
-            new dev.ryanhcode.sable.companion.math.BoundingBox3i(lo,hi));
-        var owner=owner(h,9,2,5);
-        var bot=BotManager.get().hire(owner.getUUID(),"Owner","DeckBot",h.getLevel(),h.absoluteVec(new Vec3(5.5,1,5.5)),null,true).entity;
-        bot.brain.accept(Order.follow());
-        var dock=h.absolutePos(new BlockPos(3,1,5));
-        h.startSequence().thenExecute(()->{
-            ((dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension)owner).sable$setTrackingSubLevel(ship);
-            var spot=BotManager.findSafeTeleportSpot(h.getLevel(),owner,bot.getBoundingBox(),bot.getRandom());
-            h.assertTrue(spot!=null && spot.y>center.getY()+0.8,"no clear deck spot "+spot);
-        }).thenIdle(5).thenExecute(()->{
-            h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship && Math.abs(bot.getY()-owner.getY())<0.35,
-                "failed boarding tracked="+(dev.autisnautics.npc.compat.Ships.under(bot)==ship)+" "+bot.position()+" owner "+owner.position()+" "+bot.brain.debugAction());
-            System.out.println("NPC Sable deck boarding verified");
-            bot.brain.accept(Order.goTo(dock));
-        }).thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==null
-            && bot.position().distanceTo(Vec3.atBottomCenterOf(dock))<1.6,"failed disembark "+bot.position()+" "+bot.brain.debugAction()))
-            .thenExecute(()->bot.brain.accept(Order.goTo(dev.autisnautics.npc.compat.Ships.nativeBlock(owner).east())))
-            .thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship,
-                "failed walk back "+bot.position()+" "+bot.brain.debugAction()+" "+bot.record.order.type))
-            .thenExecute(()->ChunkAndPlanningGameTests.releaseOwners(owner)).thenSucceed();
+        // GameTestServer puts arenas up to 15 million blocks out, and past about 8.4 million (2^23) Sable lets an
+        // assembled deck fall through stone. Build this scene within a million blocks of the origin instead.
+        var arena=h.absolutePos(BlockPos.ZERO);
+        int dx=Math.floorMod(arena.getX(),1_000_000)-arena.getX(), dz=Math.floorMod(arena.getZ(),1_000_000)-arena.getZ();
+        var forced=new java.util.ArrayList<net.minecraft.world.level.ChunkPos>();
+        var first=new net.minecraft.world.level.ChunkPos(arena.offset(dx,0,dz));
+        net.minecraft.world.level.ChunkPos.rangeClosed(first,new net.minecraft.world.level.ChunkPos(first.x+1,first.z+1))
+            .forEach(c->{if(h.getLevel().setChunkForced(c.x,c.z,true)) forced.add(c);});
+        // Wait for the chunks to tick: a bot hired before that is parked and replaced, and ticks are not real time here.
+        h.startSequence().thenWaitUntil(()->h.assertTrue(forced.stream().allMatch(c->h.getLevel().isPositionEntityTicking(c.getWorldPosition())),"deck chunks not ticking"))
+            .thenExecute(()->h.runAfterDelay(1,()->{
+            stoneFloor(h,1+dx,16+dx,1+dz,10+dz);
+            var center=h.absolutePos(new BlockPos(9+dx,1,5+dz));
+            var lo=center.offset(-2,0,-2);
+            var hi=center.offset(2,0,2);
+            var deck=BlockPos.betweenClosedStream(lo,hi).map(BlockPos::immutable).toList();
+            for(var pos:deck) h.getLevel().setBlockAndUpdate(pos,Blocks.OAK_PLANKS.defaultBlockState());
+            var ship=dev.ryanhcode.sable.api.SubLevelAssemblyHelper.assembleBlocks(h.getLevel(),center,deck,
+                new dev.ryanhcode.sable.companion.math.BoundingBox3i(lo,hi));
+            var owner=owner(h,9+dx,2,5+dz);
+            var bot=BotManager.get().hire(owner.getUUID(),"Owner","DeckBot",h.getLevel(),h.absoluteVec(new Vec3(5.5+dx,1,5.5+dz)),null,true).entity;
+            bot.brain.accept(Order.follow());
+            var dock=h.absolutePos(new BlockPos(3+dx,1,5+dz));
+            h.startSequence().thenExecute(()->{
+                ((dev.ryanhcode.sable.mixinterface.entity.entity_sublevel_collision.EntityMovementExtension)owner).sable$setTrackingSubLevel(ship);
+                var spot=BotManager.findSafeTeleportSpot(h.getLevel(),owner,bot.getBoundingBox(),bot.getRandom());
+                h.assertTrue(spot!=null && spot.y>center.getY()+0.8,"no clear deck spot "+spot);
+            }).thenIdle(5).thenExecute(()->{
+                h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship && Math.abs(bot.getY()-owner.getY())<0.35,
+                    "failed boarding tracked="+(dev.autisnautics.npc.compat.Ships.under(bot)==ship)+" "+bot.position()+" owner "+owner.position()+" "+bot.brain.debugAction());
+                System.out.println("NPC Sable deck boarding verified");
+                bot.brain.accept(Order.goTo(dock));
+            }).thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==null
+                && bot.position().distanceTo(Vec3.atBottomCenterOf(dock))<1.6,"failed disembark "+bot.position()+" "+bot.brain.debugAction()))
+                .thenExecute(()->bot.brain.accept(Order.goTo(dev.autisnautics.npc.compat.Ships.nativeBlock(owner).east())))
+                .thenWaitUntil(()->h.assertTrue(dev.autisnautics.npc.compat.Ships.under(bot)==ship,
+                    "failed walk back "+bot.position()+" "+bot.brain.debugAction()+" "+bot.record.order.type))
+                .thenExecute(()->{ChunkAndPlanningGameTests.releaseOwners(owner); forced.forEach(c->h.getLevel().setChunkForced(c.x,c.z,false));}).thenSucceed();
+        }));
     }
 
     @GameTest(template="arena",batch="npc_owned_tp",timeoutTicks=120)
