@@ -23,6 +23,7 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Hiring Contract: right-click to hire a bot. Rename the contract in an anvil to choose the bot's name
@@ -44,7 +45,10 @@ public class HireContractItem extends Item {
 
     public static ItemStack createFilled(CompoundTag data) {
         ItemStack stack = new ItemStack(NpcMod.HIRE_CONTRACT.get());
-        stack.set(NpcMod.BOT_DATA.get(), CustomData.of(data));
+        CompoundTag filled = data.copy();
+        // the registry remembers a placed ticket, so copies of this contract stay dead
+        if (!filled.hasUUID("Ticket")) filled.putUUID("Ticket", UUID.randomUUID());
+        stack.set(NpcMod.BOT_DATA.get(), CustomData.of(filled));
         stack.set(DataComponents.MAX_STACK_SIZE, 1);
         return stack;
     }
@@ -98,6 +102,16 @@ public class HireContractItem extends Item {
                     tag.getString("BotName"), tag.getString("OwnerName")).withStyle(ChatFormatting.RED), true);
                 return InteractionResultHolder.fail(stack);
             }
+            // A refused contract is kept as it is: it may be the only copy of the NPC's items.
+            UUID bot = tag.getCompound("Record").getUUID("id");
+            UUID ticket = tag.hasUUID("Ticket") ? tag.getUUID("Ticket") : null;
+            boolean present = m.byId(bot) != null;
+            if (present || ticket != null && m.registry.contractSpent(ticket)) {
+                sp.displayClientMessage(Component.translatable(present
+                    ? "autisnautics_npc.msg.already_placed" : "autisnautics_npc.msg.contract_spent",
+                    tag.getString("BotName")).withStyle(ChatFormatting.RED), false);
+                return InteractionResultHolder.fail(stack);
+            }
             if (!sp.isCreative() && m.botsOf(sp.getUUID()).size() >= max) {
                 sp.displayClientMessage(Component.translatable("autisnautics_npc.msg.too_many", max).withStyle(ChatFormatting.RED), false);
                 return InteractionResultHolder.fail(stack);
@@ -107,7 +121,11 @@ public class HireContractItem extends Item {
             Vec3 pos = hit.getType() == HitResult.Type.BLOCK
                 ? Vec3.atBottomCenterOf(hit.getBlockPos().relative(hit.getDirection()))
                 : sp.position();
-            m.unpackBot(tag, (ServerLevel) level, pos);
+            try {
+                m.unpackBot(tag, (ServerLevel) level, pos);
+            } finally {
+                if (ticket != null && m.byId(bot) != null) m.registry.spendContract(ticket);
+            }
             ItemStack empty = new ItemStack(this);
             sp.setItemInHand(hand, empty);
             sp.getCooldowns().addCooldown(this, 20);
