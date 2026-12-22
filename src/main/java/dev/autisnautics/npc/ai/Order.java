@@ -4,6 +4,7 @@ import dev.autisnautics.npc.build.CreateSchematic;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
@@ -15,7 +16,7 @@ import java.util.UUID;
  * (type plus a few parameters), validated by {@link dev.autisnautics.npc.ai.BotBrain#accept}, and persisted.
  */
 public final class Order {
-    public enum Type { FOLLOW, STAY, GOTO, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, BUILD, SAY, GIVE, SIT, BREED, ENCODE, INSTALL_PATTERN, ME_FLUID, FISH, BUY, SELL, BANK_IN, BANK_OUT }
+    public enum Type { FOLLOW, STAY, GOTO, GUARD, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, BUILD, SAY, GIVE, SIT, BREED, ENCODE, INSTALL_PATTERN, ME_FLUID, FISH, BUY, SELL, BANK_IN, BANK_OUT, SORT }
 
     public final Type type;
     @Nullable public final BlockPos pos;
@@ -54,6 +55,16 @@ public final class Order {
     @Nullable public String fetchingItem;
     public int fetchingHave;
     public CreateSchematic schematic;
+    /** SORT: what it has taken out of an inbox and not put down yet. Everything else it carries is its own. */
+    public final List<Cargo> cargo = new ArrayList<>(0);
+
+    /** {@code count} items like {@code item} (its own count is ignored), taken from the container at {@code from}. */
+    public record Cargo(ItemStack item, int count, BlockPos from) {}
+
+    /** One pass of sorting the owner's inboxes; {@code from} is where it started. */
+    public static Order sort(BlockPos from, @Nullable Order resume) {
+        return new Order(Type.SORT, from.immutable(), 0, null, null, 0, resume);
+    }
 
     public boolean reservedForBuild(BlockPos p) {
         for(Order parent=this;parent!=null;parent=parent.resume)
@@ -216,6 +227,7 @@ public final class Order {
             case SELL -> Component.literal("Selling "+count+" "+blocks+" for at least "+priceLimit+" spurs");
             case BUY -> Component.literal("Buying "+count+" "+blocks+" for up to "+priceLimit+" spurs");
             case FISH -> Component.literal("Fishing " + progress + "/" + count);
+            case SORT -> Component.translatable("autisnautics_npc.order.sort", progress);
             case BREED -> Component.literal("Breeding " + blocks);
             case CRAFT -> Component.translatable("autisnautics_npc.order.craft", Crafter.goalName(this), progress, count);
             case DEPOSIT -> handheld ? Component.literal("ME deposit " + blocks + (automatic ? " via " + pos.toShortString() : ""))
@@ -285,6 +297,18 @@ public final class Order {
             }
             t.putString("unavailable",String.join(",",gaveUp));
         }
+        if (!cargo.isEmpty()) {
+            var registries = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer().registryAccess();
+            var list = new net.minecraft.nbt.ListTag();
+            for (Cargo c : cargo) {
+                var entry = new CompoundTag();
+                entry.put("item", c.item().copyWithCount(1).save(registries));
+                entry.putInt("count", c.count());
+                entry.putLong("from", c.from().asLong());
+                list.add(entry);
+            }
+            t.put("cargo", list);
+        }
         if (resume != null) t.put("resume", resume.save());
         return t;
     }
@@ -352,6 +376,14 @@ public final class Order {
         o.machineOutput=t.getLong("machineOutput");
         o.progress = t.getInt("progress");
         for (long p : t.getLongArray("placed")) o.placed.add(BlockPos.of(p));
+        if (type == Type.SORT && t.contains("cargo")) {
+            var registries = net.neoforged.neoforge.server.ServerLifecycleHooks.getCurrentServer().registryAccess();
+            for (var raw : t.getList("cargo", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                var entry = (CompoundTag) raw;
+                ItemStack.parse(registries, entry.getCompound("item")).ifPresent(item ->
+                    o.cargo.add(new Cargo(item, entry.getInt("count"), BlockPos.of(entry.getLong("from")))));
+            }
+        }
         return o;
     }
 }

@@ -138,6 +138,12 @@ final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessO
     }
 
     @Override
+    public boolean canUse(ServerPlayer player, BlockPos pos) {
+        return !OpenPACServerAPI.get(player.server).getChunkProtection().onBlockInteraction(player, InteractionHand.MAIN_HAND,
+            player.getMainHandItem(), player.serverLevel(), pos, Direction.UP, false, false, true);
+    }
+
+    @Override
     public boolean canAttack(BotPlayer bot, Entity target) {
         return !api(bot).onEntityInteraction(null, bot, target, bot.getMainHandItem(), InteractionHand.MAIN_HAND, true, false, true);
     }

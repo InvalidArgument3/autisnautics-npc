@@ -68,9 +68,9 @@ public final class ClientMod {
         Minecraft.getInstance().setScreen(new RosterScreen(roster));
     }
 
-    public static void showSort(String dimension, net.minecraft.core.BlockPos pos) {
+    public static void showSort(dev.autisnautics.npc.network.SortOpenPayload open) {
         Minecraft mc = Minecraft.getInstance();
-        mc.setScreen(new SortFilterScreen(mc.screen, dimension, pos));
+        mc.setScreen(new SortFilterScreen(mc.screen, open));
     }
 
     private static void tick(ClientTickEvent.Post e) {

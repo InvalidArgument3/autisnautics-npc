@@ -51,6 +51,7 @@ public final class BotBrain {
     private final Hauler hauler;
     private final Builder builder;
     private final Giver giver;
+    private final Sorter sorter;
     private final Seating seating;
     private final Breath breath;
     private final Support support;
@@ -89,6 +90,7 @@ public final class BotBrain {
         this.hauler = new Hauler(bot, nav, this);
         this.builder = new Builder(bot, nav, miner, gatherer, this);
         this.giver = new Giver(bot, nav, this);
+        this.sorter = new Sorter(bot, nav, this);
         this.seating = new Seating(bot, nav);
         this.support = new Support(bot, nav, combat);
         this.breath = new Breath(bot, nav);
@@ -226,6 +228,7 @@ public final class BotBrain {
         hauler.reset();
         builder.reset();
         giver.reset();
+        sorter.reset();
         seating.reset();
         threat = null;
         following = false;
@@ -285,6 +288,11 @@ public final class BotBrain {
         accept(o.resume != null ? o.resume : Order.follow());
     }
 
+    /** Is this on its way somewhere for somebody, so not the bot's to eat or build with. */
+    boolean reserved(net.minecraft.world.item.ItemStack stack) {
+        return sorter.reserved(stack);
+    }
+
     private boolean tryAskStuck(Order o, Component report) {
         if (stuckPending || !rec().llmMode || o.type == Order.Type.ATTACK) return false;
         if (stuckRow >= 2) return false;
@@ -330,6 +338,7 @@ public final class BotBrain {
         hauler.reset();
         builder.reset();
         giver.reset();
+        sorter.reset();
         seating.reset();
         threat = null;
         following = false;
@@ -553,6 +562,7 @@ public final class BotBrain {
             case DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID -> { action = "hauler.tick"; hauler.tick(o); }
             case BUILD -> { action = "builder.tick"; builder.tick(o); }
             case GIVE -> { action = "giver.tick"; giver.tick(o); }
+            case SORT -> { action = "sorter.tick"; sorter.tick(o); }
             case SIT -> { action = "seating.tick"; seating.tick(o); }
             case SAY -> {
                 say(Component.literal(o.blocks));
@@ -567,7 +577,7 @@ public final class BotBrain {
         return switch (o.type) {
             case GUARD -> combat.findThreat(Ships.toWorld(bot.level(), Vec3.atCenterOf(o.pos)), o.radius + 4, owner);
             case FOLLOW -> combat.findThreat(owner != null ? owner.position() : bot.position(), 12, owner);
-            case GATHER, CRAFT, BANK_IN, BANK_OUT, BUY, SELL, FISH, BREED, BUILD, GIVE, ENCODE, INSTALL_PATTERN, ME_FLUID -> combat.findThreat(bot.position(), 8, owner);
+            case GATHER, CRAFT, BANK_IN, BANK_OUT, BUY, SELL, FISH, BREED, BUILD, GIVE, SORT, ENCODE, INSTALL_PATTERN, ME_FLUID -> combat.findThreat(bot.position(), 8, owner);
             default -> combat.findThreat(bot.position(), 6, owner); // stay / goto: only what comes close
         };
     }
@@ -776,6 +786,7 @@ public final class BotBrain {
         int slot = dying && !bot.hasEffect(net.minecraft.world.effect.MobEffects.REGENERATION)
             ? InventoryHelper.foodSlot(bot, true) : -1;
         if (slot < 0 && hungry) slot = InventoryHelper.foodSlot(bot, false);
+        if (slot >= 0 && reserved(bot.getInventory().getItem(slot))) slot = -1;
         if (slot < 0) {
             eatCooldown = practice.style("FOOD").choose(200,120,160);
             if (food <= 6) say(Component.translatable("autisnautics_npc.msg.hungry"));

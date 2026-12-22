@@ -177,6 +177,8 @@ public final class SortFilter {
             s = s.substring(1).trim();
         }
         boolean wildcard = s.indexOf('*') >= 0;
+        // As in vanilla commands, "diamond" means "minecraft:diamond". A leading '*' already spans namespaces.
+        if (s.indexOf(':') < 0 && !s.startsWith("*")) s = "minecraft:" + s;
         return new Rule(raw.trim(), negated, explicitTag, wildcard, s);
     }
 
@@ -219,16 +221,16 @@ public final class SortFilter {
 
         // 1. Exact item destination
         for (ContainerEntry c : candidates) {
-            if (c.role() != Role.FILTERED || !permitted.test(c.posLong())) continue;
-            if (c.matchesExact(normId, tags)) {
+            if (c.role() != Role.FILTERED || !c.matchesExact(normId, tags)) continue;
+            if (permitted.test(c.posLong())) {
                 return new Destination(c.posLong(), MatchKind.EXACT);
             }
         }
 
         // 2. Tag / wildcard destination (respecting '!' exclusions)
         for (ContainerEntry c : candidates) {
-            if (c.role() != Role.FILTERED || !permitted.test(c.posLong())) continue;
-            if (c.matchesTagOrWildcard(normId, tags)) {
+            if (c.role() != Role.FILTERED || !c.matchesTagOrWildcard(normId, tags)) continue;
+            if (permitted.test(c.posLong())) {
                 return new Destination(c.posLong(), MatchKind.TAG);
             }
         }
@@ -236,17 +238,16 @@ public final class SortFilter {
         // 3. Smart match: existing permitted container already holding this item type
         for (ContainerEntry c : candidates) {
             if ((c.role() != Role.FILTERED && c.role() != Role.NONE) || !c.smartMatch()) continue;
-            if (!permitted.test(c.posLong())) continue;
-            if (c.isExcluded(normId, tags)) continue;
-            if (hasItem.test(c.posLong())) {
+            if (c.isExcluded(normId, tags) || !hasItem.test(c.posLong())) continue;
+            if (permitted.test(c.posLong())) {
                 return new Destination(c.posLong(), MatchKind.SMART);
             }
         }
 
         // 4. Designated Overflow container
         for (ContainerEntry c : candidates) {
-            if (c.role() != Role.OVERFLOW || !permitted.test(c.posLong())) continue;
-            if (!c.isExcluded(normId, tags)) {
+            if (c.role() != Role.OVERFLOW || c.isExcluded(normId, tags)) continue;
+            if (permitted.test(c.posLong())) {
                 return new Destination(c.posLong(), MatchKind.OVERFLOW);
             }
         }
@@ -281,34 +282,5 @@ public final class SortFilter {
     private static String normalizeTag(String tag) {
         String s = tag.trim().toLowerCase(Locale.ROOT);
         return s.startsWith("#") ? s.substring(1) : s;
-    }
-
-    /** Pure transfer abstraction for simulate-before-extract + insert-remainder handling. */
-    public interface TransferEndpoint {
-        int extract(int amount, boolean simulate);
-        int insert(int amount, boolean simulate);
-    }
-
-    /**
-     * Move up to {@code maxAmount} items from {@code source} to {@code dest}.
-     * Simulates both sides first, then extracts, inserts, and returns any remainder
-     * to {@code source} so zero items are lost or duplicated.
-     *
-     * @return actual number of items moved to {@code dest}
-     */
-    public static int safeTransfer(TransferEndpoint source, TransferEndpoint dest, int maxAmount) {
-        if (maxAmount <= 0) return 0;
-        int canExtract = source.extract(maxAmount, true);
-        if (canExtract <= 0) return 0;
-        int canInsert = dest.insert(canExtract, true);
-        if (canInsert <= 0) return 0;
-        int extracted = source.extract(canInsert, false);
-        if (extracted <= 0) return 0;
-        int inserted = dest.insert(extracted, false);
-        int remainder = extracted - inserted;
-        if (remainder > 0) {
-            source.insert(remainder, false);
-        }
-        return inserted;
     }
 }

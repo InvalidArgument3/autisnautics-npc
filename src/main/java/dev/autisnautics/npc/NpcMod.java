@@ -86,6 +86,8 @@ public final class NpcMod {
         }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> { dev.autisnautics.npc.ai.StorageIndex.init(); BotManager.start(e.getServer()); });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> BotManager.stop());
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, dev.autisnautics.npc.sort.SortContainers::onBreak);
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.LOWEST, dev.autisnautics.npc.sort.SortContainers::onPlace);
         NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
             (net.neoforged.neoforge.event.ServerChatEvent e) -> {
                 if(BotManager.chat(e.getPlayer(),e.getRawText()))e.setCanceled(true);
@@ -185,7 +187,7 @@ public final class NpcMod {
             }));
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.SortOpenPayload.TYPE,
             dev.autisnautics.npc.network.SortOpenPayload.STREAM_CODEC,(payload,ctx)->ctx.enqueueWork(() ->
-                dev.autisnautics.npc.client.ClientMod.showSort(payload.dimension(),net.minecraft.core.BlockPos.of(payload.pos()))));
+                dev.autisnautics.npc.client.ClientMod.showSort(payload)));
         e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.SortRulePayload.TYPE,
             dev.autisnautics.npc.network.SortRulePayload.STREAM_CODEC,
             (payload, ctx) -> ctx.enqueueWork(() -> {
@@ -218,6 +220,7 @@ public final class NpcMod {
         e.register(dev.autisnautics.npc.gametest.LlmAskTests.class);
         e.register(dev.autisnautics.npc.gametest.CreeperTests.class);
         e.register(dev.autisnautics.npc.gametest.GiveTests.class);
+        e.register(dev.autisnautics.npc.gametest.SortTests.class);
         e.register(dev.autisnautics.npc.gametest.WheelTests.class);
         e.register(dev.autisnautics.npc.gametest.IssueTests.class);
         if(net.neoforged.fml.ModList.get().isLoaded("openpartiesandclaims")) e.register(dev.autisnautics.npc.gametest.OpacClaimTests.class);

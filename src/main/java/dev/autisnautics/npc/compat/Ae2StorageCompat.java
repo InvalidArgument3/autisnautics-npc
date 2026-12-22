@@ -139,11 +139,20 @@ public final class Ae2StorageCompat {
         }
     }
 
+    /** How many of {@code stack} the ME network behind {@code pos} would accept now. Changes nothing. */
+    public static int room(BotPlayer bot, BlockPos pos, ItemStack stack) {
+        return insert(bot, pos, stack, true);
+    }
+
     /**
      * Simulate-then-modulate insert of {@code stack} into an owner-permitted AE2 node at {@code pos}.
      * Returns actual count inserted.
      */
     public static int insert(BotPlayer bot, BlockPos pos, ItemStack stack) {
+        return insert(bot, pos, stack, false);
+    }
+
+    private static int insert(BotPlayer bot, BlockPos pos, ItemStack stack, boolean simulate) {
         if (stack.isEmpty() || !isAvailable() || insertMethod == null) return 0;
         if (!Protection.canUse(bot, pos)) return 0;
         ServerLevel level = bot.serverLevel();
@@ -165,6 +174,7 @@ public final class Ae2StorageCompat {
             long amount = stack.getCount();
             long sim = (long) insertMethod.invoke(me, key, amount, simulateAction, src);
             if (sim <= 0) return 0;
+            if (simulate) return (int) Math.min(amount, sim);
             long inserted = (long) insertMethod.invoke(me, key, Math.min(sim, amount), modulateAction, src);
             return (int) Math.min(Integer.MAX_VALUE, inserted);
         } catch (Throwable t) {

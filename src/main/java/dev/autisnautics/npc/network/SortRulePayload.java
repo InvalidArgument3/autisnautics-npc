@@ -1,8 +1,8 @@
 package dev.autisnautics.npc.network;
 
 import dev.autisnautics.npc.NpcMod;
+import dev.autisnautics.npc.sort.SortContainers;
 import dev.autisnautics.npc.sort.SortFilter;
-import dev.autisnautics.npc.sort.SortRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -69,19 +69,17 @@ public record SortRulePayload(
             return false;
         }
         BlockPos pos = BlockPos.of(payload.posLong);
-        if (!level.isLoaded(pos)) return false;
-
-        SortRegistry reg = SortRegistry.get(level);
-        SortFilter.ContainerEntry existing = reg.get(playerDim, pos);
-        if (existing != null && !existing.owner().equals(player.getUUID()) && !player.hasPermissions(2)) {
-            player.sendSystemMessage(Component.literal("[NPC Sort] You do not own this container's sort rule."));
+        // Nothing the client says is taken on trust.
+        Component denied = SortContainers.deny(player, pos);
+        if (denied != null) {
+            player.sendSystemMessage(denied);
             return false;
         }
 
         SortFilter.Role role = SortFilter.Role.byName(payload.role);
         List<SortFilter.Rule> sanitized = SortFilter.sanitizeRules(payload.rules);
         List<String> rawSanitized = sanitized.stream().map(SortFilter.Rule::raw).toList();
-        boolean ok = reg.put(playerDim, pos, player.getUUID(), role, rawSanitized, payload.smartMatch);
+        boolean ok = SortContainers.put(player, pos, role, rawSanitized, payload.smartMatch);
         if (!ok) {
             player.sendSystemMessage(Component.literal("[NPC Sort] Container limit reached."));
             return false;

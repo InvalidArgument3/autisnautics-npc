@@ -2,6 +2,7 @@ package dev.autisnautics.npc.compat;
 
 import dev.autisnautics.npc.bot.BotPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 
 import javax.annotation.Nullable;
@@ -19,6 +20,8 @@ public final class Protection {
         boolean canPlace(BotPlayer bot, BlockPos pos);
         boolean canUse(BotPlayer bot, BlockPos pos);
         boolean canAttack(BotPlayer bot, Entity target);
+        /** The same question for a real player, who is asking to change settings on a block rather than to click it. */
+        default boolean canUse(ServerPlayer player, BlockPos pos) { return true; }
     }
 
     @Nullable private static Rules rules;
@@ -59,6 +62,10 @@ public final class Protection {
 
     public static boolean canUse(BotPlayer bot, BlockPos pos) {
         return !LandClaims.barred(bot,pos) && (rules == null || rules.canUse(bot, pos));
+    }
+
+    public static boolean canUse(ServerPlayer player, BlockPos pos) {
+        return rules == null || rules.canUse(player, pos);
     }
 
     public static boolean canAttack(BotPlayer bot, Entity target) {
