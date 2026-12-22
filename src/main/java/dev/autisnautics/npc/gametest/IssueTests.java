@@ -234,6 +234,41 @@ public final class IssueTests {
         });
     }
 
+    // #12 against gathering: a tree reaching into a protected zone loses nothing there, TreeChop or not
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_treezone",timeoutTicks=2400)
+    public static void gatherLeavesProtectedTree(GameTestHelper h) {
+        floor(h);
+        var leaves=Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1);
+        for(int x=9;x<=11;x++) for(int z=4;z<=6;z++) for(int y=4;y<=6;y++) h.setBlock(x,y,z,leaves);
+        for(int y=1;y<=5;y++) h.setBlock(10,y,5,Blocks.OAK_LOG);
+        for(int y=1;y<=2;y++) h.setBlock(16,y,5,Blocks.OAK_LOG);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,8);
+        var manager=BotManager.get();
+        var record=manager.hire(owner.getUUID(),"Owner","ZoneLogger",h.getLevel(),h.absoluteVec(new Vec3(4.5,1,5.5)),null,true);
+        var bot=record.entity;
+        bot.getInventory().add(new ItemStack(Items.IRON_AXE));
+        // only the crown is protected: the trunk's foot is not, and chopping it would bring the crown down
+        var zoneFrom=new BlockPos(8,3,3);
+        var zoneTo=new BlockPos(12,8,7);
+        manager.registry.zones.edit(owner,h.absolutePos(zoneFrom),h.absolutePos(zoneTo));
+        var before=new HashMap<BlockPos,net.minecraft.world.level.block.state.BlockState>();
+        for(var at:BlockPos.betweenClosed(zoneFrom,zoneTo)) before.put(at.immutable(),h.getBlockState(at));
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        var order=Order.gather("minecraft:oak_log",bot.blockPosition(),18,0);
+        bot.brain.accept(order);
+        h.succeedWhen(()->{
+            h.assertTrue(record.order!=order && bot.getInventory().countItem(Items.OAK_LOG)>=2,
+                "still gathering "+bot.brain.debugAction());
+            // leaves may update their distance, so compare blocks
+            for(var entry:before.entrySet()) h.assertTrue(h.getBlockState(entry.getKey()).is(entry.getValue().getBlock()),
+                "changed protected "+entry.getKey()+" to "+h.getBlockState(entry.getKey()));
+            if(net.neoforged.fml.ModList.get().isLoaded("treechop"))
+                h.assertTrue(h.getBlockState(new BlockPos(10,1,5)).is(Blocks.OAK_LOG),"felled a tree that reaches into the zone");
+            manager.registry.zones.edit(owner,h.absolutePos(zoneFrom),null);
+            dismissAll(owner);
+        });
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_network")
     public static void optionalChannels(GameTestHelper h) throws Exception {
         var field=NetworkRegistry.class.getDeclaredField("PAYLOAD_REGISTRATIONS");
