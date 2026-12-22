@@ -1,5 +1,8 @@
 {
   "autisnautics_npc.staff.mode.protect": "Protect",
+  "autisnautics_npc.staff.mode.sort": "Configure sorting (click a container)",
+  "autisnautics_npc.wheel.sort": "Sort",
+  "autisnautics_npc.staff.sort_no_container": "Point at a container (chest, barrel or storage) to configure sorting",
   "autisnautics_npc.wheel.protect": "Protect",
   "autisnautics_npc.staff.mode.supply": "Supply",
   "autisnautics_npc.wheel.supply": "Supply",

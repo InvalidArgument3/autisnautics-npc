@@ -55,7 +55,6 @@ public final class ClientMod {
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
         NeoForge.EVENT_BUS.addListener(NpcNameTagOverlay::render);
-        NeoForge.EVENT_BUS.addListener(ContainerSortOverlay::onScreenInit);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) -> {
             DebugOverlay.clear();
             PersonalScreen.clear();
@@ -65,6 +64,11 @@ public final class ClientMod {
 
     public static void showRoster(dev.autisnautics.npc.network.Roster roster) {
         Minecraft.getInstance().setScreen(new RosterScreen(roster));
+    }
+
+    public static void showSort(String dimension, net.minecraft.core.BlockPos pos) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.setScreen(new SortFilterScreen(mc.screen, dimension, pos));
     }
 
     private static void tick(ClientTickEvent.Post e) {

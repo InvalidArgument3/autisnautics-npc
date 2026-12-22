@@ -50,7 +50,7 @@ import java.util.UUID;
  * selection (or to all your bots nearby if none are selected).
  */
 public class CommandStaffItem extends Item {
-    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP, SELECT, SUPPLY, PROTECT }
+    public enum Mode { FOLLOW, STAY, MOVE, GUARD, SIT, ATTACK, GATHER, CRAFT, DEPOSIT, WITHDRAW, CLEAR_SELECTION, FORMATION, GROUP, SELECT, SUPPLY, PROTECT, SORT }
 
     private static final double RANGE = 64;
     private static final int GUARD_RADIUS = 8;
@@ -257,6 +257,20 @@ public class CommandStaffItem extends Item {
             }
             return;
         }
+        if(mode==Mode.SORT) {
+            if(block==null) {
+                sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.sort_no_container"),true);
+                return;
+            }
+            boolean container=sp.serverLevel().getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,block,null)!=null
+                || (dev.autisnautics.npc.compat.Ae2StorageCompat.isAvailable() && dev.autisnautics.npc.compat.Ae2StorageCompat.isGridHost(sp.serverLevel(),block));
+            if(!container) {
+                sp.displayClientMessage(Component.translatable("autisnautics_npc.staff.sort_no_container"),true);
+                return;
+            }
+            dev.autisnautics.npc.network.SortOpenPayload.send(sp,sp.level().dimension().location().toString(),block);
+            return;
+        }
         if(mode==Mode.SUPPLY) {
             if(block==null || selection(stack).isEmpty() || !sp.canInteractWithBlock(block,0.5) || !sp.level().mayInteract(sp,block)) {
                 sp.displayClientMessage(Component.literal("Select your NPCs, then click an inventory within reach."),true);
@@ -318,7 +332,7 @@ public class CommandStaffItem extends Item {
                     : Order.craft(held, 1, botPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing());
                 case DEPOSIT -> block == null ? null : Order.deposit(block, held, 0, r.order.standing());
                 case WITHDRAW -> block == null ? null : Order.withdraw(block, held, 0, r.order.standing());
-                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION, SELECT, SUPPLY, PROTECT -> null;
+                case MOVE, GUARD, FORMATION, GROUP, CLEAR_SELECTION, SELECT, SUPPLY, PROTECT, SORT -> null;
             };
             if (o == null) {
                 sp.displayClientMessage(Component.translatable(mode == Mode.CRAFT ? "autisnautics_npc.staff.need_item" : "autisnautics_npc.staff.need_target"), true);

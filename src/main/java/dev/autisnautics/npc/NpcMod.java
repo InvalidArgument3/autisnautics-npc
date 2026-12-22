@@ -174,6 +174,9 @@ public final class NpcMod {
                 if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
                     dev.autisnautics.npc.network.BotActionPayload.handle(payload, player);
             }));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.SortOpenPayload.TYPE,
+            dev.autisnautics.npc.network.SortOpenPayload.STREAM_CODEC,(payload,ctx)->ctx.enqueueWork(() ->
+                dev.autisnautics.npc.client.ClientMod.showSort(payload.dimension(),net.minecraft.core.BlockPos.of(payload.pos()))));
         e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.SortRulePayload.TYPE,
             dev.autisnautics.npc.network.SortRulePayload.STREAM_CODEC,
             (payload, ctx) -> ctx.enqueueWork(() -> {
