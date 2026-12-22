@@ -104,6 +104,13 @@ public class AnthropicClientTest {
     }
 
     @Test
+    void qwenIsAskedNotToThinkAndNoOneElseGetsTheField() {
+        var qwen = request().toChatJson("Qwen4-35B-fast");
+        assertFalse(qwen.getAsJsonObject("chat_template_kwargs").get("enable_thinking").getAsBoolean());
+        assertFalse(request().toChatJson("gpt-6").has("chat_template_kwargs"));
+    }
+
+    @Test
     void goodAnswer() throws Exception {
         stub.add(new String[] {"200", null, GOOD});
         var answer = client().ask(request()).get(5, java.util.concurrent.TimeUnit.SECONDS);

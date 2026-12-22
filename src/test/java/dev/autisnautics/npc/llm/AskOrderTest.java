@@ -77,6 +77,9 @@ class AskOrderTest {
 
         pending.complete("{\"item\":\"minecraft:oak_planks\",\"count\":12,\"zone\":\"surface\",\"hint\":\"auto\",\"airReserve\":0}");
         waitFor(finished);
+        // The status is synced just after finish returns, on the thread that completed the request.
+        long deadline = System.currentTimeMillis() + 5000;
+        while (synced.size() < 2 && System.currentTimeMillis() < deadline) Thread.onSpinWait();
 
         assertTrue(finished.get().ok());
         assertEquals("minecraft:oak_planks", finished.get().order().item());

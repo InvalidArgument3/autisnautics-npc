@@ -2,27 +2,25 @@
 
 For GPT-6.3 Astra through a local ChatGPT-authenticated Codex installation, see [Astra setup](astra.md).
 
-The mod ships with inference off. Configure the server that runs the NPCs. In single player this is the integrated server in your instance. For [Muse Ember 1.1](https://openrouter.ai/meta/muse-ember-1.1), set these entries in `config/autisnautics_npc-server.toml` and restart.
+The mod ships with inference off and no endpoint or model. Configure the server that runs the NPCs. In single player this is the integrated server in your instance. Changes apply while it runs; the files, commands and key handling are described under [server setup](multiplayer.md#server-setup). For [Muse Ember 1.1](https://openrouter.ai/meta/muse-ember-1.1), run these as an operator.
 
-```toml
-[llm]
-enabled = true
-url = "https://openrouter.ai/api/v1/chat/completions"
-model = "meta/muse-ember-1.1"
+```text
+/npc llm set url https://openrouter.ai/api/v1/chat/completions
+/npc llm set model meta/muse-ember-1.1
+/npc llm set enabled true
 ```
 
-Keep the key outside the pack. Use `NPC_LLM_KEY` or store it as plain text in `$XDG_CONFIG_HOME/autisnautics_npc/openrouter.key` with mode 600. The default config directory is `~/.config`. Prism Flatpak uses `~/.var/app/org.prismlauncher.PrismLauncher/config`. The provider file is read only for the exact OpenRouter endpoint. The legacy instance key is a fallback. Keep server configs free of keys because the loader can sync them to clients. Each bot starts in script mode. Enabling LLM mode and issuing requests can incur charges. The game budget tracks reported tokens including reasoning. The lab makes separate requests outside that budget.
+Keep the key outside the pack. Use `NPC_LLM_KEY` or store it as plain text in `$XDG_CONFIG_HOME/autisnautics_npc/openrouter.key` with mode 600. The default config directory is `~/.config`. Prism Flatpak uses `~/.var/app/org.prismlauncher.PrismLauncher/config`. The provider file is read only for the exact OpenRouter endpoint. The legacy instance key is a fallback. Never put a key in a config file, because NeoForge sends server configs to clients. Each bot starts in script mode. Enabling LLM mode and issuing requests can incur charges. The game budget tracks reported tokens including reasoning. The lab makes separate requests outside that budget.
 
-For a local chat completions server, use the following settings instead.
+For a local chat completions server, set these values in `config/autisnautics_npc-llm.toml` or with `/npc llm set`.
 
 ```toml
-[llm]
 enabled = true
 url = "http://127.0.0.1:19127/v1/chat/completions"
 model = "local"
 ```
 
-The loopback URL above sends no API key. A remote chat completions endpoint uses a bearer token. The existing Messages API endpoint uses the Anthropic header. Use a provider-specific model ID and set `NPC_LLM_KEY` in the server process for a remote service. The configured provider receives the bot's name, position, order, inventory, nearby blocks, recent addressed messages, stored notes and trial feedback. Use a trusted endpoint and keep credentials out of chat and notes. Server and player rate limits apply. Tests and the offline lab do not require a paid key.
+The loopback URL above sends no API key. A remote chat completions endpoint uses a bearer token. The existing Messages API endpoint uses the Anthropic header. Use a provider-specific model ID and put the key for a remote service in `config/autisnautics_npc-llm.key` or `NPC_LLM_KEY`. The configured provider receives the bot's name, position, order, inventory, nearby blocks, recent addressed messages, stored notes and trial feedback. Use a trusted endpoint and keep credentials out of chat and notes. Server and player rate limits apply. Tests and the offline lab do not require a paid key.
 
 ## Trying a behavior
 

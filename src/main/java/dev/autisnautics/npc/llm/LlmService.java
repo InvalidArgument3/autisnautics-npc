@@ -4,24 +4,28 @@ import com.google.gson.JsonObject;
 import dev.autisnautics.npc.NpcMod;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.status.NpcStatusSync;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Function;
 
 /**
- * The switchboard: started at server start only when the config enables it and a key exists, so with
- * {@code llm.enabled = false} no client is made and no thread is started. Answers land in a queue that
+ * The switchboard: holds the client built from the server's live settings ({@link LlmSettings}), so while
+ * those are off or incomplete no client is made and no thread is started. Answers land in a queue that
  * {@code BotManager.tick} empties, where they are checked against the world as it is then (L3 applies them).
  * The key comes from {@code config/autisnautics_npc-llm.key} or the {@code NPC_LLM_KEY} environment
- * variable — never the TOML, which server configs send to clients.
+ * variable, never from a config file that could be shared or sent to clients.
  */
 public final class LlmService {
     public static final String OPENROUTER = "https://openrouter.ai/api/v1/chat/completions";
@@ -41,42 +45,124 @@ public final class LlmService {
     private static final ConcurrentLinkedQueue<Result> RESULTS = new ConcurrentLinkedQueue<>();
     @Nullable private static volatile LlmClient client;
 
-    /** Starts the client when enabled and a key is available. True when a client is running. */
-    public static boolean start() {
-        if (!NpcConfig.LLM_ENABLED.get()) return false;
-        String url=NpcConfig.LLM_URL.get();
-        try { Providers.validate(url); }
-        catch(IllegalArgumentException e) { LOG.warn("Invalid NPC provider endpoint, inference disabled"); return false; }
-        boolean local=url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
-        boolean astra=ASTRA_URL.equals(url);
-        if (astra != ASTRA.equals(NpcConfig.LLM_MODEL.get())) {
-            LOG.warn("Use the private Astra endpoint and model together.");
-            return false;
+    private static final String HOSTS = NpcMod.MODID + "-llm.key.hosts";
+    @Nullable private static volatile LlmRuntime runtime;
+
+    /**
+     * Opens the settings file: {@code <world>/serverconfig/} if it has one, else {@code config/}, the same
+     * precedence NeoForge gives server configs. The first time, values from the old server config move over.
+     */
+    public static void start(MinecraftServer server) {
+        Path override = server.getWorldPath(new LevelResource("serverconfig")).resolve(LlmSettings.FILE);
+        Path file = Files.exists(override) ? override : FMLPaths.CONFIGDIR.get().resolve(LlmSettings.FILE);
+        boolean legacy = NpcConfig.LLM_ENABLED.get() || !NpcConfig.LLM_URL.get().isEmpty() || !NpcConfig.LLM_MODEL.get().isEmpty();
+        LlmRuntime next = new LlmRuntime(file, FMLPaths.CONFIGDIR.get().resolve(HOSTS), LlmService::keyFor);
+        try {
+            if (Files.exists(file)) {
+                if (legacy) LOG.warn("[autisnautics_npc] [llm] enabled, url, model and routineModel in {}-server.toml are ignored, "
+                    + "and clients can read them; clear them. {} is what counts.", NpcMod.MODID, file);
+            } else if (legacy) {
+                migrate(file, next);
+            } else {
+                Path template = FMLPaths.GAMEDIR.get().resolve("defaultconfigs").resolve(LlmSettings.FILE);
+                Files.createDirectories(file.getParent());
+                if (Files.isRegularFile(template)) Files.copy(template, file);
+                else Files.writeString(file, LlmSettings.DEFAULTS.toToml());
+            }
+        } catch (IOException e) {
+            LOG.warn("[autisnautics_npc] could not create {}", file);
         }
-        String key = astra ? bridgeKey() : local?"":OPENROUTER.equals(url)?openRouterKey():apiKey();
-        if (astra && key.isEmpty()) {
-            LOG.warn("Missing private Astra bridge secret. NPC inference disabled.");
-            return false;
-        }
-        if (key.startsWith("sk-or-") && !OPENROUTER.equals(url)) {
-            LOG.warn("OpenRouter key requires the OpenRouter endpoint");
-            return false;
-        }
-        if (!local && key.isBlank()) {
-            LOG.warn("[autisnautics_npc] llm is enabled but no key was found (config/" + NpcMod.MODID + "-llm.key or NPC_LLM_KEY); llm stays off");
-            return false;
-        }
-        LlmBudget budget = new LlmBudget(NpcConfig.LLM_MAX_TOKENS_PER_DAY.get(),
+        open(next);
+    }
+
+    /** Carries the old settings over, then blanks the old address: server configs are sent to every client. */
+    private static void migrate(Path file, LlmRuntime next) throws IOException {
+        LlmSettings old = new LlmSettings(NpcConfig.LLM_ENABLED.get(), NpcConfig.LLM_URL.get(), NpcConfig.LLM_MODEL.get(),
+            NpcConfig.LLM_ROUTINE_MODEL.get(), NpcConfig.LLM_MAX_TOKENS_PER_DAY.get(),
             NpcConfig.LLM_MAX_REQUESTS_PER_MINUTE.get(), NpcConfig.LLM_PER_PLAYER_PER_MINUTE.get());
-        String model = NpcConfig.LLM_MODEL.get();
-        client = url.contains("/chat/completions")
-            ? new OpenAiChatClient(url, model, key, budget)
-            : new AnthropicClient(url, model, key, budget, java.time.Duration.ofSeconds(15), NpcConfig.LLM_ROUTINE_MODEL.get());
-        LOG.info("[autisnautics_npc] llm on (model {})", model);
-        return true;
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, old.withoutOldDefaults().toToml());
+        // Whatever key is in place was meant for the old address, so it stays tied to that host.
+        if (!old.url().isEmpty()) next.bind(old.url());
+        NpcConfig.LLM_ENABLED.set(false);
+        NpcConfig.LLM_URL.set("");
+        NpcConfig.LLM_MODEL.set("");
+        NpcConfig.LLM_ROUTINE_MODEL.set("");
+        NpcConfig.LLM_URL.save();
+        LOG.info("[autisnautics_npc] llm settings moved from {}-server.toml to {}", NpcMod.MODID, file);
+    }
+
+    /** Test seam: run on a settings file and keys of the test's own. */
+    public static void open(Path file, Path hosts, Function<String, String> keys) {
+        open(new LlmRuntime(file, hosts, keys));
+    }
+
+    private static void open(LlmRuntime next) {
+        runtime = next;
+        next.refresh(false);
+        client = next.client();
+    }
+
+    /** Looks for an edited file or key. Cheap enough to call every second from the server thread. */
+    public static void poll() {
+        LlmRuntime r = runtime;
+        if (r != null && r.refresh(false)) client = r.client();
+    }
+
+    /** Reads everything again and starts a fresh client, forgetting a rejected key. */
+    public static void reload() {
+        LlmRuntime r = runtime;
+        if (r != null && r.refresh(true)) client = r.client();
+    }
+
+    public static void set(String setting, String value) throws LlmSettings.Invalid, IOException {
+        LlmRuntime r = running();
+        if (r.set(setting, value)) client = r.client();
+    }
+
+    /** Replaces every setting in one write. False when the file changed since {@code revision}; see {@link #status}. */
+    public static boolean save(int revision, LlmSettings next) throws LlmSettings.Invalid, IOException {
+        LlmRuntime r = running();
+        boolean saved = r.save(revision, next);
+        client = r.client();
+        return saved;
+    }
+
+    /** Lets the current key go to the current endpoint. Returns the host, or null if there is no key or url. */
+    @Nullable
+    public static String trust() throws IOException {
+        LlmRuntime r = running();
+        String host = r.trust();
+        poll();
+        return host;
+    }
+
+    /** What is running, and why not if nothing is. Holds no key. */
+    public record Status(LlmSettings settings, Path file, @Nullable String offBecause, @Nullable String fileProblem,
+                         boolean keyRejected, int tokensToday, int revision, KeyState key) {
+    }
+
+    public static Status status() {
+        LlmRuntime r = running();
+        LlmClient current = r.client();
+        return new Status(r.settings(), r.file(), r.offBecause(), r.fileProblem(),
+            current != null && current.isOff(), r.tokensToday(), r.revision(), r.keyState());
+    }
+
+    private static LlmRuntime running() {
+        LlmRuntime r = runtime;
+        if (r == null) throw new IllegalStateException("llm settings are not loaded");
+        return r;
+    }
+
+    private static String keyFor(String url) {
+        if (ASTRA_URL.equals(url)) return bridgeKey();
+        if (url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions")) return "";
+        return OPENROUTER.equals(url) ? openRouterKey() : apiKey();
     }
 
     public static void stop() {
+        runtime = null;
         client = null;
         RESULTS.clear();
     }
@@ -91,7 +177,7 @@ public final class LlmService {
         return NpcConfig.SERVER_FOR_HIRES.get() ? client : null;
     }
     public static LlmClient directorClient() { return client; }
-    static LlmClient client() {
+    public static LlmClient client() {
         return client;
     }
 
