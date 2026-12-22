@@ -159,18 +159,22 @@ public final class PersonalScreen extends Screen {
             }
         }).bounds(x+128,10,152,20).build());
         selectProvider();
-        if(!saved.model().isEmpty()){
+        if(saved.equals(PersonalSettings.DEFAULTS)){
+            status="Not set up. Pick a provider, or enter an endpoint and model.";
+        }else{
             url.setValue(saved.url());
-            model.setValue(saved.model());
+            url.moveCursorToStart(false);
+            if(!saved.model().isEmpty())model.setValue(saved.model());
             model.moveCursorToStart(false);
             status="Saved settings loaded. Keys are not saved.";
         }
-        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,64,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+68,172,68,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+140,172,70,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+214,172,66,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,48,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+52,172,56,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+112,172,60,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Settings"),b->minecraft.setScreen(new SettingsScreen(this))).bounds(x+176,172,60,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+240,172,40,20).build());
     }
-    private static java.nio.file.Path settingsFile(){
+    static java.nio.file.Path settingsFile(){
         return net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve(PersonalSettings.FILE);
     }
     private void selectProvider(){

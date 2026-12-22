@@ -20,7 +20,7 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
     public static final List<String> KEYS = List.of("enabled", "url", "model", "routineModel",
         "maxTokensPerDay", "maxRequestsPerMinute", "perPlayerPerMinute");
 
-    private static final int MAX_TOKENS = 100_000_000, MAX_RATE = 10_000;
+    public static final int MAX_TOKENS = 100_000_000, MAX_RATE = 10_000, MAX_URL = 2000, MAX_MODEL = 200;
 
     /** Why a file or value was refused. The text never repeats the value: it may be a pasted secret. */
     public static final class Invalid extends Exception {
@@ -109,12 +109,16 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
                 maxTokensPerDay, maxRequestsPerMinute, perPlayerPerMinute);
     }
 
-    /** Values from anywhere (a file, a command, the old server config) pass the same checks. */
-    static LlmSettings checked(boolean enabled, String url, String model, String routineModel,
+    /** Values from anywhere (a file, a command, the settings screen, the old server config) pass the same checks. */
+    public static LlmSettings checked(boolean enabled, String url, String model, String routineModel,
                                int tokens, int rate, int perPlayer) throws Invalid {
         url = url.strip();
         model = model.strip();
         routineModel = routineModel.strip();
+        range("maxTokensPerDay", tokens, MAX_TOKENS);
+        range("maxRequestsPerMinute", rate, MAX_RATE);
+        range("perPlayerPerMinute", perPlayer, MAX_RATE);
+        if (url.length() > MAX_URL) throw new Invalid("url is too long");
         if (!url.isEmpty()) {
             try {
                 Providers.validate(url);
@@ -124,7 +128,7 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
             }
         }
         for (String id : new String[]{model, routineModel}) {
-            if (id.length() > 200 || id.chars().anyMatch(c -> c < 0x20 || c == 0x7f))
+            if (id.length() > MAX_MODEL || id.chars().anyMatch(c -> c < 0x20 || c == 0x7f))
                 throw new Invalid("a model name must be at most 200 printable characters");
         }
         return new LlmSettings(enabled, url, model, routineModel, tokens, rate, perPlayer);
@@ -140,8 +144,12 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
         Object value = values.getOrDefault(key, fallback);
         if (!(value instanceof Integer || value instanceof Long)) throw new Invalid(key + " must be a whole number");
         long n = ((Number) value).longValue();
-        if (n < 0 || n > max) throw new Invalid(key + " must be from 0 to " + max);
+        range(key, n, max);
         return (int) n;
+    }
+
+    private static void range(String key, long n, int max) throws Invalid {
+        if (n < 0 || n > max) throw new Invalid(key + " must be from 0 to " + max);
     }
 
     private static int typed(String key, String value, int max) throws Invalid {

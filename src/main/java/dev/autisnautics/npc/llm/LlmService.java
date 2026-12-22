@@ -120,6 +120,14 @@ public final class LlmService {
         if (r.set(setting, value)) client = r.client();
     }
 
+    /** Replaces every setting in one write. False when the file changed since {@code revision}; see {@link #status}. */
+    public static boolean save(int revision, LlmSettings next) throws LlmSettings.Invalid, IOException {
+        LlmRuntime r = running();
+        boolean saved = r.save(revision, next);
+        client = r.client();
+        return saved;
+    }
+
     /** Lets the current key go to the current endpoint. Returns the host, or null if there is no key or url. */
     @Nullable
     public static String trust() throws IOException {
@@ -131,14 +139,14 @@ public final class LlmService {
 
     /** What is running, and why not if nothing is. Holds no key. */
     public record Status(LlmSettings settings, Path file, @Nullable String offBecause, @Nullable String fileProblem,
-                         boolean keyRejected, int tokensToday) {
+                         boolean keyRejected, int tokensToday, int revision, KeyState key) {
     }
 
     public static Status status() {
         LlmRuntime r = running();
         LlmClient current = r.client();
         return new Status(r.settings(), r.file(), r.offBecause(), r.fileProblem(),
-            current != null && current.isOff(), r.tokensToday());
+            current != null && current.isOff(), r.tokensToday(), r.revision(), r.keyState());
     }
 
     private static LlmRuntime running() {

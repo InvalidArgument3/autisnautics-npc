@@ -19,7 +19,7 @@ public record PersonalSettings(String npc, Providers provider, String url, Strin
                                String personality, int tokensPerDay) {
     public static final String FILE = "autisnautics_npc-client.toml";
     public static final PersonalSettings DEFAULTS =
-        new PersonalSettings("*", Providers.OPENAI, Providers.OPENAI.endpoint, "", "", 50000);
+        new PersonalSettings("*", Providers.CUSTOM, "", "", "", 50000);
 
     /** The saved settings, or the defaults when there is no usable file. */
     public static PersonalSettings load(Path file) {

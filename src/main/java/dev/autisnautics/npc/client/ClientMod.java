@@ -1,7 +1,6 @@
 package dev.autisnautics.npc.client;
 
 import dev.autisnautics.npc.NpcMod;
-import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.item.CommandStaffItem;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -13,9 +12,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
-import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
-import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -31,10 +28,7 @@ public final class ClientMod {
         "key.autisnautics_npc.wheel", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, "key.categories.autisnautics_npc");
 
     public ClientMod(IEventBus modBus, ModContainer container) {
-        // The screen would otherwise offer the old model settings, which are ignored.
-        container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new ConfigurationScreen(mod, parent,
-            (context, key, element) -> context.valueSpecs().get(key) instanceof ModConfigSpec.ValueSpec spec
-                && spec.getComment() != null && spec.getComment().startsWith(NpcConfig.MOVED) ? null : element));
+        container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> new SettingsScreen(parent));
         modBus.addListener((RegisterKeyMappingsEvent e) -> { e.register(WHEEL); e.register(PERSONAL); });
         modBus.addListener((RegisterMenuScreensEvent e) -> e.register(NpcMod.BOT_INVENTORY.get(), BotInventoryScreen::new));
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RegisterClientCommandsEvent event)->
@@ -64,6 +58,7 @@ public final class ClientMod {
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) -> {
             DebugOverlay.clear();
             PersonalScreen.clear();
+            ServerSettingsClient.clear();
             NpcNameTagOverlay.clear();
         });
     }

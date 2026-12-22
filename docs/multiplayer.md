@@ -5,7 +5,7 @@ Use matching builds on the client and server. New hires start in script mode. Ex
 ## Personal AI
 
 1. Join a trusted server. Press F8 (rebind **Personal NPC provider** in Controls). Select a preset using the top button and enter the exact model ID. Select one NPC by name or use `*` for your crew. A named profile wins over the default.
-2. Enter a key, use OpenRouter sign-in, or select the local Codex bridge. Optionally add a personality and adjust the token allowance. **Test** makes a real request. **Enable** holds the profile in memory until disconnect or **Clear all**. The screen remembers the NPC name, provider, endpoint, model, personality and token allowance in your client's `config/autisnautics_npc-client.toml`, so they are filled in next time. It never saves the key, and no server can read or change these settings.
+2. Enter a key, use OpenRouter sign-in, or select the local Codex bridge. Optionally add a personality and adjust the token allowance. **Test** makes a real request. **Enable** holds the profile in memory until disconnect or **Clear all**. The screen remembers the NPC name, provider, endpoint, model, personality and token allowance in your client's `config/autisnautics_npc-client.toml`, so they are filled in next time. **Settings** opens the [settings screens](#in-game-settings-screens). It never saves the key, and no server can read or change these settings.
 3. Select the controller and ask for work.
 
 ```text
@@ -38,7 +38,7 @@ As an operator (permission level 2), in game or from the server console:
 /npc llm test
 ```
 
-Editing the file does the same. The server reads it again every second.
+Editing the file does the same. The server reads it again every second. Operators with Cloth Config can also use the [settings screen](#in-game-settings-screens).
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -78,7 +78,17 @@ Earlier versions kept `enabled`, `url`, `model`, `routineModel` and the three li
 
 ### In-game settings screens
 
-NeoForge's config screen (Mods, Autisnautics NPC, Config) edits the settings in `autisnautics_npc-server.toml` in single player. NeoForge does not allow it to edit server settings on a remote server or a world open to LAN, and the model settings are not part of it. Use the commands there.
+Open **Mods, Autisnautics NPC, Config**, or press F8 and then **Settings**.
+
+| Button | What it edits |
+|---|---|
+| **Server language model** | The server's `autisnautics_npc-llm.toml`, on a dedicated server or in your own world. Operators only (permission level 2). |
+| **My NPC provider (this computer)** | What the F8 screen remembers in your client's `autisnautics_npc-client.toml`. It is never sent to the server. |
+| **Other server options** | `autisnautics_npc-server.toml` through NeoForge's screen. NeoForge only allows this in your own single player world. |
+
+The first two pages use [Cloth Config](https://modrinth.com/mod/cloth-config), which is optional and only needed on the client. Without it, use `/npc llm` and the F8 screen. The server needs no extra mod.
+
+The server page shows whether inference is on and why not, and whether there is a key for the address. It cannot show, set or trust a key. **Save & Quit** sends the whole form as one change, checked like `/npc llm set`. A refused value comes back with the reason. If the file changed after you opened the page, nothing is written and the page shows the current settings.
 
 ### Limits and hires
 

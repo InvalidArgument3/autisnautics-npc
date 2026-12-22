@@ -12,7 +12,7 @@ Hire a crew in Minecraft, give them tools and put them to work. Your allies can 
 
 *550 bots on one BC-250 blade during a scripted [load test](#what-the-load-test-measured).*
 
-[Download v0.1.0](https://github.com/InvalidArgument3/autisnautics-npc/releases/tag/v0.1.0) · [Command guide](docs/guide.md) · [Multiplayer AI](docs/multiplayer.md) · [Adaptive NPCs](docs/adaptive.md) · [Runtime development](docs/runtime-development.md) · [Team goals](docs/team-acquisition.md) · [Architecture](docs/architecture.md) · [Test reports](docs/fullpack-results.md)
+[Download v0.2.0](https://github.com/MountainousDevelopment/autisnautics-npc/releases/tag/v0.2.0) · [Command guide](docs/guide.md) · [Multiplayer AI](docs/multiplayer.md) · [Adaptive NPCs](docs/adaptive.md) · [Runtime development](docs/runtime-development.md) · [Team goals](docs/team-acquisition.md) · [Architecture](docs/architecture.md) · [Test reports](docs/fullpack-results.md)
 
 ## Hire your first ally
 
@@ -20,7 +20,7 @@ Hire a crew in Minecraft, give them tools and put them to work. Your allies can 
 
 The core mod runs with NeoForge alone. Back up your world before installing.
 
-1. Download `autisnautics-npc-0.1.0.jar` from the release above. Put it in the dedicated server’s `mods` folder and in each player’s `mods` folder. Start the server and join with the NeoForge client.
+1. Download `autisnautics-npc-0.2.0.jar` from the release above. Put it in the dedicated server’s `mods` folder and in each player’s `mods` folder. Start the server and join with the NeoForge client. For in-game [settings screens](docs/multiplayer.md#in-game-settings-screens), players can also install [Cloth Config](https://modrinth.com/mod/cloth-config).
 2. Craft a **Hiring Contract** with one paper, one gold ingot and three emeralds. Rename it in an anvil to choose a name, then use it to hire your ally.
 3. Run `/npc list` to check your crew. Try `/npc follow all`, walk a few blocks, then use `/npc stay all`.
 
@@ -33,7 +33,7 @@ For point-and-click orders, craft a **Command Staff** with a gold ingot above tw
 | Gather ore, replant crops or move supplies between inventories | [Mining](docs/guide.md#gathering-ores) · [Farming](docs/guide.md#farm-orders) · [Deliveries](docs/guide.md#equipment-and-deliveries) |
 | Put a crew to work in a modded world | [Create assembly](docs/guide.md#create-assembly) · [AE2 autocrafting](docs/guide.md#ae2-autocrafting) · [Cobblemon battles](docs/guide.md#battles) |
 
-**Status** — v0.1.0 is available. The guide tracks development on `main` and may include changes since release. Optional integrations depend on installed mods and versions. Some tests skip missing mods, so check the [test setup and coverage](docs/fullpack-testing.md) for your use case.
+**Status** — v0.2.0 is available. The guide tracks development on `main` and may include changes since release. Optional integrations depend on installed mods and versions. Some tests skip missing mods, so check the [test setup and coverage](docs/fullpack-testing.md) for your use case.
 
 ## What the load test measured
 

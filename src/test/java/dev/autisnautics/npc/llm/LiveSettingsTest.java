@@ -126,6 +126,35 @@ class LiveSettingsTest {
     }
 
     @Test
+    void aWholeFormAppliesOnceAndNeverOverANewerFile() throws Exception {
+        write(false, "", "", "", 200000, 20, 4);
+        var runtime = runtime();
+        runtime.refresh(false);
+        int opened = runtime.revision();
+        var form = LlmSettings.checked(true, "http://127.0.0.1:9/v1/chat/completions", "a", "b", 10, 2, 1);
+        assertTrue(runtime.save(opened, form));
+        assertEquals(form, runtime.settings());
+        assertNotNull(runtime.client());
+        assertEquals(KeyState.THIS_HOST, runtime.keyState());
+
+        int reopened = runtime.revision();
+        assertTrue(reopened > opened);
+        Files.writeString(file(), form.toToml().replace("\"a\"", "\"by-hand\""));
+        assertFalse(runtime.save(reopened, LlmSettings.DEFAULTS));
+        assertEquals("by-hand", runtime.settings().model());
+        Files.delete(file());
+        assertFalse(runtime.save(runtime.revision(), LlmSettings.DEFAULTS));
+    }
+
+    @Test
+    void outOfRangeNumbersAndLongAddressesAreRefused() {
+        assertThrows(LlmSettings.Invalid.class, () -> LlmSettings.checked(true, "", "", "", -1, 1, 1));
+        assertThrows(LlmSettings.Invalid.class, () -> LlmSettings.checked(true, "", "", "", 1, LlmSettings.MAX_RATE + 1, 1));
+        assertThrows(LlmSettings.Invalid.class, () -> LlmSettings.checked(true,
+            "https://example.test/" + "a".repeat(LlmSettings.MAX_URL) + "/messages", "", "", 1, 1, 1));
+    }
+
+    @Test
     void emptyDefaultsAreOffAndNotConfigured() throws Exception {
         assertEquals(LlmSettings.DEFAULTS, LlmSettings.parse(LlmSettings.DEFAULTS.toToml()));
         assertEquals("", LlmSettings.DEFAULTS.url());

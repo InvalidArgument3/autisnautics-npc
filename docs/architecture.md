@@ -297,6 +297,7 @@ when it is absent or unsupported.
 | Adventure's Harness | `adventurers_harness` | done | Rope swings, quick pulls, charged single-hook launches and climbing using the harness leg solver (`HarnessGrapple`, `HarnessClimb`) |
 | Yo Hooks | `yo_hooks` | done | Grapple travel through reflection (`YoHooksGrapple`) |
 | Patchouli | `patchouli` | done | Field manual book (`PatchouliGuide`) |
+| Cloth Config | `cloth_config` | client only | Server and personal settings pages (`ClothScreens`, the only class that names it). The server page reads and saves through `network/LlmAdmin`, which checks permission level 2 on every packet and never carries a key |
 | Cobblemon | `cobblemon` | partial | Capture, storage, party management, training goals, healing, evolution, bot tournaments and player battles (`Cobble`, `Trainer`, `Training`) |
 | Applied Energistics 2 | `ae2` | item transfers | Wired and wireless ME and crafting terminals, portable cells and interface deposits. Explicit `mecraft` orders submit standalone AE2 jobs for missing items and collect the results |
 | Artifacts | `artifacts` | selected actions | Toggle equipped items and use Cloud in a Bottle on a fall |

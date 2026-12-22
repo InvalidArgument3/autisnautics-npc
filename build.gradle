@@ -85,6 +85,7 @@ dependencies {
     compileOnly("maven.modrinth:simply-swords:nS0Yahr5") { transitive = false }
     compileOnly("maven.modrinth:architectury-api:xGfBrBzj") { transitive = false }
     compileOnly("maven.modrinth:fzzy-config:jRuOkBAG") { transitive = false }
+    compileOnly("maven.modrinth:cloth-config:izKINKFg") { transitive = false } // 15.0.140, the settings screen
     compileOnly("maven.modrinth:better-combat:VhIOvcXP") { transitive = false }
     compileOnly("maven.modrinth:playeranimator:HJZB6bmA") { transitive = false }
     compileOnly("maven.modrinth:irons-spells-n-spellbooks:slKLosTb") { transitive = false }

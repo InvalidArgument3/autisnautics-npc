@@ -17,7 +17,7 @@ FTB Teams (parties), Iron's Arms & Artifice (guns), Iron's Spellbooks (attack sp
 ## Dedicated server quickstart
 
 Install Java 21 and NeoForge 21.1.265 for Minecraft 1.21.1. Put the same
-`autisnautics-npc-0.1.0.jar` in the server's and each player's `mods` folder.
+`autisnautics-npc-0.2.0.jar` in the server's and each player's `mods` folder.
 The jar bundles Sable Companion; no optional integration mods are needed. Start
 the server normally and join with the NeoForge client. Back up the world before
 adding or removing mods. Keep the server's normal authentication enabled.

@@ -40,6 +40,7 @@ final class LlmRuntime {
     @Nullable private String offBecause;
     @Nullable private String built;
     @Nullable private LlmClient client;
+    private int revision;
 
     /** @param keys the key to send to an endpoint, or empty */
     LlmRuntime(Path file, Path hosts, Function<String, String> keys) {
@@ -56,6 +57,8 @@ final class LlmRuntime {
     @Nullable String offBecause() { return offBecause; }
     @Nullable LlmClient client() { return client; }
     int tokensToday() { return budget.tokensToday(); }
+    /** Goes up every time the file is seen to have changed, so a form filled from an older one can be told apart. */
+    int revision() { return revision; }
 
     /**
      * Reads the file and the key again. True when the client was replaced.
@@ -70,11 +73,47 @@ final class LlmRuntime {
     /** Writes one setting to the file and applies it. A file that does not parse is left alone. */
     boolean set(String key, String value) throws LlmSettings.Invalid, IOException {
         read();
+        requireGoodFile();
+        return write(settings.with(key, value));
+    }
+
+    /**
+     * Writes all settings at once, unless the file has changed since {@code seenRevision}.
+     *
+     * @return false when it had, and nothing was written
+     */
+    boolean save(int seenRevision, LlmSettings next) throws LlmSettings.Invalid, IOException {
+        read();
+        if (seenRevision != revision) {
+            apply(false);
+            return false;
+        }
+        requireGoodFile();
+        write(next);
+        return true;
+    }
+
+    private void requireGoodFile() throws LlmSettings.Invalid {
         if (seen != null && fileProblem != null)
             throw new LlmSettings.Invalid("fix " + file.getFileName() + " first: " + fileProblem);
-        LlmSettings next = settings.with(key, value);
+    }
+
+    private boolean write(LlmSettings next) throws IOException {
         Files.writeString(file, next.toToml());
         return refresh(false);
+    }
+
+    /** Whether there is a key for the current endpoint and whether it is tied to that host. Nothing else about it. */
+    KeyState keyState() {
+        String url = settings.url(), key = keys.apply(url);
+        if (key.isBlank()) return KeyState.NONE;
+        if (url.isEmpty() || LlmService.ASTRA_URL.equals(url)) return KeyState.UNBOUND;
+        try {
+            String bound = recorded(digest(key));
+            return bound == null ? KeyState.UNBOUND : bound.equals(host(url)) ? KeyState.THIS_HOST : KeyState.OTHER_HOST;
+        } catch (IOException | RuntimeException e) {
+            return KeyState.UNBOUND;
+        }
     }
 
     /** Lets the current key go to the current endpoint's host. Returns that host, or null if there is nothing to trust. */
@@ -104,16 +143,15 @@ final class LlmRuntime {
         try {
             text = Files.readString(file);
         } catch (NoSuchFileException e) {
-            seen = null;
-            problem("the settings file is missing");
+            gone("the settings file is missing");
             return;
         } catch (IOException e) {
-            seen = null;
-            problem("the settings file cannot be read");
+            gone("the settings file cannot be read");
             return;
         }
         if (text.equals(seen)) return;
         seen = text;
+        revision++;
         try {
             settings = LlmSettings.parse(text);
             fileProblem = null;
@@ -121,6 +159,12 @@ final class LlmRuntime {
         } catch (LlmSettings.Invalid e) {
             problem(e.getMessage());
         }
+    }
+
+    private void gone(String why) {
+        if (seen != null) revision++;
+        seen = null;
+        problem(why);
     }
 
     private void problem(String why) {
