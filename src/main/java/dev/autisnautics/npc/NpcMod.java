@@ -174,6 +174,12 @@ public final class NpcMod {
                 if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
                     dev.autisnautics.npc.network.BotActionPayload.handle(payload, player);
             }));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.SortRulePayload.TYPE,
+            dev.autisnautics.npc.network.SortRulePayload.STREAM_CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() -> {
+                if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
+                    dev.autisnautics.npc.network.SortRulePayload.handle(payload, player);
+            }));
     }
 
     private static void gameTests(RegisterGameTestsEvent e) {

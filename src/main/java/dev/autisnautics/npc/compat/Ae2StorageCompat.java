@@ -31,6 +31,7 @@ public final class Ae2StorageCompat {
     private static Method getInventoryMethod;
     private static Method keyOfMethod;
     private static Method extractMethod;
+    private static Method insertMethod;
     private static Method emptySourceMethod;
     private static Object simulateAction;
     private static Object modulateAction;
@@ -62,6 +63,7 @@ public final class Ae2StorageCompat {
             getInventoryMethod = storageServiceClass.getMethod("getInventory");
             keyOfMethod = aeItemKeyClass.getMethod("of", ItemStack.class);
             extractMethod = meStorageClass.getMethod("extract", aeKeyClass, long.class, actionableClass, actionSourceClass);
+            insertMethod = meStorageClass.getMethod("insert", aeKeyClass, long.class, actionableClass, actionSourceClass);
             emptySourceMethod = actionSourceClass.getMethod("empty");
             simulateAction = actionableClass.getField("SIMULATE").get(null);
             modulateAction = actionableClass.getField("MODULATE").get(null);
@@ -134,6 +136,39 @@ public final class Ae2StorageCompat {
             return sim > 0;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /**
+     * Simulate-then-modulate insert of {@code stack} into an owner-permitted AE2 node at {@code pos}.
+     * Returns actual count inserted.
+     */
+    public static int insert(BotPlayer bot, BlockPos pos, ItemStack stack) {
+        if (stack.isEmpty() || !isAvailable() || insertMethod == null) return 0;
+        if (!Protection.canUse(bot, pos)) return 0;
+        ServerLevel level = bot.serverLevel();
+        if (!level.isLoaded(pos)) return 0;
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !inWorldGridNodeHostClass.isInstance(be)) return 0;
+        try {
+            Object node = getGridNodeMethod.invoke(be, (Object) null);
+            if (node == null) return 0;
+            Object grid = getGridMethod.invoke(node);
+            if (grid == null) return 0;
+            Object service = getStorageServiceMethod.invoke(grid);
+            if (service == null) return 0;
+            Object me = getInventoryMethod.invoke(service);
+            if (me == null) return 0;
+            Object key = keyOfMethod.invoke(null, stack);
+            if (key == null) return 0;
+            Object src = emptySourceMethod.invoke(null);
+            long amount = stack.getCount();
+            long sim = (long) insertMethod.invoke(me, key, amount, simulateAction, src);
+            if (sim <= 0) return 0;
+            long inserted = (long) insertMethod.invoke(me, key, Math.min(sim, amount), modulateAction, src);
+            return (int) Math.min(Integer.MAX_VALUE, inserted);
+        } catch (Throwable t) {
+            return 0;
         }
     }
 }
