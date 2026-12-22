@@ -201,6 +201,38 @@ public final class IssueTests {
         });
     }
 
+    // #12: what a tool, a fall or an explosion does counts as a terrain change too
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_guards",timeoutTicks=200)
+    public static void protectedSideEffects(GameTestHelper h) {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,5);
+        var manager=BotManager.get();
+        var bot=manager.hire(owner.getUUID(),"Owner","ZoneBlaster",h.getLevel(),h.absoluteVec(new Vec3(20.5,1,8.5)),null,true).entity;
+        var level=h.getLevel();
+        var field=h.absolutePos(new BlockPos(3,0,3));
+        var farmland=h.absolutePos(new BlockPos(4,0,3));
+        level.setBlockAndUpdate(field,Blocks.DIRT.defaultBlockState());
+        level.setBlockAndUpdate(farmland,Blocks.FARMLAND.defaultBlockState());
+        h.setBlock(5,1,3,Blocks.DIRT);
+        h.setBlock(14,1,3,Blocks.DIRT);
+        manager.registry.zones.edit(owner,h.absolutePos(new BlockPos(1,0,1)),h.absolutePos(new BlockPos(8,3,8)));
+        for(int x:new int[]{5,14}) {
+            var at=h.absoluteVec(new Vec3(x+1.5,1.5,3.5));
+            level.explode(bot,at.x,at.y,at.z,3,net.minecraft.world.level.Level.ExplosionInteraction.TNT);
+        }
+        h.assertTrue(h.getBlockState(new BlockPos(5,1,3)).is(Blocks.DIRT),"explosion changed a protected boundary");
+        h.assertTrue(h.getBlockState(new BlockPos(14,1,3)).isAir(),"explosion outside did nothing");
+        h.assertTrue(!net.neoforged.neoforge.common.CommonHooks.onFarmlandTrample(level,farmland,Blocks.DIRT.defaultBlockState(),4,bot),
+            "trample allowed");
+        var till=new UseOnContext(bot,InteractionHand.MAIN_HAND,new BlockHitResult(Vec3.atCenterOf(field),Direction.UP,field,false));
+        h.assertTrue(net.neoforged.neoforge.event.EventHooks.onToolUse(level.getBlockState(field),till,
+            net.neoforged.neoforge.common.ItemAbilities.HOE_TILL,false)==null,"tilling allowed");
+        h.assertTrue(dev.autisnautics.npc.bot.StaffView.boxes(manager,owner).stream().anyMatch(b->!b.mark()),"no boundary outline");
+        manager.registry.zones.edit(owner,field,null);
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
     public static void protectedWildcard(GameTestHelper h) throws Exception {
         floor(h);

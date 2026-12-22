@@ -55,6 +55,10 @@ public final class TerrainZones {
         boxes.add(box);
         return "Your bots will leave terrain unchanged from "+lo.toShortString()+" to "+hi.toShortString();
     }
+    /** Each boundary of one owner in one dimension, as its two native corners. */
+    public void each(UUID owner,ResourceLocation dimension,java.util.function.BiConsumer<BlockPos,BlockPos> visit) {
+        for(var box:boxes) if(box.owner.equals(owner) && box.dimension.equals(dimension)) visit.accept(box.lo,box.hi);
+    }
     public String describe(ServerPlayer player) {
         return boxes.stream().filter(v->v.owner.equals(player.getUUID()))
             .map(v->v.dimension+" "+v.lo.toShortString()+" to "+v.hi.toShortString()).toList().toString();

@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** Once a second: forgets marks whose container is gone, and shows staff holders their marks. */
+/** Once a second: forgets marks whose container is gone, and shows staff holders their marks and boundaries. */
 public final class StaffView {
     public static final int PERIOD=20;
     private static final double RANGE=64;
@@ -36,13 +36,14 @@ public final class StaffView {
             || player.getOffhandItem().getItem() instanceof CommandStaffItem;
     }
 
-    /** The player's own marks within view, nearest first. */
+    /** The player's own marks and boundaries within view, nearest first. */
     public static List<StaffViewPayload.Box> boxes(BotManager m,ServerPlayer player) {
         var level=player.serverLevel();
         var dim=level.dimension().location();
         var out=new ArrayList<StaffViewPayload.Box>();
         m.botsOf(player.getUUID()).stream().flatMap(r->r.supplies.marks(dim).stream()).distinct()
             .forEach(p->out.add(box(player,true,p,p)));
+        m.registry.zones.each(player.getUUID(),dim,(lo,hi)->out.add(box(player,false,lo,hi)));
         out.removeIf(b->distance(b,player.position())>RANGE*RANGE);
         out.sort(Comparator.comparingDouble(b->distance(b,player.position())));
         return out.size()>MAX_BOXES ? List.copyOf(out.subList(0,MAX_BOXES)) : out;

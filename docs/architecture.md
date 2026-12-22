@@ -205,6 +205,10 @@ Both go through reflection, so neither mod is a dependency.
 
 A bot has exactly its owner's rights. OPAC identifies players by UUID, so `OpacCompat` (OPAC's addon access overrider) and `OpacGroupMixin` (party/ally exceptions) answer for the bot with the owner's answer; there is no bypass. `Protection` asks the same question before acting, so the pathfinder treats blocks in a foreign claim as unbreakable and unplaceable, the gatherer skips them, and attack orders on protected entities are refused with a message.
 
+### Storage and terrain guards
+
+`StorageIndex.autoPull` is the one rule for taking from containers nobody named: `autoPullNearby` on the server and the owner not in marked-only mode. Marks are per-bot supply rules in `StorageRoutes`. `TerrainZones` bounds the owner's bots; `LandGuards` covers the changes that do not go through `Protection` (explosions, farmland, tool modification). `StaffView` sends the outlines of marks and zones to players holding a staff, once a second.
+
 ### Parties (FTB Teams)
 
 Bots can make their own party, invite players, accept invites and leave (`/npc party create|invite|join|leave|info`). Changes run as FTB Teams' own commands with the bot as the sender, so its limits and permissions apply. A bot accepts an invite by itself only if its owner or a fellow bot is in that party; otherwise it tells its owner. It never attacks members or allies of its own or its owner's party, nor of its owner's OPAC party.

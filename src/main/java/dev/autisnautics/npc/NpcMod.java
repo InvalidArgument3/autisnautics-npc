@@ -126,6 +126,7 @@ public final class NpcMod {
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
         NeoForge.EVENT_BUS.addListener(NpcMod::startTracking);
+        dev.autisnautics.npc.bot.LandGuards.init();
         Compat.init();
         LOG.info("[autisnautics_npc] loaded");
     }

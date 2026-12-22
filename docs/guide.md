@@ -50,7 +50,7 @@ Which containers a bot takes from on its own:
 
 An explicit order such as `/npc withdraw` still works on any container you may use. A mark belongs to the bots that were selected, so mark again for a new hire.
 
-Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. They can still walk through and use storage there. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it.
+Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. This covers orders, pathfinding (tunnels, bridges and pillars), harness mining, tools that change blocks, farmland trampling and explosions that your bots cause. They can still walk through and use storage there. While you hold the staff, your zones have an orange outline. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it. A zone applies to your own bots; claim protection still applies to everyone's bots.
 
 ### Gathering ores
 
