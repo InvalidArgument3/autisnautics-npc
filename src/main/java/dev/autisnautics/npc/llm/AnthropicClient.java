@@ -74,13 +74,20 @@ public final class AnthropicClient implements LlmClient {
 
     @Override
     public CompletableFuture<JsonObject> ask(Request request) {
-        return submit(request.botId(), request.askerId(), request.toApiJson(model));
+        var selected = select(request);
+        var payload = chat ? request.toChatJson(selected) : request.toApiJson(selected);
+        if (Providers.OPENAI.endpoint.equals(url)) {
+            payload.remove("temperature");
+            payload.remove("max_tokens");
+            payload.addProperty("max_completion_tokens", 4096);
+        }
+        return submit(request.botId(), request.askerId(), payload);
     }
 
     @Override
     public CompletableFuture<String> order(UUID bot, UUID owner, String text) {
         JsonObject body = new Request(bot, owner, "", "", 0, 0, 0, 0,
-            java.util.Map.of(), java.util.List.of(), java.util.List.of()).toApiJson(model);
+            java.util.Map.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(), null).toApiJson(model);
         body.addProperty("system", OrderParser.systemPrompt());
         body.getAsJsonArray("messages").get(0).getAsJsonObject().addProperty("content", text);
         body.getAsJsonArray("tools").get(0).getAsJsonObject().add("input_schema",
@@ -95,14 +102,7 @@ public final class AnthropicClient implements LlmClient {
             inFlight.remove(bot);
             return failed("llm budget used up");
         }
-        var selected=select(request);
-        var payload=chat?request.toChatJson(selected):request.toApiJson(selected);
-        if(Providers.OPENAI.endpoint.equals(url)){
-            payload.remove("temperature");
-            payload.remove("max_tokens");
-            payload.addProperty("max_completion_tokens",4096);
-        }
-        String body=payload.toString();
+        String body = payload.toString();
         CompletableFuture<JsonObject> out = CompletableFuture.supplyAsync(() -> send(body, 0, body.length()), io);
         out.whenComplete((answer, err) -> inFlight.remove(bot));
         return out;
