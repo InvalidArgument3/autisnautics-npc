@@ -11,7 +11,10 @@ import net.minecraft.network.chat.*;
 import net.neoforged.neoforge.network.PacketDistributor;
 import java.util.*;
 
-/** Session only. No credential, endpoint or provider error goes into a payload or chat. */
+/**
+ * Profiles and keys last for one connection; the rest of the form is remembered in {@link PersonalSettings}.
+ * No credential, endpoint or provider error goes into a payload or chat.
+ */
 public final class PersonalScreen extends Screen {
     private record Profile(LlmClient client,String persona,String secret) {
         @Override public String toString(){return "Session profile";}
@@ -85,7 +88,7 @@ public final class PersonalScreen extends Screen {
         return 1;
     }
     private EditBox npc,url,model,key,persona,limit;
-    private String status="For this server session only";
+    private String status="";
     public PersonalScreen(){super(Component.literal("Personal NPC provider"));}
     public static void clear(){
         generation++;
@@ -102,16 +105,17 @@ public final class PersonalScreen extends Screen {
     @Override protected void init(){
         int x=width/2-140;
         picking=false;popup.clear();rows.clear();
-        provider=Providers.OPENAI;
+        var saved=PersonalSettings.load(settingsFile());
+        provider=saved.provider();
         login=null;
-        npc=field("NPC","*",0,32);
+        npc=field("NPC",saved.npc(),0,32);
         url=field("Endpoint",provider.endpoint,1,350);
         url.setEditable(false);
         model=field("Model","",2,120);
         key=field("API key","",3,512);
         key.setFormatter((s,i)->net.minecraft.util.FormattedCharSequence.forward("*".repeat(s.length()),Style.EMPTY));
-        persona=field("Personality","",4,160);
-        limit=field("Token budget","50000",5,8);
+        persona=field("Personality",saved.personality(),4,160);
+        limit=field("Token budget",Integer.toString(saved.tokensPerDay()),5,8);
         model.setWidth(135);
         addRenderableWidget(Button.builder(Component.literal("Pick"),b->pick()).bounds(x+226,79,54,20).build());
         providerButton=addRenderableWidget(Button.builder(Component.literal(provider.name()),b->{
@@ -155,10 +159,23 @@ public final class PersonalScreen extends Screen {
             }
         }).bounds(x+128,10,152,20).build());
         selectProvider();
-        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,64,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+68,172,68,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+140,172,70,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+214,172,66,20).build());
+        if(saved.equals(PersonalSettings.DEFAULTS)){
+            status="Not set up. Pick a provider, or enter an endpoint and model.";
+        }else{
+            url.setValue(saved.url());
+            url.moveCursorToStart(false);
+            if(!saved.model().isEmpty())model.setValue(saved.model());
+            model.moveCursorToStart(false);
+            status="Saved settings loaded. Keys are not saved.";
+        }
+        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,48,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+52,172,56,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+112,172,60,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Settings"),b->minecraft.setScreen(new SettingsScreen(this))).bounds(x+176,172,60,20).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+240,172,40,20).build());
+    }
+    static java.nio.file.Path settingsFile(){
+        return net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve(PersonalSettings.FILE);
     }
     private void selectProvider(){
             login=null;
@@ -263,6 +280,8 @@ public final class PersonalScreen extends Screen {
             profiles.put(name,new Profile(client,persona.getValue(),secret));
             key.setValue("");
             status="Enabled for "+name+" on this connection";
+            try{new PersonalSettings(name,provider,endpoint,id,persona.getValue(),tokens).save(settingsFile());}
+            catch(java.io.IOException unsaved){status="Enabled for "+name+", but settings were not saved";}
         }catch(RuntimeException invalid){status=provider.localAccount()?"Check login helper, model and budget":"Check model, endpoint, budget and credentials";}
     }
     @Override public void render(GuiGraphics g,int x,int y,float delta){
