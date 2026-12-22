@@ -206,9 +206,13 @@ public final class StorageRoutes {
 
     boolean permitsSupply(BotPlayer bot, Order order, ItemStack stack) {
         Rule rule = match(bot.level().dimension().location(), stack);
-        if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null)
-            return rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
-                && r.dimension.equals(bot.level().dimension().location()));
+        if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null) {
+            if (rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
+                    && r.dimension.equals(bot.level().dimension().location()))) return true;
+            return dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()
+                && order.pos != null
+                && dev.autisnautics.npc.compat.Protection.canUse(bot, order.pos);
+        }
         return rule != null && Objects.equals(rule.face, order.face) && rule.autocraft == order.meCraft && rule.ender==order.ender && (rule.ender || rule.pos.equals(order.pos)) && rule.wireless == order.handheld;
     }
 
