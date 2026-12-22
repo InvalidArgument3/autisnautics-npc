@@ -25,6 +25,13 @@ import java.util.*;
 
 @PrefixGameTestTemplate(false)
 public final class IssueTests {
+    /** Hired bots stay active for good: leave none behind for the tests that follow. */
+    static void dismissAll(ServerPlayer... owners) {
+        var manager=BotManager.get();
+        for(var owner:owners) for(var record:List.copyOf(manager.botsOf(owner.getUUID()))) manager.dismiss(record);
+        ChunkAndPlanningGameTests.releaseOwners(owners);
+    }
+
     private static void floor(GameTestHelper h) {
         for(int x=1;x<=22;x++) for(int z=1;z<=9;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
@@ -142,7 +149,7 @@ public final class IssueTests {
         var order=mine.get(0).order;
         click(owner,CommandStaffItem.Mode.MOVE,h.absolutePos(new BlockPos(9,0,7)));
         h.assertTrue(mine.get(0).order==order,"empty selection broadcast");
-        ChunkAndPlanningGameTests.releaseOwners(owner,other);
+        dismissAll(owner,other);
         h.succeed();
     }
 
@@ -197,7 +204,7 @@ public final class IssueTests {
         h.setBlock(barrel,Blocks.AIR);
         h.succeedWhen(()->{
             h.assertTrue(!first.supplies.marked(dim,pos) && !second.supplies.marked(dim,pos),"mark outlived its container");
-            ChunkAndPlanningGameTests.releaseOwners(owner);
+            dismissAll(owner);
         });
     }
 
@@ -229,7 +236,7 @@ public final class IssueTests {
             net.neoforged.neoforge.common.ItemAbilities.HOE_TILL,false)==null,"tilling allowed");
         h.assertTrue(dev.autisnautics.npc.bot.StaffView.boxes(manager,owner).stream().anyMatch(b->!b.mark()),"no boundary outline");
         manager.registry.zones.edit(owner,field,null);
-        ChunkAndPlanningGameTests.releaseOwners(owner);
+        dismissAll(owner);
         h.succeed();
     }
 
@@ -297,7 +304,7 @@ public final class IssueTests {
                             h.assertTrue(intruder.blockPosition().getX()>>4<chunk,"cannot walk out "+intruder.brain.debugAction());
                             manager.registry.setNpcsBlocked(claim,false);
                             dev.autisnautics.npc.compat.LandClaims.install(null);
-                            ChunkAndPlanningGameTests.releaseOwners(landlord,stranger);
+                            dismissAll(landlord,stranger);
                         });
                     });
                 });
