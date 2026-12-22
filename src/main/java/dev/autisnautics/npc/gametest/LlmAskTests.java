@@ -241,7 +241,7 @@ public final class LlmAskTests {
         AtomicInteger calls=new AtomicInteger();
         LlmService.installClient(q->{
             int n=calls.incrementAndGet();
-            if(n==2) h.assertTrue(q.recentMessages().getLast().contains("Inventory target unmet"),"no feedback");
+            if(n==2) h.assertTrue(q.recentMessages().getLast().contains("Measured target unmet"),"no feedback");
             return CompletableFuture.completedFuture(n==1?bad:good);
         });
         BotManager.get().ask(a,owner,"make a table");
