@@ -4,8 +4,13 @@ import dev.autisnautics.npc.NpcMod;
 import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.bot.BotRecord;
+import dev.autisnautics.npc.bot.BotRegistry;
 import dev.autisnautics.npc.item.HireContractItem;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.protocol.game.ServerboundInteractPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,6 +18,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -172,6 +178,162 @@ public class ContractTests {
             }
         }
         h.assertTrue(hasFilled, "owner should receive filled contract on dismiss confirm");
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
+    /**
+     * One right-click on an NPC, as a real client sends it. The client sees only a remote player, gets PASS
+     * from it and goes on to use the item in hand, so the server receives the use packet as well.
+     */
+    private static void rightClick(ServerPlayer player, BotPlayer bot) {
+        var hand = InteractionHand.MAIN_HAND;
+        player.connection.handleInteract(ServerboundInteractPacket.createInteractionPacket(
+            bot, false, hand, new Vec3(0, 1, 0)));
+        player.connection.handleInteract(ServerboundInteractPacket.createInteractionPacket(bot, false, hand));
+        useItem(player);
+    }
+
+    private static void useItem(ServerPlayer player) {
+        player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0,
+            player.getYRot(), player.getXRot()));
+    }
+
+    /** An owner looking at the floor two blocks from a fresh NPC. */
+    private static BotRecord hireBeside(GameTestHelper h, ServerPlayer owner, String name) {
+        owner.setGameMode(GameType.SURVIVAL); // creative keeps the stack size and hides the loss
+        for (int x = 1; x <= 6; x++) h.setBlock(new BlockPos(x, 1, 4), Blocks.STONE);
+        Vec3 stand = h.absoluteVec(new Vec3(4.5, 2, 4.5));
+        owner.moveTo(stand.x, stand.y, stand.z, 90f, 40f);
+        return BotManager.get().hire(owner.getUUID(), owner.getGameProfile().getName(), name, h.getLevel(),
+            Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2, 2, 4))), null, false);
+    }
+
+    private static int filledContracts(ServerPlayer player) {
+        int found = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (HireContractItem.isFilled(s)) found += s.getCount();
+        }
+        return found;
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 40)
+    public static void oneClickPacksWithoutPlacingAgain(GameTestHelper h) {
+        ServerPlayer owner = ChunkAndPlanningGameTests.mockOwner(h, 4, 2, 4);
+        BotManager m = BotManager.get();
+        BotRecord r = hireBeside(h, owner, "OneClick");
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(NpcMod.HIRE_CONTRACT.get()));
+
+        rightClick(owner, r.entity);
+
+        h.assertTrue(HireContractItem.isFilled(owner.getMainHandItem()), "the same click placed the NPC again");
+        h.assertTrue(m.byId(r.id) == null, "packed NPC came back from the same click");
+        h.assertTrue(m.botsOf(owner.getUUID()).isEmpty(), "one click must not leave an NPC behind");
+
+        // once the short block has run out, the next click places it
+        for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
+        useItem(owner);
+        h.assertTrue(m.byId(r.id) != null, "a later click should place the NPC");
+        h.assertTrue(filledContracts(owner) == 0, "placed contract should be empty again");
+
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 40)
+    public static void packingFromAStackHiresNobody(GameTestHelper h) {
+        ServerPlayer owner = ChunkAndPlanningGameTests.mockOwner(h, 4, 2, 4);
+        BotManager m = BotManager.get();
+        BotRecord r = hireBeside(h, owner, "Stacked");
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(NpcMod.HIRE_CONTRACT.get(), 3));
+
+        rightClick(owner, r.entity);
+
+        h.assertTrue(m.botsOf(owner.getUUID()).isEmpty(), "the same click hired a second NPC from the stack");
+        h.assertTrue(owner.getMainHandItem().getCount() == 2 && !HireContractItem.isFilled(owner.getMainHandItem()),
+            "two empty contracts should be left in hand");
+        h.assertTrue(filledContracts(owner) == 1, "exactly one filled contract expected");
+
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 40)
+    public static void copiedContractUnpacksOnce(GameTestHelper h) {
+        ServerPlayer owner = ChunkAndPlanningGameTests.mockOwner(h, 4, 2, 4);
+        BotManager m = BotManager.get();
+        BotRecord r = hireBeside(h, owner, "Copied");
+        r.entity.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
+        ItemStack contract = HireContractItem.createFilled(m.packageBot(r));
+        ItemStack copy = contract.copy();
+
+        owner.setItemInHand(InteractionHand.MAIN_HAND, contract);
+        contract.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        BotPlayer placed = m.byId(r.id).entity;
+
+        // while the NPC is in the world
+        owner.setItemInHand(InteractionHand.MAIN_HAND, copy);
+        var again = copy.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(!again.getResult().consumesAction(), "second unpack of one contract should be refused");
+        h.assertTrue(HireContractItem.isFilled(owner.getMainHandItem()), "a refused contract must be kept");
+        h.assertTrue(m.botsOf(owner.getUUID()).size() == 1, "there must be exactly one NPC");
+        h.assertTrue(!placed.isRemoved() && m.byId(r.id).entity == placed, "the placed NPC must be left alone");
+        h.assertTrue(placed.getInventory().countItem(Items.DIAMOND) == 3, "the placed NPC lost or gained items");
+
+        // after it has been packed again the old copy holds an outdated snapshot
+        ItemStack current = HireContractItem.createFilled(m.packageBot(m.byId(r.id)));
+        owner.setItemInHand(InteractionHand.MAIN_HAND, copy);
+        var stale = copy.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(!stale.getResult().consumesAction(), "a used contract must stay used after repacking");
+        h.assertTrue(HireContractItem.isFilled(owner.getMainHandItem()), "a refused contract must be kept");
+        h.assertTrue(m.byId(r.id) == null, "a used contract must not restore the NPC");
+
+        // or dismissed for good, which drops its items
+        owner.setItemInHand(InteractionHand.MAIN_HAND, current);
+        current.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(m.byId(r.id) != null, "the newest contract must still work");
+        h.assertTrue(m.byId(r.id).entity.getInventory().countItem(Items.DIAMOND) == 3, "items lost over repacking");
+        m.dismiss(m.byId(r.id));
+        owner.setItemInHand(InteractionHand.MAIN_HAND, copy);
+        copy.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(m.byId(r.id) == null, "a used contract must not revive a dismissed NPC");
+
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
+    /** What a restart does: the contract and the registry both go through NBT. */
+    @GameTest(template = "arena", timeoutTicks = 40)
+    public static void contractSurvivesRestart(GameTestHelper h) {
+        ServerPlayer owner = ChunkAndPlanningGameTests.mockOwner(h, 4, 2, 4);
+        BotManager m = BotManager.get();
+        var lookup = h.getLevel().registryAccess();
+        BotRecord r = hireBeside(h, owner, "Rebooted");
+        r.entity.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 3));
+        ItemStack saved = ItemStack.parse(lookup,
+            HireContractItem.createFilled(m.packageBot(r)).save(lookup)).orElseThrow();
+
+        owner.setItemInHand(InteractionHand.MAIN_HAND, saved.copy());
+        owner.getMainHandItem().use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(m.byId(r.id) != null, "a reloaded contract must still place its NPC");
+        h.assertTrue(m.byId(r.id).entity.getInventory().countItem(Items.DIAMOND) == 3, "items lost over a reload");
+
+        CompoundTag written = m.registry.save(new CompoundTag(), lookup);
+        CompoundTag reread = BotRegistry.load(written, lookup).save(new CompoundTag(), lookup);
+        h.assertTrue(!written.getList("spentContracts", Tag.TAG_INT_ARRAY).isEmpty(), "used contracts are not saved");
+        h.assertTrue(written.getList("spentContracts", Tag.TAG_INT_ARRAY).size()
+            == reread.getList("spentContracts", Tag.TAG_INT_ARRAY).size(), "used contracts are not loaded");
+
+        // a contract made before this change carries no ticket and must keep working
+        ItemStack fresh = HireContractItem.createFilled(m.packageBot(m.byId(r.id)));
+        CompoundTag old = fresh.get(NpcMod.BOT_DATA.get()).copyTag();
+        old.remove("Ticket");
+        fresh.set(NpcMod.BOT_DATA.get(), CustomData.of(old));
+        owner.setItemInHand(InteractionHand.MAIN_HAND, fresh);
+        fresh.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
+        h.assertTrue(m.byId(r.id) != null, "a contract without a ticket must still place its NPC");
+
         ChunkAndPlanningGameTests.releaseOwners(owner);
         h.succeed();
     }
