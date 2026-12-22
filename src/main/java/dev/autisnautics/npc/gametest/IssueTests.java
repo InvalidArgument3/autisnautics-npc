@@ -184,7 +184,7 @@ public final class IssueTests {
         h.assertTrue(refused,"broad command accepted");
         var typed="npc gather PatternWorker wildcard ";
         var offered=dispatcher.getCompletionSuggestions(dispatcher.parse(typed,source)).join().getList().stream().map(x->x.getText()).toList();
-        h.assertTrue(offered.contains("*_log") && offered.contains("#c:ores/*"),"suggestions "+offered);
+        h.assertTrue(offered.contains("*_log") && offered.contains("#c:ores/*") && !offered.contains("minecraft:*"),"suggestions "+offered);
         dispatcher.execute(typed+"#c:ores/* 8 2",source);
         h.succeedWhen(()->{
             h.assertTrue(bot.getInventory().countItem(Items.RAW_IRON)==1 && bot.getInventory().countItem(Items.RAW_GOLD)==1,

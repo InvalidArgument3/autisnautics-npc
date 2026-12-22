@@ -86,12 +86,17 @@ public final class NpcCommands {
     private static final SuggestionProvider<CommandSourceStack> BLOCK_IDS = (ctx, b) ->
         SharedSuggestionProvider.suggestResource(BuiltInRegistries.BLOCK.keySet(), b);
 
-    /** Some patterns to start from: common families, ore tags and each mod's namespace. */
-    private static final SuggestionProvider<CommandSourceStack> BLOCK_PATTERNS = (ctx, b) ->
-        SharedSuggestionProvider.suggest(java.util.stream.Stream.concat(
-            java.util.stream.Stream.of("*_log", "*_ore", "*_wool", "#c:ores/*", "#minecraft:*_ores"),
-            BuiltInRegistries.BLOCK.keySet().stream().map(id -> id.getNamespace() + ":*").distinct()
-                .filter(p -> { var m = Gatherer.matching(p); return m != null && m.size() <= Gatherer.MAX_PATTERN_BLOCKS; })), b);
+    private static volatile List<String> blockPatterns;
+
+    // Suggestions are answered on the server thread for each keystroke, so the list is built once; the block
+    // registry is frozen before anyone can type a command.
+    private static final SuggestionProvider<CommandSourceStack> BLOCK_PATTERNS = (ctx, b) -> {
+        var patterns = blockPatterns;
+        if (patterns == null) blockPatterns = patterns = PatternSuggestions.of(BuiltInRegistries.BLOCK.stream()
+            .filter(block -> !block.defaultBlockState().isAir())
+            .map(block -> BuiltInRegistries.BLOCK.getKey(block).getNamespace()), Gatherer.MAX_PATTERN_BLOCKS);
+        return SharedSuggestionProvider.suggest(patterns, b);
+    };
 
     private static final SuggestionProvider<CommandSourceStack> RECEIVER_NAMES = (ctx, b) -> {
         BotManager m = BotManager.getOrNull();
