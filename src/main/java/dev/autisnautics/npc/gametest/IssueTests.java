@@ -233,6 +233,78 @@ public final class IssueTests {
         h.succeed();
     }
 
+    // #9: a claim that blocks NPCs keeps other players' bots out and idle; the claim owner's stay as before
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_claim",timeoutTicks=900)
+    public static void claimBlocksNpcs(GameTestHelper h) throws Exception {
+        floor(h);
+        int edge=5;
+        while(h.absolutePos(new BlockPos(edge,1,4)).getX()>>4==h.absolutePos(new BlockPos(edge-1,1,4)).getX()>>4) edge++;
+        int border=edge, chunk=h.absolutePos(new BlockPos(edge,1,4)).getX()>>4;
+        // only over this arena: other tests share the level
+        var area=net.minecraft.world.level.levelgen.structure.BoundingBox.fromCorners(
+            h.absolutePos(new BlockPos(border,0,0)),h.absolutePos(new BlockPos(23,7,10)));
+        var landlord=ChunkAndPlanningGameTests.mockOwner(h,border+1,1,8);
+        var stranger=ChunkAndPlanningGameTests.mockOwner(h,border+1,1,7);
+        var manager=BotManager.get();
+        var claim=new dev.autisnautics.npc.compat.LandClaims.Claim(landlord.getUUID(),-1);
+        dev.autisnautics.npc.compat.LandClaims.install(new dev.autisnautics.npc.compat.LandClaims.Provider() {
+            public dev.autisnautics.npc.compat.LandClaims.Claim at(net.minecraft.server.level.ServerLevel level,int x,int z) {
+                return level==h.getLevel() && x>=chunk && x<=area.maxX()>>4 && z>=area.minZ()>>4 && z<=area.maxZ()>>4 ? claim : null;
+            }
+            public boolean partyManages(ServerPlayer player,dev.autisnautics.npc.compat.LandClaims.Claim c) { return false; }
+        });
+        var intruder=manager.hire(stranger.getUUID(),"Stranger","Intruder",h.getLevel(),h.absoluteVec(new Vec3(border-3.5,1,3.5)),null,true).entity;
+        var resident=manager.hire(landlord.getUUID(),"Landlord","Resident",h.getLevel(),h.absoluteVec(new Vec3(border-3.5,1,6.5)),null,true).entity;
+        var inside=h.absolutePos(new BlockPos(border+1,0,4));
+        h.assertTrue(Protection.canBreak(intruder,inside),"default changed");
+        var dispatcher=h.getLevel().getServer().getCommands().getDispatcher();
+        dispatcher.execute("npc claim npcs block",stranger.createCommandSourceStack());
+        h.assertTrue(!manager.registry.npcsBlocked(claim),"a stranger changed the claim");
+        dispatcher.execute("npc claim npcs block",landlord.createCommandSourceStack());
+        h.assertTrue(manager.registry.npcsBlocked(claim),"the owner could not block");
+        var registries=h.getLevel().registryAccess();
+        h.assertTrue(BotRegistry.load(manager.registry.save(new net.minecraft.nbt.CompoundTag(),registries),registries).npcsBlocked(claim),
+            "setting lost on save");
+        h.assertTrue(!Protection.canBreak(intruder,inside) && !Protection.canPlace(intruder,inside.above())
+            && !Protection.canUse(intruder,inside) && !Protection.canAttack(intruder,landlord),"stranger's bot may act");
+        h.assertTrue(Protection.canBreak(resident,inside) && Protection.canUse(resident,inside),"owner's own bot barred");
+        h.assertTrue(Protection.canBreak(intruder,h.absolutePos(new BlockPos(border-2,0,4))),"barred outside the claim");
+        var goal=h.absolutePos(new BlockPos(border+1,1,4));
+        intruder.brain.accept(Order.goTo(goal));
+        resident.brain.accept(Order.goTo(goal.south(2)));
+        boolean[] entered={false};
+        h.onEachTick(()->{
+            if(h.getTick()<300 && intruder.blockPosition().getX()>>4>=chunk) entered[0]=true;
+        });
+        h.runAtTickTime(300,()->{
+            h.assertTrue(!entered[0],"walked into a blocking claim");
+            h.assertTrue(resident.blockPosition().getX()>>4>=chunk,"owner's bot kept out "+resident.brain.debugAction());
+            intruder.brain.accept(Order.stay(intruder.blockPosition()));
+            var there=h.absoluteVec(new Vec3(border+1.5,1,2.5));
+            var before=intruder.position();
+            intruder.teleportTo(there.x,there.y,there.z); // any way in that is not the pathfinder
+            h.runAfterDelay(2,()->{
+                h.assertTrue(intruder.position().distanceTo(before)<1.5,"not sent back "+intruder.position());
+                // already inside when the claim starts blocking: left alone, and able to walk out
+                manager.registry.setNpcsBlocked(claim,false);
+                intruder.teleportTo(there.x,there.y,there.z);
+                h.runAfterDelay(2,()->{
+                    manager.registry.setNpcsBlocked(claim,true);
+                    h.runAfterDelay(5,()->{
+                        h.assertTrue(intruder.blockPosition().getX()>>4>=chunk,"thrown out of the claim it was in");
+                        intruder.brain.accept(Order.goTo(h.absolutePos(new BlockPos(border-3,1,3))));
+                        h.succeedWhen(()->{
+                            h.assertTrue(intruder.blockPosition().getX()>>4<chunk,"cannot walk out "+intruder.brain.debugAction());
+                            manager.registry.setNpcsBlocked(claim,false);
+                            dev.autisnautics.npc.compat.LandClaims.install(null);
+                            ChunkAndPlanningGameTests.releaseOwners(landlord,stranger);
+                        });
+                    });
+                });
+            });
+        });
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
     public static void protectedWildcard(GameTestHelper h) throws Exception {
         floor(h);

@@ -50,7 +50,18 @@ Which containers a bot takes from on its own:
 
 An explicit order such as `/npc withdraw` still works on any container you may use. A mark belongs to the bots that were selected, so mark again for a new hire.
 
-Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. This covers orders, pathfinding (tunnels, bridges and pillars), harness mining, tools that change blocks, farmland trampling and explosions that your bots cause. They can still walk through and use storage there. While you hold the staff, your zones have an orange outline. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it. A zone applies to your own bots; claim protection still applies to everyone's bots.
+Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. This covers orders, pathfinding (tunnels, bridges and pillars), harness mining, tools that change blocks, farmland trampling and explosions that your bots cause. They can still walk through and use storage there. While you hold the staff, your zones have an orange outline. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it. A zone applies to your own bots; to keep other players' bots out, use a claim.
+
+### Keeping other players' bots out of a claim
+
+This needs Open Parties and Claims. Stand in your claim and run `/npc claim npcs block`; `/npc claim npcs allow` reverts it, and `/npc claim npcs` shows the setting. The default is allow. The setting covers every chunk you claimed under the same claim or sub-claim as the one you stand in. It can be changed by the claim owner, by an admin or moderator of the owner's party, or by a server operator (only operators for server claims).
+
+While a claim is blocked:
+
+- Bots of anyone except the claim owner cannot walk or follow into it, path through it, break, place, use blocks or entities, pick up items or attack there. This includes bots of party members and allies.
+- A bot already inside cannot act there. It may walk out and cannot come back in.
+- A bot riding a ship or another entity is not pulled off, but cannot act in the claim.
+- The claim owner's own bots work as before.
 
 ### Gathering ores
 

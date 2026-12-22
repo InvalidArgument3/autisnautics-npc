@@ -203,7 +203,9 @@ Both go through reflection, so neither mod is a dependency.
 
 ### Land claims (Open Parties and Claims)
 
-A bot has exactly its owner's rights. OPAC identifies players by UUID, so `OpacCompat` (OPAC's addon access overrider) and `OpacGroupMixin` (party/ally exceptions) answer for the bot with the owner's answer; there is no bypass. `Protection` asks the same question before acting, so the pathfinder treats blocks in a foreign claim as unbreakable and unplaceable, the gatherer skips them, and attack orders on protected entities are refused with a message.
+A bot has at most its owner's rights. OPAC identifies players by UUID, so `OpacCompat` (OPAC's addon access overrider) and `OpacGroupMixin` (party/ally exceptions) answer for the bot with the owner's answer; there is no bypass. `Protection` asks the same question before acting, so the pathfinder treats blocks in a foreign claim as unbreakable and unplaceable, the gatherer skips them, and attack orders on protected entities are refused with a message.
+
+A claim can bar other players' bots (`/npc claim npcs block`). OPAC 0.33 has no way for an addon to store its own claim option, so the registry keeps the (claim owner, sub-config) pairs and `compat.LandClaims` asks OPAC which claim a chunk is in and who may manage it. `Protection` and the access overrider refuse barred actions, the pathfinder treats barred chunks as walls, and `LandGuards.keepOut` returns a bot that got in some other way.
 
 ### Storage and terrain guards
 

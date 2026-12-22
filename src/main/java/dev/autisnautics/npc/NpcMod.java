@@ -93,7 +93,7 @@ public final class NpcMod {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
             if (Boolean.getBoolean("npc.oceanLab")) dev.autisnautics.npc.skill.OceanLab.tick(e.getServer());
-            if (m != null) { m.tick(); m.debug.tick(m); dev.autisnautics.npc.bot.StaffView.tick(m); }
+            if (m != null) { m.tick(); m.debug.tick(m); dev.autisnautics.npc.bot.LandGuards.keepOut(m); dev.autisnautics.npc.bot.StaffView.tick(m); }
         });
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Unload e) -> chunk(e, false));

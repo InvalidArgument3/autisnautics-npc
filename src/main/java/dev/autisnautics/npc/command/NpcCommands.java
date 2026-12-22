@@ -24,6 +24,7 @@ import dev.autisnautics.npc.ai.Formations;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.compat.Teams;
 import dev.autisnautics.npc.compat.Wearables;
+import dev.autisnautics.npc.compat.LandClaims;
 import dev.autisnautics.npc.config.NpcConfig;
 import net.minecraft.ChatFormatting;
 import dev.autisnautics.npc.item.HireContractItem;
@@ -152,6 +153,10 @@ public final class NpcCommands {
                 .executes(c->markedOnly(c,null))
                 .then(Commands.literal("on").executes(c->markedOnly(c,true)))
                 .then(Commands.literal("off").executes(c->markedOnly(c,false)))))
+            .then(Commands.literal("claim").then(Commands.literal("npcs")
+                .executes(c->claimNpcs(c,null))
+                .then(Commands.literal("block").executes(c->claimNpcs(c,true)))
+                .then(Commands.literal("allow").executes(c->claimNpcs(c,false)))))
             .then(Commands.literal("protect")
                 .then(Commands.literal("list").executes(c->reply(c,Component.literal(BotManager.get().registry.zones.describe(c.getSource().getPlayerOrException())))))
                 .then(Commands.literal("remove")
@@ -613,6 +618,22 @@ public final class NpcCommands {
             return reply(c, Component.literal("Team goal accepted."));
         }
         return order(c, r -> Order.craft(id.toString(), count, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing()));
+    }
+
+    private static int claimNpcs(CommandContext<CommandSourceStack> c,Boolean block) throws CommandSyntaxException {
+        var player=c.getSource().getPlayerOrException();
+        if(!LandClaims.installed()) return reply(c,Component.literal("This needs Open Parties and Claims."));
+        var claim=LandClaims.at(player.serverLevel(),player.blockPosition());
+        if(claim==null) return reply(c,Component.literal("Stand in the claim you want to change."));
+        var registry=BotManager.get().registry;
+        if(block!=null) {
+            if(!LandClaims.mayManage(player,claim))
+                return reply(c,Component.literal("Only the claim owner, their party's admins and moderators, or an operator can change this."));
+            registry.setNpcsBlocked(claim,block);
+        }
+        return reply(c,Component.literal((registry.npcsBlocked(claim)
+            ? "Other players' NPCs are blocked from " : "Other players' NPCs are allowed in ")
+            +(claim.sub()<0 ? "every chunk of this claim." : "every chunk of this sub-claim.")));
     }
 
     private static int markedOnly(CommandContext<CommandSourceStack> c,Boolean on) throws CommandSyntaxException {

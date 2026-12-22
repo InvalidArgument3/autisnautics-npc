@@ -31,7 +31,7 @@ public final class Protection {
 
     public static boolean active() {
         var m=dev.autisnautics.npc.bot.BotManager.getOrNull();
-        return rules!=null || m!=null && !m.registry.zones.empty();
+        return rules!=null || m!=null && !m.registry.zones.empty() || LandClaims.active();
     }
 
     public static boolean protectedTerrain(BotPlayer bot, BlockPos pos) {
@@ -42,25 +42,27 @@ public final class Protection {
     public static boolean fullAccess(BotPlayer bot, int chunkX, int chunkZ) {
         var m=dev.autisnautics.npc.bot.BotManager.getOrNull();
         if(m!=null && m.registry.zones.intersects(bot,chunkX,chunkZ)) return false;
+        if(LandClaims.barred(bot,chunkX,chunkZ)) return false;
         return rules == null || rules.fullAccess(bot, chunkX, chunkZ);
     }
 
     public static boolean canBreak(BotPlayer bot, BlockPos pos) {
         if(bot.record!=null && bot.record.order!=null && bot.record.order.reservedForBuild(pos)) return false;
-        if(protectedTerrain(bot,pos)) return false;
+        if(protectedTerrain(bot,pos) || LandClaims.barred(bot,pos)) return false;
         return rules == null || rules.canBreak(bot, pos);
     }
 
     public static boolean canPlace(BotPlayer bot, BlockPos pos) {
-        if(protectedTerrain(bot,pos)) return false;
+        if(protectedTerrain(bot,pos) || LandClaims.barred(bot,pos)) return false;
         return rules == null || rules.canPlace(bot, pos);
     }
 
     public static boolean canUse(BotPlayer bot, BlockPos pos) {
-        return rules == null || rules.canUse(bot, pos);
+        return !LandClaims.barred(bot,pos) && (rules == null || rules.canUse(bot, pos));
     }
 
     public static boolean canAttack(BotPlayer bot, Entity target) {
+        if(LandClaims.barred(bot,target.blockPosition()) || LandClaims.barred(bot,bot.blockPosition())) return false;
         return rules == null || rules.canAttack(bot, target);
     }
 }
