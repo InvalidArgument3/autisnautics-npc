@@ -105,7 +105,7 @@ public final class NpcCommands {
     };
 
     public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
-        d.register(Commands.literal("npc")
+        d.register(Commands.literal("npc").then(LlmCommands.tree())
             .then(Commands.literal("sort")
                 .executes(c -> {
                     ServerPlayer p = c.getSource().getPlayerOrException();

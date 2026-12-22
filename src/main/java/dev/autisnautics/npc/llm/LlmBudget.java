@@ -16,7 +16,7 @@ import java.util.UUID;
 public final class LlmBudget {
     private static final long MINUTE_MS = 60_000;
 
-    private final int maxTokensPerDay, maxRequestsPerMinute, perPlayerPerMinute;
+    private int maxTokensPerDay, maxRequestsPerMinute, perPlayerPerMinute;
     private final Clock clock;
     private final Deque<Long> global = new ArrayDeque<>();
     private final Map<UUID, Deque<Long>> perPlayer = new HashMap<>();
@@ -47,6 +47,13 @@ public final class LlmBudget {
         global.addLast(now);
         mine.addLast(now);
         return true;
+    }
+
+    /** New limits from here on. What was already spent today still counts. */
+    synchronized void limits(int maxTokensPerDay, int maxRequestsPerMinute, int perPlayerPerMinute) {
+        this.maxTokensPerDay = maxTokensPerDay;
+        this.maxRequestsPerMinute = maxRequestsPerMinute;
+        this.perPlayerPerMinute = perPlayerPerMinute;
     }
 
     public synchronized void addTokens(int tokens) {

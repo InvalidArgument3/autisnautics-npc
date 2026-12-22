@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build and publish (e.g. v0.1.0). Must match mod_version in gradle.properties.'
+        description: 'Release tag to build and publish (e.g. v0.2.0). Must match mod_version in gradle.properties.'
         required: true
         type: string
 

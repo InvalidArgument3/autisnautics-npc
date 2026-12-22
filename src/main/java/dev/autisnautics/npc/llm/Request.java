@@ -202,6 +202,13 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
             body.add("reasoning", reasoning);
             body.addProperty("max_tokens", 4096);
         }
+        // Qwen thinks by default, which pushes one order past the request timeout. Sent only to Qwen
+        // because strict APIs reject unknown fields.
+        if (model.toLowerCase(java.util.Locale.ROOT).contains("qwen")) {
+            var template = new JsonObject();
+            template.addProperty("enable_thinking", false);
+            body.add("chat_template_kwargs", template);
+        }
         var format=new JsonObject();
         format.addProperty("type","json_object");
         body.add("response_format",format);

@@ -5,7 +5,7 @@ Use matching builds on the client and server. New hires start in script mode. Ex
 ## Personal AI
 
 1. Join a trusted server. Press F8 (rebind **Personal NPC provider** in Controls). Select a preset using the top button and enter the exact model ID. Select one NPC by name or use `*` for your crew. A named profile wins over the default.
-2. Enter a key, use OpenRouter sign-in, or select the local Codex bridge. Optionally add a personality and adjust the token allowance. **Test** makes a real request. **Enable** holds the profile in memory until disconnect or **Clear all**.
+2. Enter a key, use OpenRouter sign-in, or select the local Codex bridge. Optionally add a personality and adjust the token allowance. **Test** makes a real request. **Enable** holds the profile in memory until disconnect or **Clear all**. The screen remembers the NPC name, provider, endpoint, model, personality and token allowance in your client's `config/autisnautics_npc-client.toml`, so they are filled in next time. **Settings** opens the [settings screens](#in-game-settings-screens). It never saves the key, and no server can read or change these settings.
 3. Select the controller and ask for work.
 
 ```text
@@ -27,22 +27,72 @@ Credentials and endpoint settings stay on the player's machine and go directly t
 
 ## Server setup
 
-Set the following in the server's `autisnautics_npc-server.toml` and restart. Replace the example model ID. Keep the operator key outside synced configuration in `NPC_LLM_KEY`. For local Codex use the [bridge settings](astra.md) instead.
+The server's model settings live in `config/autisnautics_npc-llm.toml`. It is created on first start with the endpoint and model empty and inference off. Every change applies to the running server, so nothing here needs a restart.
 
-```toml
-[llm]
-enabled = true
-allowServerModelForHires = false
-url = "https://openrouter.ai/api/v1/chat/completions"
-model = "provider/model"
-maxTokensPerDay = 200000
-maxRequestsPerMinute = 20
-perPlayerPerMinute = 4
-maxRemoteSettlementWorkers = 4
-maxRemoteWorkersPerOwner = 4
+As an operator (permission level 2), in game or from the server console:
+
+```text
+/npc llm set url https://llm.example.com/v1/chat/completions
+/npc llm set model your-model-id
+/npc llm set enabled true
+/npc llm test
 ```
 
-Server inference defaults off. When enabled, `allowServerModelForHires` defaults true for existing worlds. The example reserves the server provider for the director and visitor conversations. Personal profiles work with server inference disabled. The remote worker limits apply alongside the global chunk budget, including to traditional crews.
+Editing the file does the same. The server reads it again every second. Operators with Cloth Config can also use the [settings screen](#in-game-settings-screens).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Server inference on or off. |
+| `url` | empty | A complete endpoint ending in `/chat/completions` or `/messages`. HTTPS, or HTTP on loopback. No user name or query. |
+| `model` | empty | Model ID. |
+| `routineModel` | empty | Optional model for routine steps on the same endpoint. Empty uses `model`. |
+| `maxTokensPerDay` | `200000` | Token budget for all players together. |
+| `maxRequestsPerMinute` | `20` | Requests per minute for all players together. |
+| `perPlayerPerMinute` | `4` | Requests per minute per player. |
+
+`/npc llm set url ""` empties a value. The file takes these settings at the top level, without an `[llm]` header.
+
+| Command | What it does |
+|---|---|
+| `/npc llm status` | Says whether inference is on and, if not, why. Shows the settings, today's tokens and the file in use. Never shows a key. |
+| `/npc llm set <setting> <value>` | Checks the value, writes it to the file and applies it. |
+| `/npc llm reload` | Reads the file and key again and forgets a rejected (401) key. |
+| `/npc llm test` | Sends one made-up request and reports the time and action. It counts against the budget and may cost money. |
+| `/npc llm trust` | Lets the current key go to the current endpoint's host. Needs permission level 4. |
+
+`set` also accepts `allowServerModelForHires`, `maxRemoteSettlementWorkers` and `maxRemoteWorkersPerOwner`. Those three stay in `autisnautics_npc-server.toml`, which NeoForge also reloads when edited.
+
+A change swaps the settings as one. Requests already sent finish on the old ones. A file that does not parse, or holds an unknown or out-of-range value, is left as you wrote it: the server keeps the last good settings and `status` says what is wrong. Reloading does not reset today's token count.
+
+### The key
+
+Put the key on one line in `config/autisnautics_npc-llm.key`, readable only by the server's account. The server reads it again every second. A key never goes in a TOML file or a command. The `NPC_LLM_KEY` environment variable wins over the file, and changing it means restarting the process, so use the file if you want to rotate keys live. For OpenRouter and the local Codex bridge see [adaptive NPCs](adaptive.md) and [Astra setup](astra.md). A chat completions server on `127.0.0.1` gets no key.
+
+A key belongs to the host it is first used with, so changing `url` cannot quietly hand your key to somebody else. The server records a SHA-256 digest of the key beside its host in `config/autisnautics_npc-llm.key.hosts`. Point `url` at another host and nothing is sent until you put that host's key in place or run `/npc llm trust`. To switch providers, set `url` first and replace the key second. In the other order the new key is first used with the old host.
+
+### Which file counts
+
+If `<world>/serverconfig/autisnautics_npc-llm.toml` exists when the server starts, it is used in place of the one in `config/`. When neither exists, `defaultconfigs/autisnautics_npc-llm.toml` is copied if present.
+
+Earlier versions kept `enabled`, `url`, `model`, `routineModel` and the three limits under `[llm]` in `autisnautics_npc-server.toml`. On the first start without the new file they move into it, and the old address and model are blanked, because NeoForge sends server configs to every client. An untouched old default (inference off, Anthropic address and model) moves over as empty. Later values under `[llm]` for these settings are ignored.
+
+### In-game settings screens
+
+Open **Mods, Autisnautics NPC, Config**, or press F8 and then **Settings**.
+
+| Button | What it edits |
+|---|---|
+| **Server language model** | The server's `autisnautics_npc-llm.toml`, on a dedicated server or in your own world. Operators only (permission level 2). |
+| **My NPC provider (this computer)** | What the F8 screen remembers in your client's `autisnautics_npc-client.toml`. It is never sent to the server. |
+| **Other server options** | `autisnautics_npc-server.toml` through NeoForge's screen. NeoForge only allows this in your own single player world. |
+
+The first two pages use [Cloth Config](https://modrinth.com/mod/cloth-config), which is optional and only needed on the client. Without it, use `/npc llm` and the F8 screen. The server needs no extra mod.
+
+The server page shows whether inference is on and why not, and whether there is a key for the address. It cannot show, set or trust a key. **Save & Quit** sends the whole form as one change, checked like `/npc llm set`. A refused value comes back with the reason. If the file changed after you opened the page, nothing is written and the page shows the current settings.
+
+### Limits and hires
+
+`allowServerModelForHires` defaults true for existing worlds. Set it false to reserve the server provider for the director and visitor conversations. Personal profiles work with server inference disabled. The remote worker limits apply alongside the global chunk budget, including to traditional crews.
 
 ## Start a settlement
 
