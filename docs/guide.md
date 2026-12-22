@@ -30,6 +30,23 @@ Staff from a gold ingot above two sticks, or use `/npc stay all`,
 your allies and `/npc dismiss <name>` to dismiss one. Owners can command
 their own allies; server operators can also command named allies.
 
+### Changing an ally's skin
+
+The owner of an ally, or a server operator, can change what it wears. `all` and `g1` to `g9` work as they do for orders.
+
+| Command | Result |
+| --- | --- |
+| `/npc skin Cora player Notch` | The skin that Java account wears now. For someone who is online, this is what they are wearing on this server, including a skin set with SkinRestorer. |
+| `/npc skin Cora default steve` | One of the nine base skins: `steve`, `alex`, `ari`, `efe`, `kai`, `makena`, `noor`, `sunny` or `zuri`. Add `classic` or `slim` to choose the arm width; without it `alex` is slim and the others are classic. |
+| `/npc skin Cora url https://example.org/skin.png` | The skin image behind an `https` link. Add `classic` or `slim`, or leave it out to let MineSkin decide. |
+| `/npc skin Cora reset` | The skin from hiring, or the one the game picks for that ally. |
+
+Everyone nearby sees the change at once. The ally keeps its items and orders, and the skin stays through death, hiring contracts, logouts, dimension changes and restarts. If a look-up fails, the old skin stays. Each player can run one look-up at a time, with a short pause between them.
+
+`player` asks Mojang, so a server without internet access cannot use it for someone who is offline. Base skins and `reset` need no outside service.
+
+**About links.** The server does not open the link. It sends it to [MineSkin](https://mineskin.org), which downloads the image, puts it on a Mojang account to get it signed, and keeps a copy. **The image and the resulting skin are public**, so do not link anything private. MineSkin is only needed while the skin is being set. To turn links off, set `links = false` under `[skins]` in `config/autisnautics_npc-server.toml`. MineSkin needs no key at the small numbers this mod allows; if you have an API key, put it alone in `config/autisnautics_npc-mineskin.key` on the server.
+
 ### Teleporting and following
 
 Use `/npc tp Cora` to call one of your own bots immediately. This wakes a dormant bot, replaces its current order with Follow and requires a clear destination in the same dimension. For a group, use `/npc recall all confirm`. Command suggestions show your own bot names even if you are an operator.

@@ -27,6 +27,11 @@ public final class BotRecord {
     public UUID owner;
     public String ownerName;
     @Nullable public String skinValue, skinSignature;
+    /** A skin chosen after hiring: a base skin ("slim/alex") or a signed texture. Null: the one from hiring. */
+    public record Worn(@Nullable String base, @Nullable String value, @Nullable String signature) {}
+    @Nullable public Worn worn;
+    /** Counts skin commands, so that a slow look-up never replaces a later choice. */
+    public transient int skinRequest;
     public final dev.autisnautics.npc.ai.StorageRoutes supplies = new dev.autisnautics.npc.ai.StorageRoutes();
     public final dev.autisnautics.npc.ai.StorageRoutes routes = new dev.autisnautics.npc.ai.StorageRoutes();
     // Membership is serialized once per team by BotRegistry.
@@ -93,8 +98,28 @@ public final class BotRecord {
     public GameProfile profile() {
         GameProfile p = new GameProfile(id, name);
         p.getProperties().put(BOT_PROPERTY, new Property(BOT_PROPERTY, "true"));
-        if (skinValue != null) p.getProperties().put("textures", new Property("textures", skinValue, skinSignature));
+        dress(p);
         return p;
+    }
+
+    public static final String SKIN_PROPERTY = "autisnautics_npc:skin";
+
+    /** Puts the current skin on a profile. @return whether that changed it. */
+    public boolean dress(GameProfile profile) {
+        var properties = profile.getProperties();
+        var textures = java.util.List.copyOf(properties.get("textures"));
+        var base = java.util.List.copyOf(properties.get(SKIN_PROPERTY));
+        properties.removeAll("textures");
+        properties.removeAll(SKIN_PROPERTY);
+        if (worn != null && worn.base() != null) {
+            properties.put(SKIN_PROPERTY, new Property(SKIN_PROPERTY, worn.base()));
+        } else {
+            String value = worn != null ? worn.value() : skinValue;
+            String signature = worn != null ? worn.signature() : skinSignature;
+            if (value != null) properties.put("textures", new Property("textures", value, signature));
+        }
+        return !textures.equals(java.util.List.copyOf(properties.get("textures")))
+            || !base.equals(java.util.List.copyOf(properties.get(SKIN_PROPERTY)));
     }
 
     public CompoundTag save() {
@@ -106,6 +131,15 @@ public final class BotRecord {
         if (skinValue != null) {
             t.putString("skin", skinValue);
             if (skinSignature != null) t.putString("skinSig", skinSignature);
+        }
+        if (worn != null) {
+            var skin = new CompoundTag();
+            if (worn.base() != null) skin.putString("base", worn.base());
+            else {
+                skin.putString("value", worn.value());
+                skin.putString("signature", worn.signature());
+            }
+            t.put("worn", skin);
         }
         t.putInt("starterTicks", starterTicks);
         t.putBoolean("gotStarter", gotStarter);
@@ -161,6 +195,11 @@ public final class BotRecord {
             r.skinValue = t.getString("skin");
             r.skinSignature = t.contains("skinSig") ? t.getString("skinSig") : null;
         }
+        var worn = t.getCompound("worn");
+        if (dev.autisnautics.npc.skin.BaseSkins.valid(worn.getString("base")))
+            r.worn = new Worn(worn.getString("base"), null, null);
+        else if (worn.contains("value") && worn.contains("signature"))
+            r.worn = new Worn(null, worn.getString("value"), worn.getString("signature"));
         r.starterTicks = t.getInt("starterTicks");
         r.gotStarter = t.getBoolean("gotStarter");
         r.trainingPlan=t.getString("trainingPlan");
