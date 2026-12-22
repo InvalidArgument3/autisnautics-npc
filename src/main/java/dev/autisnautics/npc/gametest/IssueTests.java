@@ -39,6 +39,54 @@ public final class IssueTests {
             new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false)));
     }
 
+    // #5: a large order outlives the per-step limit; only a stalled step ends it, and says which.
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_long_step",timeoutTicks=2600)
+    public static void longCraftStep(GameTestHelper h) { campfireStep(h,false); }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_stall",timeoutTicks=900)
+    public static void stalledCraftStep(GameTestHelper h) { campfireStep(h,true); }
+
+    private static void campfireStep(GameTestHelper h,boolean stall) {
+        floor(h);
+        h.setBlock(6,1,4,Blocks.CAMPFIRE);
+        var bot=NpcGameTests.spawn(h,3,1,4);
+        int count=stall?4:12; // a campfire cooks four at a time
+        bot.getInventory().add(new ItemStack(Items.BEEF,count));
+        var home=Order.stay(bot.blockPosition());
+        var order=Order.craft("minecraft:cooked_beef",count,bot.blockPosition(),7,home);
+        bot.brain.accept(order);
+        var aged=new boolean[1];
+        var failure=new String[]{""};
+        h.succeedWhen(()->{
+            var reason=(String)crafter(bot,"reason",null);
+            if(reason.contains("Steak made")) failure[0]=reason;
+            int limit=(int)crafter(bot,"MAX_STEP_TICKS",null);
+            // Age the step instead of waiting out half an hour.
+            if(!aged[0] && (stall ? (int)crafter(bot,"loaded",null)>0 : order.progress>=4)) {
+                aged[0]=true;
+                crafter(bot,"stepTicks",stall?limit:limit-900);
+            }
+            if(stall) h.assertTrue(failure[0].contains("30 minutes while getting Steak"),
+                "failure '"+failure[0]+"' "+bot.brain.debugAction());
+            else {
+                h.assertTrue(failure[0].isEmpty(),failure[0]);
+                h.assertTrue(bot.record.order==home && bot.getInventory().countItem(Items.COOKED_BEEF)==12,
+                    "cooked "+bot.getInventory().countItem(Items.COOKED_BEEF)+" "+bot.brain.debugAction());
+            }
+            NpcGameTests.done(bot);
+        });
+    }
+
+    /** Reads a field of the bot's crafter, or sets it when a value is given. */
+    private static Object crafter(BotPlayer bot,String name,Object value) {
+        try {
+            var field=bot.brain.crafter.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            if(value!=null) field.set(bot.brain.crafter,value);
+            return field.get(bot.brain.crafter);
+        } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_network")
     public static void optionalChannels(GameTestHelper h) throws Exception {
         var field=NetworkRegistry.class.getDeclaredField("PAYLOAD_REGISTRATIONS");
