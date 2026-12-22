@@ -83,6 +83,23 @@ public final class IssueTests {
         });
     }
 
+    // Modpack #383: an order for diamond ore mines it, in stone and in deepslate.
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_diamond",timeoutTicks=600)
+    public static void minesDiamondOre(GameTestHelper h) {
+        floor(h);
+        h.setBlock(8,1,7,Blocks.DEEPSLATE_DIAMOND_ORE);
+        h.setBlock(8,1,3,Blocks.DIAMOND_ORE);
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        bot.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        var order=Order.gather("minecraft:diamond_ore",bot.blockPosition(),12,2);
+        bot.brain.accept(order);
+        h.succeedWhen(()->{
+            h.assertTrue(bot.getInventory().countItem(Items.DIAMOND)==2,"diamonds "+bot.getInventory().countItem(Items.DIAMOND));
+            NpcGameTests.done(bot);
+        });
+    }
+
     // #5: a large order outlives the per-step limit; only a stalled step ends it, and says which.
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_long_step",timeoutTicks=2600)
     public static void longCraftStep(GameTestHelper h) { campfireStep(h,false); }

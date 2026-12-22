@@ -434,6 +434,16 @@ class PlannerTest {
         assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Gather g && g.item().equals("raw_iron") && g.count() == 1), p.steps().toString());
     }
 
+    // Modpack #382: with no ore in sight, a pack that smelts ore blocks must not send the NPC after deepslate.
+    @Test
+    void looksForStoneOreRatherThanDeepslate() {
+        var b = vanilla().drop("deepslate_iron_ore","deepslate_iron_ore",1).drop("iron_ore","iron_ore",1);
+        b.recipe("smelt",Station.FURNACE,"iron_ingot",1,200,slots(List.of("deepslate_iron_ore","iron_ore"),1));
+        var w = new World(b.build()).has(FURNACE,1).has("coal",1);
+        var ores = Set.of("iron_ore","deepslate_iron_ore");
+        assertEquals("iron_ore",w.plan("iron_ingot",1,ores).missing().getFirst().item());
+    }
+
     @Test
     void exploresForSmeltableLocalOreBeforeForeignRawMetal() {
         var b = vanilla().drop("pack:iron_ore","pack:iron_ore",1);

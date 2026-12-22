@@ -273,7 +273,8 @@ public final class Planner {
     private double missingCost(int i) {
         // A pack can replace raw metal drops with smeltable ore blocks.
         // Prefer a local stone type only after stock and nearby sources have failed.
-        if (nativeOres.contains(book.items[i]) && !craftedNormally(i)) return 0.9 * MISSING;
+        // Deepslate kinds cost a little more, or whichever was registered first would be looked for.
+        if (nativeOres.contains(book.items[i]) && !craftedNormally(i)) return (book.items[i].contains("deepslate") ? 0.95 : 0.9) * MISSING;
         if (!craftedNormally(i)) return MISSING;
         if (!book.machines(i).isEmpty()) return 1.2 * MISSING;
         return !book.dropsOf(i).isEmpty() ? 12 * MISSING // only found as itself: perhaps a natural block, perhaps the storage block of an unknown metal
