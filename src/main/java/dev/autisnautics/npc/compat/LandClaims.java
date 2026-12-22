@@ -28,8 +28,12 @@ public final class LandClaims {
 
     private LandClaims() {}
 
-    public static void install(@Nullable Provider p) {
+    /** Returns what was installed before, for a test to put back. */
+    @Nullable
+    public static Provider install(@Nullable Provider p) {
+        var before = provider;
         provider = p;
+        return before;
     }
 
     @Nullable

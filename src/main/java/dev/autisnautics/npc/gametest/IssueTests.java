@@ -6,6 +6,8 @@ import dev.autisnautics.npc.bot.*;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.item.CommandStaffItem;
 import dev.autisnautics.npc.network.Roster;
+import dev.autisnautics.npc.sort.SortFilter.Role;
+import dev.autisnautics.npc.sort.SortRegistry;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -254,7 +256,7 @@ public final class IssueTests {
         var stranger=ChunkAndPlanningGameTests.mockOwner(h,border+1,1,7);
         var manager=BotManager.get();
         var claim=new dev.autisnautics.npc.compat.LandClaims.Claim(landlord.getUUID(),-1);
-        dev.autisnautics.npc.compat.LandClaims.install(new dev.autisnautics.npc.compat.LandClaims.Provider() {
+        var installed=dev.autisnautics.npc.compat.LandClaims.install(new dev.autisnautics.npc.compat.LandClaims.Provider() {
             public dev.autisnautics.npc.compat.LandClaims.Claim at(net.minecraft.server.level.ServerLevel level,int x,int z) {
                 return level==h.getLevel() && x>=chunk && x<=area.maxX()>>4 && z>=area.minZ()>>4 && z<=area.maxZ()>>4 ? claim : null;
             }
@@ -303,13 +305,126 @@ public final class IssueTests {
                         h.succeedWhen(()->{
                             h.assertTrue(intruder.blockPosition().getX()>>4<chunk,"cannot walk out "+intruder.brain.debugAction());
                             manager.registry.setNpcsBlocked(claim,false);
-                            dev.autisnautics.npc.compat.LandClaims.install(null);
+                            dev.autisnautics.npc.compat.LandClaims.install(installed);
                             dismissAll(landlord,stranger);
                         });
                     });
                 });
             });
         });
+    }
+
+    private static void yard(GameTestHelper h) {
+        for(int x=0;x<24;x++) for(int z=0;z<24;z++) {
+            h.setBlock(x,0,z,Blocks.STONE);
+            for(int y=1;y<=5;y++) h.setBlock(x,y,z,Blocks.AIR);
+        }
+    }
+
+    private static net.minecraft.world.Container sortChest(GameTestHelper h,ServerPlayer owner,int x,int z,Role role,String... rules) {
+        var at=new BlockPos(x,1,z);
+        h.setBlock(at,Blocks.CHEST);
+        SortRegistry.get(h.getLevel()).put(h.getLevel().dimension().location().toString(),h.absolutePos(at),
+            owner.getUUID(),role,List.of(rules),true);
+        return h.getBlockEntity(at);
+    }
+
+    private static void endSorting(GameTestHelper h,ServerPlayer owner) {
+        var registry=SortRegistry.get(h.getLevel());
+        var dim=h.getLevel().dimension().location().toString();
+        for(var entry:registry.forOwner(owner.getUUID(),dim)) registry.remove(dim,BlockPos.of(entry.posLong()));
+        dismissAll(owner);
+    }
+
+    // #9 and #15 against the sort job: a blocking claim is respected, marks and sort settings leave each other alone
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_sort_claim",timeoutTicks=2400)
+    public static void sortHonoursClaimBlock(GameTestHelper h) {
+        yard(h);
+        int edge=8;
+        while(h.absolutePos(new BlockPos(edge,1,4)).getX()>>4==h.absolutePos(new BlockPos(edge-1,1,4)).getX()>>4) edge++;
+        int chunk=h.absolutePos(new BlockPos(edge,1,4)).getX()>>4;
+        var area=net.minecraft.world.level.levelgen.structure.BoundingBox.fromCorners(
+            h.absolutePos(new BlockPos(edge,0,0)),h.absolutePos(new BlockPos(23,7,23)));
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,3,1,6);
+        var claim=new dev.autisnautics.npc.compat.LandClaims.Claim(UUID.randomUUID(),-1);
+        var installed=dev.autisnautics.npc.compat.LandClaims.install(new dev.autisnautics.npc.compat.LandClaims.Provider() {
+            public dev.autisnautics.npc.compat.LandClaims.Claim at(net.minecraft.server.level.ServerLevel level,int x,int z) {
+                return level==h.getLevel() && x>=chunk && x<=area.maxX()>>4 && z>=area.minZ()>>4 && z<=area.maxZ()>>4 ? claim : null;
+            }
+            public boolean partyManages(ServerPlayer player,dev.autisnautics.npc.compat.LandClaims.Claim c) { return false; }
+        });
+        // the claimed chests sit just over the border, within reach of a bot standing outside
+        var inbox=sortChest(h,owner,edge-4,3,Role.INBOX);
+        var claimed=sortChest(h,owner,edge,3,Role.FILTERED,"apple");
+        var overflow=sortChest(h,owner,edge-4,12,Role.OVERFLOW);
+        var claimedInbox=sortChest(h,owner,edge,8,Role.INBOX);
+        inbox.setItem(0,new ItemStack(Items.APPLE,10));
+        claimedInbox.setItem(0,new ItemStack(Items.DIAMOND,4));
+        var manager=BotManager.get();
+        var record=manager.hire(owner.getUUID(),"Owner","SortClaim",h.getLevel(),
+            h.absoluteVec(new Vec3(edge-2.5,1,5.5)),null,true);
+        var dim=h.getLevel().dimension().location();
+        var claimedPos=h.absolutePos(new BlockPos(edge,1,3));
+        var settings=SortRegistry.get(h.getLevel()).get(dim.toString(),claimedPos);
+        manager.registry.setNpcsBlocked(claim,true);
+        h.assertTrue(manager.sort(record),"no inbox");
+        h.startSequence()
+            .thenWaitUntil(()->h.assertTrue(record.order.type!=Order.Type.SORT,"still sorting "+record.entity.brain.debugAction()))
+            .thenExecute(()->{
+                h.assertTrue(claimed.countItem(Items.APPLE)==0,"filled a chest in a blocking claim");
+                h.assertTrue(claimedInbox.countItem(Items.DIAMOND)==4,"emptied a chest in a blocking claim");
+                h.assertTrue(overflow.countItem(Items.APPLE)==10,"no fallback "+overflow.countItem(Items.APPLE));
+                manager.registry.setNpcsBlocked(claim,false);
+                manager.registry.setMarkedOnly(owner.getUUID(),true);
+                record.supplies.mark(h.getLevel(),claimedPos,true);
+                inbox.setItem(0,new ItemStack(Items.APPLE,5));
+                h.assertTrue(manager.sort(record),"no inbox");
+            })
+            .thenWaitUntil(()->h.assertTrue(record.order.type!=Order.Type.SORT,"still sorting "+record.entity.brain.debugAction()))
+            .thenExecute(()->{
+                h.assertTrue(claimed.countItem(Items.APPLE)==5 && overflow.countItem(Items.DIAMOND)==4,
+                    "allowed claim or marked-only stopped the sort");
+                h.assertTrue(record.supplies.marked(dim,claimedPos),"sorting dropped the mark");
+                h.assertTrue(settings!=null && settings.equals(SortRegistry.get(h.getLevel()).get(dim.toString(),claimedPos)),
+                    "marking or sorting changed the sort settings");
+                manager.registry.setMarkedOnly(owner.getUUID(),false);
+                dev.autisnautics.npc.compat.LandClaims.install(installed);
+                endSorting(h,owner);
+            })
+            .thenSucceed();
+    }
+
+    // #12 against the sort job: it does not dig its way to a container inside a protected zone
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_sort_zone",timeoutTicks=2400)
+    public static void sortHonoursProtectedZone(GameTestHelper h) {
+        yard(h);
+        var wall=new ArrayList<BlockPos>();
+        for(int x=12;x<=22;x++) for(int z=6;z<=18;z++) for(int y=1;y<=4;y++)
+            if(x==12 || x==22 || z==6 || z==18) wall.add(new BlockPos(x,y,z));
+        for(var at:wall) h.setBlock(at,Blocks.DIRT);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,3,1,6);
+        var inbox=sortChest(h,owner,4,12,Role.INBOX);
+        var walledIn=sortChest(h,owner,17,12,Role.FILTERED,"apple");
+        inbox.setItem(0,new ItemStack(Items.APPLE,8));
+        var manager=BotManager.get();
+        var record=manager.hire(owner.getUUID(),"Owner","SortZone",h.getLevel(),h.absoluteVec(new Vec3(6.5,1,12.5)),null,true);
+        var corner=h.absolutePos(new BlockPos(0,0,0));
+        manager.registry.zones.edit(owner,corner,h.absolutePos(new BlockPos(23,5,23)));
+        h.assertTrue(!Protection.canBreak(record.entity,h.absolutePos(wall.getFirst())),"no zone");
+        h.assertTrue(manager.sort(record),"no inbox");
+        h.startSequence()
+            .thenWaitUntil(()->h.assertTrue(record.order.type!=Order.Type.SORT,"still sorting "+record.entity.brain.debugAction()))
+            .thenExecute(()->{
+                h.assertTrue(wall.stream().allMatch(at->h.getBlockState(at).is(Blocks.DIRT)),"dug into a protected zone");
+                h.assertTrue(walledIn.countItem(Items.APPLE)==0 && inbox.countItem(Items.APPLE)+record.entity.getInventory()
+                    .countItem(Items.APPLE)==8,"apples lost");
+                // the same job without the zone gets through, so the zone is what stopped it
+                manager.registry.zones.edit(owner,corner,null);
+                h.assertTrue(manager.sort(record),"no inbox");
+            })
+            .thenWaitUntil(()->h.assertTrue(walledIn.countItem(Items.APPLE)==8,"not delivered "+record.entity.brain.debugAction()))
+            .thenExecute(()->endSorting(h,owner))
+            .thenSucceed();
     }
 
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
