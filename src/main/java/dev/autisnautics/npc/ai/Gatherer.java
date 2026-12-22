@@ -7,6 +7,7 @@ import dev.autisnautics.npc.bot.BotManager;
 import dev.autisnautics.npc.compat.Packs;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.TreeChop;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
 import dev.autisnautics.npc.craft.RecipeBook;
@@ -45,7 +46,7 @@ public final class Gatherer {
 
     enum Result { RUNNING, DONE, NONE, FULL, NO_TOOL }
 
-    private static final int COLLECT_TICKS = 80, COLLECT_ORE_TICKS = 240;
+    private static final int COLLECT_TICKS = 80, COLLECT_ORE_TICKS = 240, TIMBER_TICKS = 2400;
     private static final int MAX_IN_THE_WAY = 8;
 
     private final BotPlayer bot;
@@ -62,6 +63,10 @@ public final class Gatherer {
     private int patience, collectTicks, inTheWay;
     private boolean generator;
     private int mined;
+    // Where a felled tree's logs were, and the drops there that could not be reached.
+    private Set<BlockPos> timber = Set.of();
+    private final Set<Integer> outOfReach = new java.util.HashSet<>();
+    private int chasing, chaseTicks;
     private int detourTicks;
     private int blacklistAge;
     private boolean mineExhausted;
@@ -101,6 +106,7 @@ public final class Gatherer {
 
     // Expand by whole faces. A cuboid containing even one ineligible cell is never submitted.
     private boolean startDrill(BlockPos target, BlockState state) {
+        if (!miner.tree(bot, target).isEmpty()) return false; // chopped by hand, or TreeChop miscounts
         if (batchLimit <= 1 || state.hasBlockEntity() || Ships.at(bot.level(),target)!=null
                 || !HarnessDrill.supports(bot,state) || generatorOutput(bot.serverLevel(),target,state))
             return drill.start(bot,target,state);
@@ -450,7 +456,7 @@ public final class Gatherer {
         }
         switch (phase) {
             case GOTO -> {
-                if (!level.isLoaded(current) || !predicate.test(level.getBlockState(current))) {
+                if (!level.isLoaded(current) || !predicate.test(TreeChop.original(level, current))) {
                     findAgain();
                     break;
                 }
@@ -458,7 +464,8 @@ public final class Gatherer {
                 // Walk around it without digging through the installation.
                 if (detourTicks > 0 || bot.canInteractWithBlock(current, -0.5) && bot.onGround()) {
                     BlockPos obstruction = inTheWay(level, current);
-                    if (obstruction != null && level.getBlockState(obstruction).hasBlockEntity()) {
+                    if (obstruction != null && level.getBlockState(obstruction).hasBlockEntity()
+                            && !TreeChop.chopped(level, obstruction)) {
                         var state = nav.scoutTo(Target.near(Vec3.atCenterOf(current), 2.0), ~current.asLong());
                         if (++detourTicks > 100 || state == Navigator.State.FAILED || state == Navigator.State.ARRIVED)
                             giveUpOn(current);
@@ -484,7 +491,7 @@ public final class Gatherer {
                     break;
                 }
                 if (!triedCliff && current.getY()-bot.getBlockY()>=4 && nav.hasHarness()
-                        && HarnessDrill.supports(bot,level.getBlockState(current))) {
+                        && HarnessDrill.supports(bot,level.getBlockState(current)) && miner.tree(bot,current).isEmpty()) {
                     if (cliffBase==null) cliffBase=CliffWork.approach(bot,current);
                     if (cliffBase!=null) {
                         Vec3 base=Vec3.atBottomCenterOf(cliffBase);
@@ -553,7 +560,7 @@ public final class Gatherer {
                     giveUpOn(current);
                     break;
                 }
-                BlockState st = level.getBlockState(current);
+                BlockState st = TreeChop.original(level, current);
                 if (!predicate.test(st)) {
                     findAgain();
                     break;
@@ -596,12 +603,14 @@ public final class Gatherer {
                     break;
                 }
                 if (miner.tick(bot, target)) {
+                    var fell = miner.fell();
                     if (target == clearing) {
                         clearing = null;
-                        break;
+                        if (fell.isEmpty()) break;
                     }
-                    mined++;
+                    mined += fell.isEmpty() ? 1 : (int) fell.values().stream().filter(predicate).count();
                     collect(level, st);
+                    timber = Set.copyOf(fell.keySet());
                 } else if (miner.failed()) {
                     miner.reset(bot);
                     clearing = null;
@@ -609,6 +618,10 @@ public final class Gatherer {
                 }
             }
             case COLLECT -> {
+                if (!timber.isEmpty()) {
+                    collectTimber(level);
+                    break;
+                }
                 if (++collectTicks > patience) {
                     nav.stop();
                     findAgain();
@@ -630,18 +643,38 @@ public final class Gatherer {
                     findAgain();
                     break;
                 }
-                nav.moveTo(Target.feet(Ships.nativePos(item), 0.9), item.getId());
-                nav.tick();
-                if (nav.state() == Navigator.State.ARRIVED || nav.state() == Navigator.State.FAILED) {
-                    // walk straight onto it
-                    Look.face(bot, item.getX(), item.getZ());
-                    bot.zza = 0.5f;
-                    nav.invalidate();
-                }
+                walkTo(item);
             }
             default -> { }
         }
         return Result.RUNNING;
+    }
+
+    private void walkTo(ItemEntity item) {
+        nav.moveTo(Target.feet(Ships.nativePos(item), 0.9), item.getId());
+        nav.tick();
+        if (nav.state() == Navigator.State.ARRIVED || nav.state() == Navigator.State.FAILED) {
+            // walk straight onto it
+            Look.face(bot, item.getX(), item.getZ());
+            bot.zza = 0.5f;
+            nav.invalidate();
+        }
+    }
+
+    // A whole tree drops at once, some of it high up: fetch one thing after another while that works.
+    private void collectTimber(ServerLevel level) {
+        if (++collectTicks < 40) return; // let the crown's drops fall
+        ItemEntity item = collectTicks > TIMBER_TICKS ? null : nearestDrop(level, lastMined);
+        if (item == null) {
+            nav.stop();
+            findAgain();
+            return;
+        }
+        if (item.getId() != chasing) {
+            chasing = item.getId();
+            chaseTicks = 0;
+        } else if (++chaseTicks > COLLECT_ORE_TICKS) outOfReach.add(chasing);
+        walkTo(item);
     }
 
     private void collect(ServerLevel level, BlockState st) {
@@ -650,6 +683,8 @@ public final class Gatherer {
         patience = st.is(Tags.Blocks.ORES) ? COLLECT_ORE_TICKS : COLLECT_TICKS;
         lastMined = current;
         collectTicks = 0;
+        timber = Set.of();
+        outOfReach.clear();
         phase = Phase.COLLECT;
     }
 
@@ -699,7 +734,7 @@ public final class Gatherer {
 
     private boolean mayClear(ServerLevel level, BlockPos pos) {
         if (brain.expedition != null && brain.expedition.floor(pos)) return false;
-        BlockState s = level.getBlockState(pos);
+        BlockState s = TreeChop.original(level, pos);
         if (!NpcConfig.ALLOW_BREAKING.get() || s.hasBlockEntity() || s.is(dev.autisnautics.npc.NpcTags.NEVER_BREAK)
             || s.getDestroySpeed(level, pos) < 0 || !Protection.canBreak(bot, pos)) return false;
         for (Direction d : Direction.values()) if (level.getFluidState(pos.relative(d)).is(FluidTags.LAVA)) return false;
@@ -713,7 +748,8 @@ public final class Gatherer {
         // Drops mined overhead can fall below the original search box.
         if (center.y>bot.getY() && center.closerThan(bot.position(),16))
             area=area.minmax(AABB.ofSize(new Vec3(center.x,bot.getY(),center.z),13,2,13));
-        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, area, e -> e.isAlive() && !e.getItem().isEmpty());
+        for (BlockPos log : timber) area=area.minmax(AABB.ofSize(Ships.toWorld(level,Vec3.atCenterOf(log)),9,9,9));
+        List<ItemEntity> items = level.getEntitiesOfClass(ItemEntity.class, area, e -> e.isAlive() && !e.getItem().isEmpty() && !outOfReach.contains(e.getId()));
         ItemEntity best = null;
         double bd = Double.MAX_VALUE;
         for (ItemEntity e : items) {

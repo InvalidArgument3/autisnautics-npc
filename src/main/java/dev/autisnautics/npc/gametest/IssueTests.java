@@ -59,6 +59,11 @@ public final class IssueTests {
         bot.brain.accept(order);
         var aged=new boolean[1];
         var failure=new String[]{""};
+        // Where campfire food lands is chance, and another test's subject: hand it straight to the bot.
+        h.onEachTick(()->{
+            for(var drop:h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,bot.getBoundingBox().inflate(8)))
+                if(drop.getItem().is(Items.COOKED_BEEF)) drop.setPos(bot.position());
+        });
         h.succeedWhen(()->{
             var reason=(String)crafter(bot,"reason",null);
             if(reason.contains("Steak made")) failure[0]=reason;
@@ -127,6 +132,35 @@ public final class IssueTests {
                 "pattern "+bot.brain.debugAction());
             h.assertTrue(h.getBlockState(new BlockPos(4,1,6)).is(Blocks.COBBLESTONE),"cobblestone taken");
             ChunkAndPlanningGameTests.releaseOwners(owner);
+        });
+    }
+
+    // #11: HT TreeChop turns a break into a chop; the NPC keeps chopping until the tree falls and picks
+    // all of it up. A leafless pillar is no tree to TreeChop and breaks as before.
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_treechop",timeoutTicks=2400)
+    public static void treeChopFelling(GameTestHelper h) {
+        floor(h);
+        var leaves=Blocks.OAK_LEAVES.defaultBlockState().setValue(net.minecraft.world.level.block.LeavesBlock.DISTANCE,1);
+        for(int x=9;x<=11;x++) for(int z=4;z<=6;z++) for(int y=4;y<=6;y++) h.setBlock(x,y,z,leaves);
+        for(int y=1;y<=5;y++) h.setBlock(10,y,5,Blocks.OAK_LOG);
+        for(int y=1;y<=2;y++) h.setBlock(16,y,5,Blocks.OAK_LOG);
+        var bot=NpcGameTests.spawn(h,4,1,5);
+        bot.getInventory().add(new ItemStack(Items.IRON_AXE));
+        var home=Order.stay(bot.blockPosition());
+        bot.brain.accept(home);
+        var order=Order.gather("minecraft:oak_log",bot.blockPosition(),18,0);
+        bot.brain.accept(order);
+        var chopped=new boolean[1];
+        h.onEachTick(()->{
+            for(int y=1;y<=5;y++) chopped[0]|=BuiltInRegistries.BLOCK.getKey(h.getBlockState(new BlockPos(10,y,5)).getBlock())
+                .getNamespace().equals("treechop");
+        });
+        h.succeedWhen(()->{
+            int held=bot.getInventory().countItem(Items.OAK_LOG);
+            h.assertTrue(held==7 && order.progress==7 && bot.record.order!=order,
+                "logs "+held+" progress "+order.progress+" "+bot.brain.debugAction());
+            if(net.neoforged.fml.ModList.get().isLoaded("treechop")) h.assertTrue(chopped[0],"TreeChop never chopped");
+            NpcGameTests.done(bot);
         });
     }
 

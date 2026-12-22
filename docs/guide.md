@@ -48,6 +48,10 @@ Use `/npc gather Cora wildcard *_log 32 8` for eight matching blocks within 32 b
 
 `/npc gather Cora minecraft:diamond 24 8` asks Cora to mine eight ore blocks within 24 blocks. Selecting a specific diamond ore with the command or staff also searches the whole `c:ores/diamond` family. This applies to other ores with a common family tag. Use `/npc craft Cora minecraft:diamond 8` to request eight diamonds by drop count. Requests for an exact block as a building material still require that block.
 
+### Felling trees with HT TreeChop
+
+With [HT's TreeChop](https://github.com/hammertater/treechop) installed, an NPC told to gather logs keeps chopping the same log until the tree falls, then picks up what it dropped. Every log of the tree counts towards the order, so it can bring in more than you asked for. NPCs do not fell a tree that reaches into protected ground, and they chop by hand (or axe) rather than with the harness drill. Logs that are not part of a tree, such as the walls of a cabin, break one at a time as usual.
+
 ### Private bot messages
 
 Task updates, replies and respawn notices appear as incoming whispers for the bot's online owner. Bot deaths also go privately to the owner when death messages are enabled. Messages are dropped if the owner is offline. A player's own `@BotName` messages typed in public chat remain public.
