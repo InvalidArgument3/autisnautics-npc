@@ -822,6 +822,17 @@ public final class BotManager {
             server instanceof net.minecraft.gametest.framework.GameTestServer);
     }
 
+    /** Send a bot on one sort job. False when its owner has no inbox in the dimension it is in. */
+    public boolean sort(BotRecord r) {
+        net.minecraft.server.level.ServerLevel level = r.entity != null ? r.entity.serverLevel() : null;
+        String dimension = level != null ? level.dimension().location().toString() : r.dimension.location().toString();
+        var overworld = server.overworld();
+        if (dev.autisnautics.npc.sort.SortRegistry.get(overworld).inboxes(r.owner, dimension).isEmpty()) return false;
+        BlockPos from = r.entity != null ? dev.autisnautics.npc.compat.Ships.nativeBlock(r.entity) : r.lastPos;
+        issueOrder(r, Order.sort(from, r.order.standing()));
+        return true;
+    }
+
     private boolean hasWork(BotRecord r) {
         if(r.reminders.pending() || ((r.watches.active() || r.currentWork().active()) && r.llmMode)) return true;
         if (r.entity!=null && !r.entity.brain.behavior.idle()) return true;
@@ -830,7 +841,7 @@ public final class BotManager {
         return switch (r.order.type) {
             // A resumed stay order still has to cross chunks to return from a delivery.
             case STAY -> r.entity != null && r.entity.brain.nav.busy();
-            case FOLLOW, GOTO, GUARD, GATHER, ATTACK, BREED, FISH, CRAFT, DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID, BUILD, GIVE -> true;
+            case FOLLOW, GOTO, GUARD, GATHER, ATTACK, BREED, FISH, CRAFT, DEPOSIT, WITHDRAW, ENCODE, INSTALL_PATTERN, ME_FLUID, BUILD, GIVE, SORT -> true;
             default -> false;
         };
     }
