@@ -221,10 +221,16 @@ public class SkinTests {
                 }
                 h.assertTrue(forget >= 0 && forget < info && info < again && gone >= 0 && gone < again,
                     "order of " + forget + " " + info + " " + gone + " " + again);
+                var queued = ((ClientboundPlayerInfoUpdatePacket) sent.get(info)).entries().stream()
+                    .filter(e -> e.profileId().equals(r.id)).findFirst().orElseThrow().profile();
                 channel.outboundMessages().clear();
                 run(h, watcher, "npc skin SkinSeen default makena");
                 h.assertTrue(packets(channel).stream().noneMatch(p -> p instanceof ClientboundPlayerInfoRemovePacket),
                     "nothing changed, yet the NPC was sent again");
+                // The network thread may still be writing an earlier packet: a later change must not reach into it.
+                run(h, watcher, "npc skin SkinSeen default zuri");
+                h.assertTrue(queued.getProperties().get(BotRecord.SKIN_PROPERTY).stream()
+                    .allMatch(v -> v.value().equals("wide/makena")), "a packet already sent changed with the skin");
                 BotManager.get().dismiss(r);
                 ChunkAndPlanningGameTests.releaseOwners(watcher);
             }).thenSucceed();
