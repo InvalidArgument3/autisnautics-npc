@@ -2,6 +2,7 @@ package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Contraptions;
+import dev.autisnautics.npc.compat.HarnessClimb;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
@@ -225,7 +226,7 @@ public final class PathService {
         }
         Terrain t = snapshots.of(level);
         Job.Route j = new Job.Route(t.id, corridor(r.sx, r.sy, r.sz, r.goalInWorld, t), false, r.goal, r.sx, r.sy, r.sz, NpcConfig.PATH_MAX_NODES.get(),
-            snapshots.toolsOf(bot,dev.autisnautics.npc.compat.HarnessDrill.tools(bot)).id, r.allowBreak, r.allowPlace && InventoryHelper.scaffoldSlot(bot) >= 0, bot.getFoodData().getFoodLevel() > 6, maxFall(bot),
+            snapshots.toolsOf(bot,dev.autisnautics.npc.compat.HarnessDrill.tools(bot)).id, r.allowBreak, r.allowPlace && InventoryHelper.scaffoldSlot(bot) >= 0, bot.getFoodData().getFoodLevel() > 6, maxFall(bot, r.goalInWorld),
             avoid, moves, Protection.active() ? new long[0] : null, Protection.active() ? new boolean[0] : null, null);
         if (Protection.active()) {
             LongOpenHashSet chunks = new LongOpenHashSet();
@@ -237,8 +238,17 @@ public final class PathService {
             j.canParkour(), j.maxFall(), avoid, moves, j.chunks(), j.free(), known);
     }
 
+    /**
+     * The deepest drop to plan. Far for a usable harness on the way down, else what {@link #unaidedFall} allows:
+     * on a level crossing a cheap drop into the gap would win over swinging or bridging it.
+     */
+    static int maxFall(BotPlayer bot, Vec3 goal) {
+        return goal.y < bot.getY() - 2 && NpcConfig.USE_GRAPPLES.get() && Ships.under(bot) == null && HarnessClimb.canCatch(bot)
+            ? Costs.CAUGHT_FALL : unaidedFall(bot);
+    }
+
     /** A healthy bot may take up to two hearts of fall damage if there is no better way down. */
-    static int maxFall(BotPlayer bot) {
+    static int unaidedFall(BotPlayer bot) {
         return Costs.MAX_FALL + Mth.clamp((int) ((bot.getHealth() - 10) / 2.5), 0, 4);
     }
 

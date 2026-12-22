@@ -1,7 +1,9 @@
 package dev.autisnautics.npc.ai;
 
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
+import dev.autisnautics.npc.compat.TreeChop;
 import dev.ryanhcode.sable.companion.SubLevelAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -13,6 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 import javax.annotation.Nullable;
+import java.util.Map;
 
 /**
  * Breaks a block the way a client does: START_DESTROY_BLOCK, hold for as long as the held tool needs, then
@@ -21,6 +24,7 @@ import javax.annotation.Nullable;
  */
 public final class Miner {
     private static final int GIVE_UP_TICKS = 600;
+    private static final int MAX_CHOPS = 1100; // more than TreeChop asks of its largest tree
 
     @Nullable private BlockPos pos;
     @Nullable private BlockState state;
@@ -34,6 +38,9 @@ public final class Miner {
         if (drilling && !drill.running(bot)) reset(bot);
     }
     private int ticks;
+    @Nullable private BlockPos chopping;
+    private int chops;
+    private Map<BlockPos, BlockState> tree = Map.of(), fell = Map.of();
     private ItemStack held = ItemStack.EMPTY;
     private String reason = "";
     private int reasonUntil;
@@ -93,6 +100,40 @@ public final class Miner {
         return best;
     }
 
+    /** The logs TreeChop would bring down through this one, looked up once for each log that is worked on. */
+    Map<BlockPos, BlockState> tree(BotPlayer bot, BlockPos target) {
+        if (!target.equals(chopping)) {
+            tree = TreeChop.tree(bot, target);
+            chopping = target.immutable();
+            chops = 0;
+        }
+        return tree;
+    }
+
+    /** What came down, when the block just broken took a tree with it; otherwise empty. */
+    Map<BlockPos, BlockState> fell() {
+        return fell;
+    }
+
+    private boolean gone(ServerLevel level) {
+        var down = new java.util.LinkedHashMap<BlockPos, BlockState>(tree);
+        down.keySet().removeIf(p -> !level.getBlockState(p).isAir());
+        fell = down;
+        chopping = null;
+        tree = Map.of();
+        pos = null;
+        started = false;
+        return true;
+    }
+
+    // TreeChop answered with a chop, so the log still stands: strike it again.
+    private boolean strikeAgain() {
+        pos = null;
+        started = false;
+        if (++chops > MAX_CHOPS) failed = true;
+        return false;
+    }
+
     /** In the middle of breaking a block. */
     public boolean busy() {
         return started || drilling;
@@ -123,6 +164,7 @@ public final class Miner {
 
     boolean tick(BotPlayer bot, BlockPos target, java.util.function.Predicate<ItemStack> allowed) {
         ServerLevel level = bot.serverLevel();
+        fell = Map.of();
         if (!level.isLoaded(target)) return refuse(bot, "unloaded");
         if (dev.autisnautics.npc.compat.Protection.protectedTerrain(bot,target)) return refuse(bot,"protected terrain");
         if (bot.record.order.reservedForBuild(target)) return refuse(bot,"schematic target");
@@ -143,7 +185,12 @@ public final class Miner {
             if (++ticks > GIVE_UP_TICKS+40 || !drill.running(bot)) return refuse(bot,"drill stopped");
             return false;
         }
-        if (!started && drill.start(bot,target,st,allowed)) {
+        var logs = tree(bot, target);
+        if (!started) for (var log : logs.entrySet()) {
+            if (!Protection.canBreak(bot, log.getKey()) || log.getValue().is(dev.autisnautics.npc.NpcTags.NEVER_BREAK))
+                return refuse(bot, "protected tree");
+        }
+        if (!started && logs.isEmpty() && drill.start(bot,target,st,allowed)) {
             drilling = true;
             return false;
         }
@@ -168,11 +215,8 @@ public final class Miner {
             started = true;
             bot.gameMode.handleBlockBreakAction(target, Action.START_DESTROY_BLOCK, face, maxY, 0);
             bot.swing(InteractionHand.MAIN_HAND, true);
-            if (level.getBlockState(target) != st) { // instant break
-                pos = null;
-                started = false;
-                return true;
-            }
+            if (perTick >= 1 && TreeChop.chopped(level, target)) return strikeAgain(); // instant chop
+            if (level.getBlockState(target) != st) return gone(level); // instant break
             progress = perTick;
             ticks = 0;
             return false;
@@ -183,11 +227,8 @@ public final class Miner {
             if (level.getBlockState(target) != st || !st.canHarvestBlock(level, target, bot))
                 return refuse(bot, "harvest changed");
             bot.gameMode.handleBlockBreakAction(target, Action.STOP_DESTROY_BLOCK, face, maxY, 0);
-            if (level.getBlockState(target) != st) {
-                pos = null;
-                started = false;
-                return true;
-            }
+            if (TreeChop.chopped(level, target)) return strikeAgain();
+            if (level.getBlockState(target) != st) return gone(level);
             if (progress > 2.5f) failed = true; // server keeps refusing (claim, protection)
         }
         if (ticks > GIVE_UP_TICKS) failed = true;

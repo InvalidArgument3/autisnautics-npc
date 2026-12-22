@@ -87,8 +87,7 @@ final class McPathWorld implements PathWorld {
         this.allowBreak = allowBreak && frame == null;
         this.allowPlace = allowPlace && frame == null && InventoryHelper.scaffoldSlot(bot) >= 0;
         this.canParkour = bot.getFoodData().getFoodLevel() > 6;
-        // a healthy bot may take up to two hearts of fall damage if there is no better way down
-        this.maxFall = Costs.MAX_FALL + Mth.clamp((int) ((bot.getHealth() - 10) / 2.5), 0, 4);
+        this.maxFall = PathService.maxFall(bot, goalInWorld);
         this.minY = level.getMinBuildHeight();
         this.maxY = level.getMaxBuildHeight();
         // Do not trap a bot that starts inside a field.

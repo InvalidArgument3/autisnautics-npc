@@ -59,7 +59,7 @@ public final class Crafter {
     private enum Phase { SURVEY, PLAN, RUN, SCOUT, SITE, RETURN, TIDY }
 
     private static final int MAX_REPLANS = 12;
-    private static final int MAX_STEP_TICKS = 30 * 60 * 20;
+    private static final int MAX_STEP_TICKS = 30 * 60 * 20; // without anything more to show for the step
     private static final int STATION_SEARCH = 24;
 
     private final BotPlayer bot;
@@ -90,6 +90,7 @@ public final class Crafter {
     // the step at hand
     private int target = -1;       // gather: how many to have in the end
     private int made, wait, stalls;
+    private int best;              // most the step at hand has had to show, see stepDone
     @Nullable private BlockPos station;
     @Nullable private MechanicalGrid.Layout grid;
     private boolean searched, goingBack, wentBack;
@@ -152,6 +153,7 @@ public final class Crafter {
     private void beginStep() {
         farm.reset();
         stepTicks = 0;
+        best = 0;
         target = -1;
         made = 0;
         wait = 0;
@@ -201,9 +203,18 @@ public final class Crafter {
     }
 
     void tick(Order o) {
-        if (++stepTicks > (farm.active() ? 144000 : MAX_STEP_TICKS)) {
+        // A large step takes hours (2304 logs, or as many campfire charcoal). Only a stall ends it.
+        if (++stepTicks % 200 == 0 && phase != Phase.TIDY) {
+            int done = stepDone();
+            if (done > best) {
+                best = done;
+                stepTicks = 0;
+            }
+        }
+        int limit = farm.active() ? 144000 : MAX_STEP_TICKS;
+        if (stepTicks > limit) {
             if (phase == Phase.TIDY) brain.finish(report, reportFailed);
-            else conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
+            else fail(o, Component.translatable("autisnautics_npc.msg.craft_stalled", limit / 1200, stepName(o)));
             return;
         }
         if (bot.onGround() && !bot.isInWater()) land = Ships.nativeBlock(bot);
@@ -233,7 +244,7 @@ public final class Crafter {
                     plan = asked.join();
                 } catch (RuntimeException e) {
                     LOG.error("[autisnautics_npc] planning {} failed", o.blocks, e);
-                    conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
+                    fail(o, Component.translatable("autisnautics_npc.msg.craft_planning"));
                     return;
                 }
                 asked = null;
@@ -278,7 +289,7 @@ public final class Crafter {
                     }
                     inventoryProgress(o);
                     phase = Phase.SURVEY; // counts as done there, or goes on if something was lost on the way
-                    if (o.progress < o.count && ++replans > MAX_REPLANS) conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o)));
+                    if (o.progress < o.count && ++replans > MAX_REPLANS) fail(o, Component.translatable("autisnautics_npc.msg.craft_short", MAX_REPLANS));
                     return;
                 }
                 Plan.Step s = plan.steps().get(step);
@@ -406,6 +417,22 @@ public final class Crafter {
 
     // ------------------------------------------------------------------ ending
 
+    /** How much the step at hand has to show so far. */
+    private int stepDone() {
+        Item want = phase == Phase.SITE ? sought
+            : phase == Phase.RUN && step < plan.steps().size() ? item(plan.steps().get(step).item()) : null;
+        return (want == null ? 0 : have(want)) + made + smelted + processed;
+    }
+
+    private Component stepName(Order o) {
+        if (phase == Phase.RUN && plan != null && step < plan.steps().size()) return name(plan.steps().get(step).item());
+        return phase == Phase.SCOUT || phase == Phase.SITE || phase == Phase.RETURN ? sought.getDescription() : goalName(o);
+    }
+
+    private void fail(Order o, Component why) {
+        conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(o), why));
+    }
+
     private void conclude(Component msg) {
         conclude(msg, true);
     }
@@ -416,7 +443,10 @@ public final class Crafter {
         report = msg;
         reportFailed = failed;
         reason = msg.getString();
-        if (failed) brain.miner.note(bot, reason.substring(0, Math.min(100, reason.length())));
+        if (failed) {
+            LOG.warn("[autisnautics_npc] <{}> craft failed: {}", bot.record.name, reason);
+            brain.miner.note(bot, reason.substring(0, Math.min(100, reason.length())));
+        }
         phase = Phase.TIDY;
         beginStep();
     }
@@ -428,7 +458,7 @@ public final class Crafter {
         nav.stop();
         beginStep();
         phase = Phase.SURVEY;
-        if (++replans > MAX_REPLANS) conclude(Component.translatable("autisnautics_npc.msg.craft_failed", goalName(bot.record.order)));
+        if (++replans > MAX_REPLANS) fail(bot.record.order, Component.translatable("autisnautics_npc.msg.craft_replans", MAX_REPLANS, why));
     }
 
     /** Picks up what the bot placed. True when there is nothing left to pick up. */
@@ -605,12 +635,12 @@ public final class Crafter {
             case FULL -> conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));
             case NO_TOOL -> {
                 clawTransferFailed = true;
-                replan("needs another tool for " + g.blocks());
+                replan("I need another tool to get " + want.getDescription().getString());
             }
             case NONE -> {
                 mineExhausted |= gatherer.mineExhausted();
                 for (String b : g.blocks()) avoid.add(dev.autisnautics.npc.craft.RecipeBook.blockId(b));
-                replan("cannot get to any more " + g.blocks());
+                replan("I cannot get to any more blocks that give " + want.getDescription().getString());
             }
             default -> { }
         }

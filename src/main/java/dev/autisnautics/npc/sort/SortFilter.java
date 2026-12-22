@@ -162,8 +162,16 @@ public final class SortFilter {
         return null;
     }
 
-    /** Parse a single rule expression, returning null if malformed. */
+    /** Parse a single sorting rule, returning null if malformed. */
     public static Rule parseRule(String raw) {
+        Rule rule = parsePattern(raw);
+        // As in vanilla commands, "diamond" means "minecraft:diamond". A leading '*' already spans namespaces.
+        if (rule == null || rule.pattern().indexOf(':') >= 0 || rule.pattern().startsWith("*")) return rule;
+        return new Rule(rule.raw(), rule.negated(), rule.explicitTag(), rule.wildcard(), "minecraft:" + rule.pattern());
+    }
+
+    /** Parses a rule expression as typed: no namespace is filled in, as "gather wildcard" needs. */
+    public static Rule parsePattern(String raw) {
         if (validate(raw) != null) return null;
         String s = raw.trim().toLowerCase(Locale.ROOT);
         boolean negated = false;
@@ -177,8 +185,6 @@ public final class SortFilter {
             s = s.substring(1).trim();
         }
         boolean wildcard = s.indexOf('*') >= 0;
-        // As in vanilla commands, "diamond" means "minecraft:diamond". A leading '*' already spans namespaces.
-        if (s.indexOf(':') < 0 && !s.startsWith("*")) s = "minecraft:" + s;
         return new Rule(raw.trim(), negated, explicitTag, wildcard, s);
     }
 
@@ -253,6 +259,11 @@ public final class SortFilter {
         }
 
         return null;
+    }
+
+    /** Whether a gather pattern names this id: without a namespace it is matched against the path alone. */
+    public static boolean patternNames(String pattern, String id) {
+        return globMatches(pattern, pattern.indexOf(':') >= 0 ? id : id.substring(id.indexOf(':') + 1));
     }
 
     /** Glob matching supporting '*' (zero or more of any character). */

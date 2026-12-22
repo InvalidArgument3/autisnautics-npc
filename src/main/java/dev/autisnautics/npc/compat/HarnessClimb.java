@@ -1,6 +1,7 @@
 package dev.autisnautics.npc.compat;
 
 import dev.autisnautics.npc.bot.BotPlayer;
+import dev.autisnautics.npc.path.Costs;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.function.Supplier;
@@ -52,6 +53,15 @@ public final class HarnessClimb {
     public static boolean available(BotPlayer bot) {
         return equipped(bot) && create!=null && Compat.attempt("Harness climb fuel",false,
                 () -> HarnessFuel.allowed(bot,climbEnabled) && HarnessFuel.prepare(bot,HarnessFuel.cost(bot,climbingCost),false));
+    }
+
+    /** Worn, switched on and fuelled for the whole of a {@link Costs#CAUGHT_FALL} drop. */
+    public static boolean canCatch(BotPlayer bot) {
+        return equipped(bot) && create!=null && Compat.attempt("Harness climb fuel",false, () -> {
+            int ticks=travelTicks(Costs.CAUGHT_FALL);
+            return ticks<=240 && HarnessFuel.allowed(bot,climbEnabled)
+                    && HarnessFuel.prepare(bot,HarnessFuel.cost(bot,climbingCost)*ticks,false);
+        });
     }
 
     public static boolean engaged(BotPlayer bot) {
@@ -133,7 +143,8 @@ public final class HarnessClimb {
             }
             boolean held = (boolean)update.invoke(legs, bot.level(), bot, origin.invoke(null, bot, bot.position()), wish, n, reach.invoke(null));
             report.invoke(null, bot, feet.invoke(legs));
-            if (!held) return remaining > 232;
+            // On the way down, stay in climb mode in mid-air: the legs catch the ground before the body does.
+            if (!held) return descending || remaining > 232;
             Vec3 step = wish.scale(Math.min(delta.length(), ((Number)speed.get()).doubleValue()));
             if (descending && delta.horizontalDistance()>0.14 && step.length()>delta.horizontalDistance())
                 step = wish.scale(delta.horizontalDistance());

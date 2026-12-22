@@ -66,6 +66,9 @@ public final class NpcCommands {
     private static final SimpleCommandExceptionType NOT_LIVING = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.not_living"));
     private static final SimpleCommandExceptionType BAD_BLOCK = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_block"));
 
+    private static final SimpleCommandExceptionType BROAD_PATTERN = new SimpleCommandExceptionType(
+            Component.translatable("autisnautics_npc.cmd.broad_pattern", Gatherer.MAX_PATTERN_BLOCKS));
+
     private static final SimpleCommandExceptionType BAD_ITEM = new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.bad_item"));
 
     private NpcCommands() {}
@@ -83,6 +86,18 @@ public final class NpcCommands {
 
     private static final SuggestionProvider<CommandSourceStack> BLOCK_IDS = (ctx, b) ->
         SharedSuggestionProvider.suggestResource(BuiltInRegistries.BLOCK.keySet(), b);
+
+    private static volatile List<String> blockPatterns;
+
+    // Suggestions are answered on the server thread for each keystroke, so the list is built once; the block
+    // registry is frozen before anyone can type a command.
+    private static final SuggestionProvider<CommandSourceStack> BLOCK_PATTERNS = (ctx, b) -> {
+        var patterns = blockPatterns;
+        if (patterns == null) blockPatterns = patterns = PatternSuggestions.of(BuiltInRegistries.BLOCK.stream()
+            .filter(block -> !block.defaultBlockState().isAir())
+            .map(block -> BuiltInRegistries.BLOCK.getKey(block).getNamespace()), Gatherer.MAX_PATTERN_BLOCKS);
+        return SharedSuggestionProvider.suggest(patterns, b);
+    };
 
     private static final SuggestionProvider<CommandSourceStack> RECEIVER_NAMES = (ctx, b) -> {
         BotManager m = BotManager.getOrNull();
@@ -333,7 +348,7 @@ public final class NpcCommands {
                     return order(c, r -> Order.attack(e.getUUID(), r.order));
                 }))))
             .then(Commands.literal("gather").then(botArg()
-                .then(Commands.literal("wildcard").then(Commands.argument("pattern",StringArgumentType.greedyString()).executes(NpcCommands::wildcard)))
+                .then(Commands.literal("wildcard").then(Commands.argument("pattern",StringArgumentType.greedyString()).suggests(BLOCK_PATTERNS).executes(NpcCommands::wildcard)))
                 .then(Commands.literal("tag").then(gatherArgs("tag", true)))
                 .then(gatherArgs("block", false))))
             .then(trade(false)).then(trade(true)).then(bank(false)).then(bank(true))
@@ -819,8 +834,9 @@ public final class NpcCommands {
     private static int wildcard(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         String[] args=StringArgumentType.getString(c,"pattern").trim().split(" +");
         String pattern=args[0];
-        if(args.length>3 || !pattern.matches("[a-z0-9_./:*-]{2,100}") || !pattern.contains("*")
-                || !pattern.matches(".*[a-z0-9].*")) throw BAD_BLOCK.create();
+        var kinds=args.length>3 || pattern.length()>100 ? null : Gatherer.matching(pattern);
+        if(kinds==null) throw BAD_BLOCK.create();
+        if(kinds.size()>Gatherer.MAX_PATTERN_BLOCKS) throw BROAD_PATTERN.create();
         try {
             int radius=args.length>1 ? Integer.parseInt(args[1]) : NpcConfig.CRAFT_SEARCH_RADIUS.get();
             int count=args.length>2 ? Integer.parseInt(args[2]) : 0;

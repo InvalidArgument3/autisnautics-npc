@@ -174,7 +174,7 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 
 - Doors and gates: opened by hand on the way and closed behind the bot; iron doors count as walls.
 - Parkour: sprint jumps over gaps, only where the landing and the flight path are clear.
-- Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. The bot digs or drops down to a target below it instead of bridging in the air.
+- Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. With a usable harness (`HarnessClimb.canCatch`: worn, climbing enabled, fuel for the whole drop) and a goal below the bot, `maxFall` is `Costs.CAUGHT_FALL` (16), such a drop costs its length only, and the navigator takes any drop over 3 blocks in climb mode. The bot digs or drops down to a target below it instead of bridging in the air.
 
 - Water: the bot climbs out onto banks up to 2 above the surface, by jumping, digging a step or placing a block. It dives for what lies at the bottom, one breath at a time, and gives a block up after two dives without success.
 - Failed steps: a step that keeps failing (a jump once, most others twice) is left out of that bot's searches for 30 seconds, so it finds another way instead of repeating it.
@@ -340,7 +340,7 @@ The local headless GameTest profile uses the following jars copied from the inst
 
 - accessories-neoforge-1.1.0-beta.54+1.21.1.jar
 - accessories_compat_layer-neoforge-0.1.13+1.21.1.jar
-- adventurers_harness-1.3-NeoForge-1.21.1.jar
+- adventurers_harness-1.4-NeoForge-1.21.1.jar
 - appliedenergistics2-19.2.20.jar
 - artifacts-neoforge-13.2.5.jar
 - create-1.21.1-6.0.10.jar
@@ -352,6 +352,7 @@ The local headless GameTest profile uses the following jars copied from the inst
 - sophisticatedcore-1.21.1-1.5.33.2470.jar
 - sophisticatedstorage-1.21.1-1.6.17.2224.jar
 - titanium-1.21-4.0.52.jar
+- TreeChop-1.21.1-neoforge-0.19.3.jar
 - ToolBelt-1.21.1-2.2.10.jar
 - gliders-1.21.1-neoforge-1.1.8.jar
 
@@ -364,6 +365,10 @@ The installpattern order persists the provider position separately from the opti
 ## Harness mining
 
 The shared Miner starts native single-block drill jobs before ordinary digging. Gatherer expands matching faces into dense cuboids for explicit gather orders, bounded by the equipped tier, reach, remaining order count and a 256-block batch limit. Separate batches handle irregular deposits. BlockFinder checks visibility and radius. HarnessDrill tracks the original states and the native job identity. Each break event checks the live job, permissions and tool. Progress counts confirmed removals. Changing orders releases the job.
+
+## Felling with TreeChop
+
+TreeChop cancels the break event and turns the log into a chopped log that keeps its original state in a block entity. Miner strikes that block again until it is gone, at most 1100 times. compat/TreeChop looks up the tree once per log, so a tree reaching protected ground is refused before the first chop and every log that came down is counted. Gatherer reads chopped logs as their original block and keeps collecting while there are drops it can reach, for two minutes at most.
 
 ## Cliff work and fuel
 
