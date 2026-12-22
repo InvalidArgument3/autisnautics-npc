@@ -4,7 +4,7 @@ Player-based NPC bots for Minecraft 1.21.1 NeoForge. [Overview](../README.md) ? 
 
 ## Learning in your world
 
-Use `/npc mode Cora llm` and `/npc skill Cora live on` to enable learning on your own NPC. Check `/npc skill Cora tactics` for observed activities and `/npc skill Cora tactics navigation` for one comparison. Use `/npc skill Cora live off` to pause. Automatic model calls use the configured allowance. See [live tactics and named skills](runtime-development.md) for trial rules and reset commands.
+Use `/npc mode Cora llm` and `/npc skill Cora live on` to enable learning on your own NPC. Check `/npc skill Cora tactics` for observed activities and `/npc skill Cora tactics navigation` for one comparison. Use `/npc skill Cora live off` to pause. Automatic model calls use the configured allowance. See [live tactics and named skills](runtime-development.md) for trial rules and reset commands. Operators set the server's model endpoint, model and limits with `/npc llm` while the server runs. See [server setup](multiplayer.md#server-setup).
 
 ## Mod compatibility
 
@@ -17,7 +17,7 @@ FTB Teams (parties), Iron's Arms & Artifice (guns), Iron's Spellbooks (attack sp
 ## Dedicated server quickstart
 
 Install Java 21 and NeoForge 21.1.265 for Minecraft 1.21.1. Put the same
-`autisnautics-npc-0.1.0.jar` in the server's and each player's `mods` folder.
+`autisnautics-npc-0.2.0.jar` in the server's and each player's `mods` folder.
 The jar bundles Sable Companion; no optional integration mods are needed. Start
 the server normally and join with the NeoForge client. Back up the world before
 adding or removing mods. Keep the server's normal authentication enabled.

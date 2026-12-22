@@ -12,10 +12,9 @@ bash tools/install_behavior_service.sh
 
 This installs the bridge, a source snapshot for the isolated worker and an example extension. The staged modpack and cache must remain available. Repeat after changing code, once current experiments finish. See [runtime development](runtime-development.md).
 
-Set these entries in the instance's `config/autisnautics_npc-server.toml` before starting the world.
+Set these values on the server, in `config/autisnautics_npc-llm.toml` or with `/npc llm set <setting> <value>` as an operator. They apply while the world is running. See [server setup](multiplayer.md#server-setup).
 
 ```toml
-[llm]
 enabled = true
 url = "http://127.0.0.1:19128/v1/chat/completions"
 model = "gpt-6.3-astra"
@@ -34,4 +33,4 @@ The bridge secret is local to this installation. Keep it outside the modpack. Th
 
 Replace the coordinates with accessible storage. See [adaptive skills](adaptive.md) and [team controls](team-acquisition.md). The NPC order interpreter validates actions. This service is separate from the Java integration lab.
 
-Check `systemctl --user status npc-astra`. Restart with `systemctl --user restart npc-astra` after updates. Stop and disable it with `systemctl --user disable --now npc-astra`. Set `enabled = false` to disable inference in the game. To test actual Codex calls in the staged GameTest server, point `XDG_CONFIG_HOME` at the Prism Flatpak config directory and set `NPC_ASTRA_TEST=true` and `NPC_RETEST=localmodelplan,emberteam,pooldelivery`.
+Check `systemctl --user status npc-astra`. Restart with `systemctl --user restart npc-astra` after updates. Stop and disable it with `systemctl --user disable --now npc-astra`. Run `/npc llm set enabled false` to disable inference in the game. To test actual Codex calls in the staged GameTest server, point `XDG_CONFIG_HOME` at the Prism Flatpak config directory and set `NPC_ASTRA_TEST=true` and `NPC_RETEST=localmodelplan,emberteam,pooldelivery`.

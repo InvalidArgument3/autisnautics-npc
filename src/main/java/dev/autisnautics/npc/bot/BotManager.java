@@ -90,7 +90,7 @@ public final class BotManager {
     public static void start(MinecraftServer server) {
         instance = new BotManager(server);
         instance.crafting.prepare(server);
-        dev.autisnautics.npc.llm.LlmService.start();
+        dev.autisnautics.npc.llm.LlmService.start(server);
         LOG.info("[autisnautics_npc] {} bot(s) registered", instance.registry.all().size());
     }
 
@@ -700,6 +700,7 @@ public final class BotManager {
         personal.tick();
         registry.director.tick(this,tickCount);
         areas.tick(tickCount);
+        if (tickCount % 20 == 0) LlmService.poll();
         llmResults.addAll(LlmService.drain());
         for (LlmService.Result result : new ArrayList<>(llmResults)) {
             try {

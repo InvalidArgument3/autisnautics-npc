@@ -16,7 +16,7 @@ Java 21. All paths below are relative to `src/main/java/dev/autisnautics/npc/` u
 |---|---|
 | Unit tests (no Minecraft) | `./gradlew test --rerun` |
 | In-world tests | `rm -rf run/world; ./gradlew runGameTestServer` |
-| Build the jar | `./gradlew jar` → `build/libs/autisnautics-npc-0.1.0.jar` |
+| Build the jar | `./gradlew jar` → `build/libs/autisnautics-npc-0.2.0.jar` |
 | Try it by hand | `./gradlew runClient` |
 
 A good gametest run ends with `All N required tests passed`. Never use `-x test`. If Java says "insufficient memory", add `-Dorg.gradle.jvmargs=-Xmx900M`.
@@ -59,7 +59,7 @@ Navigator --> PathService --> worker thread or remote brain --> answer next tick
 
 ## 2. Rules that break things if ignored
 
-1. **Threads.** The level, entities, inventories and config are touched on the server thread only. The packages `think`, `path` and `remote` must not import any `net.minecraft` or `net.neoforged` class: they also run in a process without Minecraft, and one such import crashes it. After touching them, check that `java -jar build/libs/autisnautics-npc-0.1.0.jar` still prints its usage. The server thread never waits for a worker, a socket or a web service: no `join`, `get()`, `sleep` or blocking `take`. Results go into a queue that `BotManager.tick` empties.
+1. **Threads.** The level, entities, inventories and config are touched on the server thread only. The packages `think`, `path` and `remote` must not import any `net.minecraft` or `net.neoforged` class: they also run in a process without Minecraft, and one such import crashes it. After touching them, check that `java -jar build/libs/autisnautics-npc-0.2.0.jar` still prints its usage. The server thread never waits for a worker, a socket or a web service: no `join`, `get()`, `sleep` or blocking `take`. Results go into a queue that `BotManager.tick` empties.
 2. **Snapshots.** Workers see immutable copies (`think/Section`), which may be old. Whatever comes back is checked against the live world before it is acted on (`predicate.test(level.getBlockState(pos))`, see `act` in `ai/Gatherer`). Never hand a worker a `BlockState`, `Level` or `BotPlayer`. A new property of blocks that a search needs is a new bit in `think/Kinds`, filled in by `ai/Snapshots`; if it changes the messages, raise the protocol version in `remote/`.
 3. **Claims.** Ask `compat/Protection` (`canBreak`, `canPlace`, `canUse`, `canAttack`) before every act, and act through the calls a client's packets make (`bot.gameMode.useItemOn`, `bot.gameMode.useItem`, `bot.attack`, `menu.clicked`), because claim mods listen there. Never change the world with `level.setBlock` on a bot's behalf. The one exception is spelled out in task B4.
 4. **Ship frames.** A position may be in a Sable ship's own coordinates, millions of blocks away. Before measuring between a block and an entity: `Ships.toWorld(level, pos)`. Positions stored in an order: `Ships.nativePos(e)` or `Ships.nativeBlock(e)`. A `Target` takes native positions. `pos.distSqr(bot.blockPosition())` is wrong on a ship.

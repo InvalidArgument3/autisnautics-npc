@@ -85,6 +85,7 @@ dependencies {
     compileOnly("maven.modrinth:simply-swords:nS0Yahr5") { transitive = false }
     compileOnly("maven.modrinth:architectury-api:xGfBrBzj") { transitive = false }
     compileOnly("maven.modrinth:fzzy-config:jRuOkBAG") { transitive = false }
+    compileOnly("maven.modrinth:cloth-config:izKINKFg") { transitive = false } // 15.0.140, the settings screen
     compileOnly("maven.modrinth:better-combat:VhIOvcXP") { transitive = false }
     compileOnly("maven.modrinth:playeranimator:HJZB6bmA") { transitive = false }
     compileOnly("maven.modrinth:irons-spells-n-spellbooks:slKLosTb") { transitive = false }
@@ -101,6 +102,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testImplementation 'it.unimi.dsi:fastutil:8.5.12'
     testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'com.electronwill.night-config:toml:3.8.0' // the version NeoForge ships
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'org.slf4j:slf4j-api:2.0.9'
 }

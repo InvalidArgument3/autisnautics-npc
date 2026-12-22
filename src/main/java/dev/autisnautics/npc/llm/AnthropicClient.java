@@ -39,6 +39,7 @@ public final class AnthropicClient implements LlmClient {
     private final LlmBudget budget;
     private final Duration timeout;
     private final Set<Object> inFlight = ConcurrentHashMap.newKeySet();
+    private OpenAiChatClient orders;
     private volatile boolean off;
     private boolean loggedOff;
 
@@ -86,6 +87,8 @@ public final class AnthropicClient implements LlmClient {
 
     @Override
     public CompletableFuture<String> order(UUID bot, UUID owner, String text) {
+        // chat completions has its own schema-constrained form of this question
+        if (chat) return orders().order(bot, owner, text);
         JsonObject body = new Request(bot, owner, "", "", 0, 0, 0, 0,
             java.util.Map.of(), java.util.List.of(), java.util.List.of(), java.util.List.of(), null).toApiJson(model);
         body.addProperty("system", OrderParser.systemPrompt());
@@ -246,7 +249,13 @@ public final class AnthropicClient implements LlmClient {
         return CompletableFuture.failedFuture(new IllegalStateException(why));
     }
 
-    boolean isOff() {
+    private synchronized OpenAiChatClient orders() {
+        if (orders == null) orders = new OpenAiChatClient(url, model, key, budget, timeout);
+        return orders;
+    }
+
+    @Override
+    public boolean isOff() {
         return off;
     }
 }

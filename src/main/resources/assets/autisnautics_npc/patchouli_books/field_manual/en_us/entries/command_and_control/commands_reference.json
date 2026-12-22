@@ -22,7 +22,7 @@
     {
       "type": "patchouli:text",
       "title": "Gear, Parties, LLM & Ops",
-      "text": "$(li)$(#006680)/npc equip|unequip <bot> [item]$()$(li)$(#006680)/npc stow|unstow <bot> [item]$()$(li)$(#006680)/npc party create|invite|join|leave|info$()$(li)$(#006680)/npc mode <bot> script|llm$() & $(#006680)/npc ask <bot> \"text\"$()$(li)$(l)Op:$() $(#006680)/npc hire$(), $(#006680)/npc spawn$(), $(#006680)/npc stats [json]$(), $(#006680)/npc recipes$()"
+      "text": "$(li)$(#006680)/npc equip|unequip <bot> [item]$()$(li)$(#006680)/npc stow|unstow <bot> [item]$()$(li)$(#006680)/npc party create|invite|join|leave|info$()$(li)$(#006680)/npc mode <bot> script|llm$() & $(#006680)/npc ask <bot> \"text\"$()$(li)$(l)Op:$() $(#006680)/npc hire$(), $(#006680)/npc spawn$(), $(#006680)/npc stats [json]$(), $(#006680)/npc recipes$(), $(#006680)/npc llm status|set|test$()"
     }
   ]
 }

@@ -4,10 +4,10 @@ Opt-in declarative LLM layer for `autisnautics-npc`, built on top of `invalid-de
 
 ## Hard Constraints & Defaults
 
-- **Default OFF:** `[llm]` server config defaults to `enabled = false`. Zero LLM calls per tick at runtime.
+- **Default OFF:** `config/autisnautics_npc-llm.toml` defaults to `enabled = false` with no endpoint or model, and [changes apply live](multiplayer.md#server-setup). Zero LLM calls per tick at runtime.
 - **Credentials:** API keys are read from `NPC_LLM_KEY` or `config/autisnautics_npc-llm.key` — never stored in TOML, never logged, never included in exception text.
 - **No free-form code:** Tier 2 never generates Java or KubeJS. Outputs are strictly schema-constrained JSON.
-- **Provider selection:** `LlmService.start()` uses `OpenAiChatClient` when `[llm].url` contains `/chat/completions`, otherwise `AnthropicClient`.
+- **Provider selection:** `LlmService` uses `AnthropicClient` for both kinds of endpoint. It speaks Chat Completions when the URL ends in `/chat/completions` and Messages otherwise, and hands one-shot orders on a chat endpoint to `OpenAiChatClient`.
 
 ## Architecture
 
