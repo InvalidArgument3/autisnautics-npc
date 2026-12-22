@@ -84,7 +84,7 @@ public final class NpcMod {
                 (net.neoforged.neoforge.event.server.ServerAboutToStartEvent e) ->
                     dev.autisnautics.npc.gametest.HeadlessProfiles.install(e.getServer()));
         }
-        NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> BotManager.start(e.getServer()));
+        NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> { dev.autisnautics.npc.ai.StorageIndex.init(); BotManager.start(e.getServer()); });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> BotManager.stop());
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.ServerChatEvent e) ->
             BotManager.chat(e.getPlayer(), e.getRawText())); // never cancelled: the words still reach chat

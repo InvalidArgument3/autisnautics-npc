@@ -111,7 +111,9 @@ public final class StorageRoutes {
     }
     /** Resolve datapack tags on the server thread before handing ids to the planner. */
     Set<String> supplyItems(BotPlayer bot, Order craft) {
-        if (rules.isEmpty() || craft.supplyAttempts.size() >= 32) return Set.of();
+        if (craft.supplyAttempts.size() >= 32) return Set.of();
+        boolean autoPull = dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get();
+        if (rules.isEmpty() && !autoPull) return Set.of();
         Set<String> ids = new TreeSet<>();
         for (Rule r : rules) {
             if (!r.dimension.equals(bot.level().dimension().location())) continue;
@@ -129,6 +131,9 @@ public final class StorageRoutes {
                     items.forEach(item -> ids.add(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item.value()).toString())));
             }
         }
+        if (autoPull) {
+            StorageIndex.collectNearbyItems(bot, ids, craft.supplyAttempts);
+        }
         ids.removeAll(craft.supplyAttempts);
         if (craft.type == Order.Type.CRAFT) ids.remove(craft.blocks);
         return ids;
@@ -145,7 +150,18 @@ public final class StorageRoutes {
             .filter(r->r.filter.equals("*") && !craft.supplyAttempts.contains(attempt(r,id)) && markedItems(bot,r,s->s.is(item.getItem())))
             .min(Comparator.comparingDouble(r->bot.distanceToSqr(dev.autisnautics.npc.compat.Ships.toWorld(bot.level(),net.minecraft.world.phys.Vec3.atCenterOf(r.pos)))))
             .orElse(null);
-        if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) return null;
+        if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) {
+            // Priority 2: lazy auto-pull from nearby owner-permitted cached storage.
+            if (rule == null && count > 0 && !item.isEmpty() && dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()) {
+                BlockPos nearby = StorageIndex.findNearby(bot, item);
+                if (nearby != null && craft.supplyAttempts.add(id + "@" + nearby.asLong())) {
+                    Order order = Order.withdraw(nearby, id, count, craft);
+                    order.supply = true;
+                    return order;
+                }
+            }
+            return null;
+        }
         Order order = Order.withdraw(rule.ender ? bot.blockPosition() : rule.pos, id, count, craft);
         order.supply = true;
         order.ender = rule.ender;
@@ -190,9 +206,13 @@ public final class StorageRoutes {
 
     boolean permitsSupply(BotPlayer bot, Order order, ItemStack stack) {
         Rule rule = match(bot.level().dimension().location(), stack);
-        if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null)
-            return rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
-                && r.dimension.equals(bot.level().dimension().location()));
+        if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null) {
+            if (rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
+                    && r.dimension.equals(bot.level().dimension().location()))) return true;
+            return dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()
+                && order.pos != null
+                && dev.autisnautics.npc.compat.Protection.canUse(bot, order.pos);
+        }
         return rule != null && Objects.equals(rule.face, order.face) && rule.autocraft == order.meCraft && rule.ender==order.ender && (rule.ender || rule.pos.equals(order.pos)) && rule.wireless == order.handheld;
     }
 
