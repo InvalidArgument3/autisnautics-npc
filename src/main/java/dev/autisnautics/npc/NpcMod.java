@@ -150,6 +150,10 @@ public final class NpcMod {
             dev.autisnautics.npc.network.Roster.Choose.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
                 if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
             }));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Roster.Bulk.TYPE,
+            dev.autisnautics.npc.network.Roster.Bulk.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
+                if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
+            }));
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.Personal.Query.TYPE,
             dev.autisnautics.npc.network.Personal.Query.CODEC,(p,c)->c.enqueueWork(()->dev.autisnautics.npc.client.PersonalScreen.receive(p)));
         e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Personal.Reply.TYPE,

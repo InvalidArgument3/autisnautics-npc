@@ -106,6 +106,46 @@ public final class IssueTests {
         });
     }
 
+    // #13: one NPC, all, none or a group, always only the player's own and decided on the server
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_select",timeoutTicks=200)
+    public static void staffSelectMany(GameTestHelper h) {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,5);
+        var other=ChunkAndPlanningGameTests.mockOwner(h,8,1,5);
+        var manager=BotManager.get();
+        var mine=new ArrayList<BotRecord>();
+        for(int i=0;i<3;i++) mine.add(manager.hire(owner.getUUID(),"Owner","Pick"+i,h.getLevel(),h.absoluteVec(new Vec3(3.5+i*2,1,3.5)),null,true));
+        var theirs=manager.hire(other.getUUID(),"Other","PickOther",h.getLevel(),h.absoluteVec(new Vec3(12.5,1,3.5)),null,true);
+        mine.get(1).group=2;
+        mine.get(2).group=2;
+        theirs.group=2;
+        owner.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(NpcMod.COMMAND_STAFF.get()));
+        var staff=owner.getMainHandItem();
+        CommandStaffItem.setMode(staff,CommandStaffItem.Mode.SELECT);
+        var buf=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),h.getLevel().registryAccess());
+        try {
+            var roster=Roster.owned(owner,false);
+            Roster.CODEC.encode(buf,roster);
+            h.assertTrue(Roster.CODEC.decode(buf).equals(roster) && roster.bots().stream().filter(e->e.group()==2).count()==2,"roster groups "+roster);
+            Roster.Bulk.CODEC.encode(buf,new Roster.Bulk(false,Roster.Bulk.ALL));
+            h.assertTrue(Roster.Bulk.CODEC.decode(buf).apply(owner),"select all refused");
+        } finally { buf.release(); }
+        var all=mine.stream().map(r->r.id).collect(java.util.stream.Collectors.toSet());
+        h.assertTrue(CommandStaffItem.selection(staff).equals(all),"all "+CommandStaffItem.selection(staff));
+        h.assertTrue(new Roster.Bulk(false,2).apply(owner)
+            && CommandStaffItem.selection(staff).equals(Set.of(mine.get(1).id,mine.get(2).id)),"group "+CommandStaffItem.selection(staff));
+        h.assertTrue(new Roster.Bulk(false,Roster.Bulk.NONE).apply(owner) && CommandStaffItem.selection(staff).isEmpty(),"none");
+        h.assertTrue(!new Roster.Bulk(false,10).apply(owner) && !new Roster.Bulk(false,-2).apply(owner)
+            && !new Roster.Bulk(true,Roster.Bulk.ALL).apply(owner),"bad group or empty hand accepted");
+        h.assertTrue(CommandStaffItem.mode(staff)==CommandStaffItem.Mode.SELECT,"mode changed");
+        // an explicitly empty selection gives no orders to whoever stands nearby
+        var order=mine.get(0).order;
+        click(owner,CommandStaffItem.Mode.MOVE,h.absolutePos(new BlockPos(9,0,7)));
+        h.assertTrue(mine.get(0).order==order,"empty selection broadcast");
+        ChunkAndPlanningGameTests.releaseOwners(owner,other);
+        h.succeed();
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
     public static void protectedWildcard(GameTestHelper h) throws Exception {
         floor(h);

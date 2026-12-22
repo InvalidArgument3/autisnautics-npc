@@ -100,7 +100,11 @@ public class CommandStaffItem extends Item {
     public static void choose(ItemStack staff,UUID id,boolean on) {
         var selected=selection(staff);
         if(on) selected.add(id); else selected.remove(id);
-        write(staff,mode(staff),selected);
+        chooseAll(staff,selected);
+    }
+
+    public static void chooseAll(ItemStack staff,java.util.Collection<UUID> ids) {
+        write(staff,mode(staff),new HashSet<>(ids));
         // An explicitly empty selection never broadcasts to nearby bots.
         CustomData.update(DataComponents.CUSTOM_DATA,staff,t->t.putBoolean("groupSelection",true));
     }

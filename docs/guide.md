@@ -38,7 +38,7 @@ When you board a Sable craft, a following bot checks for a clear, supported deck
 
 ### Staff selection, supplies and terrain
 
-Release R over **Select**, choose your bots and click **Done** before giving an order. Use **Supply** on a loaded inventory to let selected bots search its current contents for ingredients. Use it again to revoke access. Bots can combine supplies from multiple marked inventories.
+Release R over **Select**, choose your bots and click **Done** before giving an order. **All** and **None** change the whole list, and a **G1** to **G9** button selects the members of that group (assign groups with **Group** or `/npc group`). With many bots, use the arrows or the mouse wheel to page through the list. Use **Supply** on a loaded inventory to let selected bots search its current contents for ingredients. Use it again to revoke access. Bots can combine supplies from multiple marked inventories.
 
 Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. They can still walk through and use storage there. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it.
 
