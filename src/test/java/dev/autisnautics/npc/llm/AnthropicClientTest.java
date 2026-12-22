@@ -84,7 +84,7 @@ public class AnthropicClientTest {
 
     private static Request request() {
         return new Request(UUID.randomUUID(), UUID.randomUUID(), "Testy", "following you",
-            1, 2, 3, 20f, Map.of("minecraft:oak_planks", 3), List.of("minecraft:stone"), List.of("hello"));
+            1, 2, 3, 20f, Map.of("minecraft:oak_planks", 3), List.of("minecraft:stone"), List.of("hello"), List.of(), null);
     }
 
     private static void assertNoKey(Throwable t) {
@@ -92,6 +92,15 @@ public class AnthropicClientTest {
             String msg = String.valueOf(c.getMessage());
             assertFalse(msg.contains(KEY), "key leaked into error: " + msg);
         }
+    }
+
+    @Test
+    void emberUsesChatFormatWithRoomForReasoning() {
+        var body = request().toChatJson(LlmService.EMBER);
+        assertEquals("low", body.getAsJsonObject("reasoning").get("effort").getAsString());
+        assertEquals(4096, body.get("max_tokens").getAsInt());
+        assertFalse(body.has("tools"));
+        assertFalse(request().toChatJson("local").has("reasoning"));
     }
 
     @Test
@@ -103,7 +112,7 @@ public class AnthropicClientTest {
         assertEquals("2023-06-01", seenVersion.get(0));
         String body = seenBodies.get(0);
         assertTrue(body.contains("\"give_order\""), body);
-        assertTrue(body.contains("\"max_tokens\":300"), body);
+        assertTrue(body.contains("\"max_tokens\":1200"), body);
         Request r = request();
         assertFalse(body.contains(r.botId().toString()), "bot id sent");
         assertFalse(body.contains(r.askerId().toString()), "asker id sent");
@@ -211,5 +220,16 @@ public class AnthropicClientTest {
         assertFalse(json.contains(r.askerId().toString()));
         assertTrue(json.contains("give_order"));
         assertTrue(json.contains("Testy"));
+    }
+
+    @Test void routesOnlyEstablishedWork(){
+        var client=new AnthropicClient("http://127.0.0.1:19128/v1/chat/completions","planner","",
+            new LlmBudget(999,10,10),java.time.Duration.ofSeconds(5),"routine");
+        var q=request();
+        assertEquals("planner",client.select(q));
+        var step=new Request(q.botId(),q.askerId(),q.botName(),"WORK LOOP | routine | craft",1,2,3,20,
+            Map.of(),List.of(),List.of("make sticks"),List.of(),null);
+        assertEquals("routine",client.select(step));
+        assertEquals("planner",client.select(Request.conversation(q.askerId(),List.of("WORK LOOP | routine | "))));
     }
 }

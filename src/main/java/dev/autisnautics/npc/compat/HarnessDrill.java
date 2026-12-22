@@ -16,7 +16,7 @@ import net.neoforged.neoforge.common.ModConfigSpec;
 /** Native single-block and rectangular jobs. Only release jobs owned by this instance. */
 public final class HarnessDrill {
     private static final String NAME = "Harness mining";
-    private static Method select, selection, reach, tier, builtIns, find, tool, peek, setMode, click, flag, number;
+    private static Method select, selection, reach, tier, builtIns, find, tool, peek, setMode, click;
     private static Field job, mode;
     private static Object enabled, builtin, cost;
     private static boolean ready;
@@ -35,11 +35,9 @@ public final class HarnessDrill {
         setMode = mining.getMethod("setMode",ServerPlayer.class,int.class,int.class);
         click = mining.getMethod("click",ServerPlayer.class,BlockPos.class);
         var config = Class.forName(root+"config.HarnessConfig");
-        flag = config.getMethod("get",ModConfigSpec.BooleanValue.class);
-        number = config.getMethod("get",ModConfigSpec.IntValue.class);
-        enabled = config.getField("MINING_ENABLED").get(null);
-        builtin = config.getField("MINING_BUILT_IN_TOOLS").get(null);
-        cost = config.getField("COST_MINING").get(null);
+        enabled = HarnessFuel.flagField(config,"MINING_ENABLED");
+        builtin = HarnessFuel.flagField(config,"MINING_BUILT_IN_TOOLS");
+        cost = HarnessFuel.costField(config,"MINING_COST","COST_MINING");
         select = mining.getMethod("select",ServerPlayer.class,BlockPos.class,BlockPos.class);
         selection = worn.getMethod("selection",LivingEntity.class);
         reach = worn.getMethod("reach",LivingEntity.class);
@@ -47,7 +45,7 @@ public final class HarnessDrill {
     }
 
     private static boolean funded(BotPlayer bot, boolean commit) throws ReflectiveOperationException {
-        return HarnessFuel.prepare(bot,(int)number.invoke(null,cost),commit);
+        return HarnessFuel.prepare(bot,HarnessFuel.cost(bot,cost),commit);
     }
 
     public static List<ItemStack> tools(BotPlayer bot) {
@@ -63,11 +61,11 @@ public final class HarnessDrill {
         if (!ready) return List.of();
         return Compat.attempt(NAME,List.<ItemStack>of(),() -> {
             Object t = tier.invoke(null,bot);
-            if (t == null || !(boolean)flag.invoke(null,enabled) || requireFuel && !funded(bot,false)) return List.of();
+            if (t == null || !HarnessFuel.allowed(bot,enabled) || requireFuel && !funded(bot,false)) return List.of();
             var slot = (ItemStack)tool.invoke(null,find.invoke(null,bot));
             if (!slot.isEmpty() && InventoryHelper.nearlyBroken(slot)) return List.of();
             List<ItemStack> result = new ArrayList<>();
-            if ((boolean)flag.invoke(null,builtin)) java.util.Collections.addAll(result,(ItemStack[])builtIns.invoke(t));
+            if (HarnessFuel.allowed(bot,builtin)) java.util.Collections.addAll(result,(ItemStack[])builtIns.invoke(t));
             if (!slot.isEmpty()) result.add(slot);
             return result;
         });

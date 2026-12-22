@@ -1,0 +1,11 @@
+allprojects {
+    afterEvaluate {
+        tasks.register('bladeClasspath') {
+            dependsOn 'testClasses', 'jar'
+            doLast {
+                project.file('build/devcp.txt').text = project.sourceSets.main.runtimeClasspath.asPath
+                project.file('build/testcp.txt').text = project.sourceSets.test.runtimeClasspath.asPath
+            }
+        }
+    }
+}

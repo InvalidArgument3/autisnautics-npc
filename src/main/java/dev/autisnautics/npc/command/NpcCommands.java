@@ -93,6 +93,10 @@ public final class NpcCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> d, CommandBuildContext build) {
         d.register(Commands.literal("npc")
+            .then(Commands.literal("haltSettlement").requires(source->source.hasPermission(2))
+                .executes(c->reply(c,Component.literal(BotManager.get().registry.director.pause()))))
+            .then(Commands.literal("settlement").then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->
+                reply(c,Component.literal(BotManager.get().registry.director.command(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"request")))))))
             .then(Commands.literal("protect")
                 .then(Commands.literal("list").executes(c->reply(c,Component.literal(BotManager.get().registry.zones.describe(c.getSource().getPlayerOrException())))))
                 .then(Commands.literal("remove")
@@ -202,10 +206,30 @@ public final class NpcCommands {
                 return 1;
             }))
             .then(Commands.literal("mode").then(botArg()
+                .then(Commands.literal("personal").executes(c -> {
+                    var player=c.getSource().getPlayerOrException();
+                    if(!dev.autisnautics.npc.network.Personal.supported(player)) return reply(c,Component.literal("Install the matching NPC client."));
+                    var r=resolve(c,true).get(0);
+                    if(!r.isOwner(player)) return reply(c,Component.literal("Not your NPC."));
+                    BotManager.get().resetConversation(r);
+                    r.personal=true;
+                    r.llmMode=true;
+                    return reply(c,Component.literal("Personal AI selected. Configure it with F8."));
+                }))
                 .then(Commands.literal("script").executes(c -> mode(c, false)))
                 .then(Commands.literal("llm").executes(c -> mode(c, true)))))
+            .then(Commands.literal("skill").then(botArg().then(Commands.argument("operation",StringArgumentType.greedyString()).executes(c -> {
+                var r=resolve(c,true).get(0);
+                if(r.entity==null) throw NO_BOT.create();
+                return reply(c,Component.literal(r.entity.brain.behavior.command(c.getSource().getPlayerOrException(),
+                    StringArgumentType.getString(c,"operation"))));
+            }))))
+            .then(Commands.literal("teamask").then(botArg()
+                .then(Commands.argument("text", StringArgumentType.string()).executes(c -> teamAsk(c,null))
+                    .then(Commands.literal("deliver").then(Commands.argument("destination",BlockPosArgument.blockPos())
+                        .executes(c -> teamAsk(c,deliveryTarget(c))))))))
             .then(Commands.literal("ask").then(botArg()
-                .then(Commands.argument("text", StringArgumentType.string()).executes(NpcCommands::ask))))
+                .then(Commands.argument("text", StringArgumentType.greedyString()).executes(NpcCommands::ask))))
             .then(Commands.literal("give").then(botArg()
                 .then(Commands.argument("to", StringArgumentType.word()).suggests(RECEIVER_NAMES)
                     .then(Commands.argument("item", ResourceLocationArgument.id())
@@ -280,6 +304,7 @@ public final class NpcCommands {
                     .executes(c -> order(c, r -> Order.breed(ResourceLocationArgument.getId(c,"species").toString(),
                         r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, r.order.standing()))))))
             .then(acquisition("acquire"))
+            .then(acquisition("teamacquire"))
             .then(storageRules(build, false))
             .then(storageRules(build, true))
             .then(Commands.literal("recover").then(botArg().executes(c ->
@@ -479,11 +504,35 @@ public final class NpcCommands {
                 }))))));
     }
 
+    private static dev.autisnautics.npc.ai.TeamGoal.Destination deliveryTarget(CommandContext<CommandSourceStack> c)
+            throws CommandSyntaxException {
+        var pos=BlockPosArgument.getLoadedBlockPos(c,"destination");
+        var level=c.getSource().getLevel();
+        if (level.getBlockState(pos).isAir())
+            throw new SimpleCommandExceptionType(Component.literal("Choose a storage block.")).create();
+        for (var r : resolve(c,false)) {
+            if (r.entity==null || r.entity.level()!=level || !dev.autisnautics.npc.compat.Protection.canUse(r.entity,pos))
+                throw new SimpleCommandExceptionType(Component.literal("All workers need access to the destination in this dimension.")).create();
+        }
+        return new dev.autisnautics.npc.ai.TeamGoal.Destination(level.dimension().location().toString(),pos.asLong());
+    }
+
+    private static int teamAsk(CommandContext<CommandSourceStack> c, dev.autisnautics.npc.ai.TeamGoal.Destination target)
+            throws CommandSyntaxException {
+        var owner=c.getSource().getPlayerOrException();
+        if (!BotManager.get().askTeam(resolve(c,false),owner,StringArgumentType.getString(c,"text"),target))
+            throw new SimpleCommandExceptionType(Component.literal("Enable LLM service and select 1-8 awake, idle bots you own in LLM mode.")).create();
+        return reply(c,Component.literal("Asked for a shared acquisition target."));
+    }
+
     private static ArgumentBuilder<CommandSourceStack, ?> acquisition(String verb) {
+        var count=Commands.argument("count",IntegerArgumentType.integer(1,2304))
+            .executes(c -> craft(c,IntegerArgumentType.getInteger(c,"count"),verb,null));
+        if (verb.equals("teamacquire"))
+            count.then(Commands.literal("deliver").then(Commands.argument("destination",BlockPosArgument.blockPos())
+                .executes(c -> craft(c,IntegerArgumentType.getInteger(c,"count"),verb,deliveryTarget(c)))));
         return Commands.literal(verb).then(botArg().then(Commands.argument("item", ResourceLocationArgument.id()).suggests(ITEM_IDS)
-                .executes(c -> craft(c, 1))
-                .then(Commands.argument("count", IntegerArgumentType.integer(1, 2304))
-                    .executes(c -> craft(c, IntegerArgumentType.getInteger(c, "count"))))));
+                .executes(c -> craft(c, 1, verb,null)).then(count)));
     }
 
     private static int waystone(CommandContext<CommandSourceStack> c, @Nullable BlockPos destination) throws CommandSyntaxException {
@@ -496,9 +545,18 @@ public final class NpcCommands {
         return reply(c, Component.literal(destination == null ? "Waystone activated." : "Arrived."));
     }
 
-    private static int craft(CommandContext<CommandSourceStack> c, int count) throws CommandSyntaxException {
+    private static int craft(CommandContext<CommandSourceStack> c, int count, String verb, dev.autisnautics.npc.ai.TeamGoal.Destination target) throws CommandSyntaxException {
         ResourceLocation id = ResourceLocationArgument.getId(c, "item");
-        if (!BuiltInRegistries.ITEM.containsKey(id)) throw BAD_ITEM.create();
+        if (!BuiltInRegistries.ITEM.containsKey(id) || id.toString().equals("minecraft:air")) throw BAD_ITEM.create();
+        if (verb.equals("teamacquire")) {
+            var bots = resolve(c, false);
+            if (bots.isEmpty() || bots.size() > 8 || bots.stream().anyMatch(r ->
+                    r.entity == null || !r.entity.isAlive() || !r.entity.brain.availableForTeam()))
+                throw new SimpleCommandExceptionType(Component.literal("Select 1-8 awake bots on standing orders.")).create();
+            var goal = new dev.autisnautics.npc.ai.TeamGoal(id.toString(), count, bots.size(), null).deliverTo(target);
+            for (int i = 0; i < bots.size(); i++) bots.get(i).entity.brain.joinTeam(goal, i);
+            return reply(c, Component.literal("Team goal accepted."));
+        }
         return order(c, r -> Order.craft(id.toString(), count, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing()));
     }
 
@@ -845,7 +903,7 @@ public final class NpcCommands {
             boolean op = c.getSource().hasPermission(2);
             ServerPlayer p = c.getSource().getPlayer();
             if (!op && (p == null || !receiver.owner.equals(giver.owner)))
-                throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.msg.not_yours", receiver.name, p == null ? "" : p.getName().getString())).create();
+                throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.msg.not_yours", receiver.name, receiver.ownerName)).create();
             to = receiver.id;
         } else {
             throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.no_receiver", toName)).create();
@@ -857,7 +915,11 @@ public final class NpcCommands {
 
     private static int mode(CommandContext<CommandSourceStack> c, boolean llm) throws CommandSyntaxException {
         List<BotRecord> bots = resolve(c, false);
-        for (BotRecord r : bots) r.llmMode = llm;
+        for (BotRecord r : bots) {
+            if(r.personal || !llm) BotManager.get().resetConversation(r);
+            r.personal=false;
+            r.llmMode=llm;
+        }
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
     }
 
@@ -867,14 +929,16 @@ public final class NpcCommands {
         BotRecord r = resolve(c, true).get(0);
         if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
         String text = StringArgumentType.getString(c, "text");
+        if(text.length()>=2 && text.startsWith("\"") && text.endsWith("\""))
+            text=new com.mojang.brigadier.StringReader(text).readQuotedString();
         return switch (BotManager.get().ask(r.entity, player, text)) {
             case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
             case MODE_OFF -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name)).create();
+                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
             case DOWN -> throw new SimpleCommandExceptionType(
                 Component.translatable("autisnautics_npc.msg.llm_down")).create();
             case NOT_YOURS -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.not_yours", r.name, player.getName().getString())).create();
+                Component.translatable("autisnautics_npc.msg.not_yours", r.name, r.ownerName)).create();
         };
     }
 

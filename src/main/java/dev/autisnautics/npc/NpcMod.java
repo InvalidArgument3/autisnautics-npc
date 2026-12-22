@@ -86,8 +86,10 @@ public final class NpcMod {
         }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent e) -> { dev.autisnautics.npc.ai.StorageIndex.init(); BotManager.start(e.getServer()); });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent e) -> BotManager.stop());
-        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.ServerChatEvent e) ->
-            BotManager.chat(e.getPlayer(), e.getRawText())); // never cancelled: the words still reach chat
+        NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
+            (net.neoforged.neoforge.event.ServerChatEvent e) -> {
+                if(BotManager.chat(e.getPlayer(),e.getRawText()))e.setCanceled(true);
+            });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
             if (m != null) { m.tick(); m.debug.tick(m); }
@@ -146,6 +148,12 @@ public final class NpcMod {
             dev.autisnautics.npc.network.Roster.Choose.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
                 if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
             }));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.Personal.Query.TYPE,
+            dev.autisnautics.npc.network.Personal.Query.CODEC,(p,c)->c.enqueueWork(()->dev.autisnautics.npc.client.PersonalScreen.receive(p)));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Personal.Reply.TYPE,
+            dev.autisnautics.npc.network.Personal.Reply.CODEC,(p,c)->c.enqueueWork(()->{
+                if(c.player() instanceof net.minecraft.server.level.ServerPlayer player) BotManager.get().personal.receive(player,p);
+            }));
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.DebugPayload.TYPE,
             dev.autisnautics.npc.network.DebugPayload.CODEC,
             (payload, ctx) -> dev.autisnautics.npc.client.DebugOverlay.accept(payload));
@@ -164,6 +172,7 @@ public final class NpcMod {
     }
 
     private static void gameTests(RegisterGameTestsEvent e) {
+        e.register(dev.autisnautics.npc.gametest.TeamGoalTests.class);
         if (Boolean.getBoolean("autisnautics_npc.equipmentAudit"))
             e.register(dev.autisnautics.npc.gametest.EquipmentAudit.class);
         e.register(NpcGameTests.class);

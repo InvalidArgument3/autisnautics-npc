@@ -181,7 +181,7 @@ final class ResourceSearch {
                 }
                 snapshots.changed(bot.serverLevel(), here);
                 snapshots.changed(bot.serverLevel(), hop);
-                retryAt = elapsed + 20;
+                retryAt = elapsed + bot.brain.practice.work().choose(20,12,28);
                 return Result.MOVING;
             }
             // Check the reachable end of a partial path before abandoning the site.

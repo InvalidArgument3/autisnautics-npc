@@ -61,7 +61,7 @@ final class Giver {
         nav.stop();
         Look.at(bot, receiver.getX(), receiver.getEyeY(), receiver.getZ());
         if (--wait > 0) return;
-        wait = CLICK_EVERY;
+        wait=bot.brain.practice.work().choose(CLICK_EVERY,1,3);
         int left = o.count > 0 ? o.count - o.progress : Integer.MAX_VALUE;
         int moved = left > 0 ? transfer(which, receiver, left) : 0;
         o.progress += moved;

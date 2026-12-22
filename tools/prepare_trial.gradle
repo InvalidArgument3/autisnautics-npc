@@ -1,0 +1,13 @@
+// Resolve the same launch inputs as ModDev's RunGameTask, without starting a world.
+allprojects {
+    afterEvaluate {
+        tasks.named('runGameTestServer') { t ->
+            doFirst {
+                if (!t.environmentProperty.get().isEmpty()) throw new GradleException('Review new GameTest environment requirements')
+                def args = t.allJvmArgs + t.jvmArgs + ['-cp', t.classpathProvider.asPath, t.mainClass.get()] + t.args
+                file('launch.json').text = groovy.json.JsonOutput.toJson(args)
+                throw new StopExecutionException()
+            }
+        }
+    }
+}

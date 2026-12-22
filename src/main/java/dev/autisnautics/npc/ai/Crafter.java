@@ -63,6 +63,7 @@ public final class Crafter {
     private static final int STATION_SEARCH = 24;
 
     private final BotPlayer bot;
+    private final TeamPool pool;
     private final Navigator nav;
     private final BotBrain brain;
     private final Gatherer gatherer;
@@ -107,6 +108,7 @@ public final class Crafter {
 
     Crafter(BotPlayer bot, Navigator nav, Miner miner, BotBrain brain) {
         this.bot = bot;
+        this.pool = new TeamPool(bot);
         this.nav = nav;
         this.brain = brain;
         this.gatherer = new Gatherer(bot, nav, miner, brain);
@@ -123,6 +125,7 @@ public final class Crafter {
     }
 
     void reset() {
+        pool.reset();
         Clicks.close(bot);
         search.reset();
         toolBlock = null;
@@ -190,7 +193,7 @@ public final class Crafter {
     }
 
     // Count real pickups as well as menu outputs. Re-evaluate after loss, even across a restart.
-    private void inventoryProgress(Order o) {
+    void inventoryProgress(Order o) {
         if (o.blocks.startsWith("@")) return;
         int now = have(item(o.blocks));
         if (o.initialStock < 0) o.initialStock = Math.max(0, now - o.progress);
@@ -281,6 +284,9 @@ public final class Crafter {
                 Plan.Step s = plan.steps().get(step);
                 boolean done = switch (s) {
                     case Plan.Supply f -> {
+                        var transfer = pool.fetch(item(f.item()), f.item(), f.count(), nav);
+                        if (transfer == TeamPool.Result.BUSY) yield false;
+                        if (transfer == TeamPool.Result.MOVED) { replan("received team ingredients"); yield false; }
                         Order get = bot.record.supplies.supply(bot, o, item(f.item()).getDefaultInstance(), f.item(), f.count());
                         if (get == null) replan("supply rule changed");
                         else brain.accept(get);
@@ -337,7 +343,7 @@ public final class Crafter {
         }
         return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), survey.nearestSquared(),
             near,
-            Set.copyOf(bannedRecipes), Set.copyOf(avoid), bot.record.supplies.supplyItems(bot, o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
+            Set.copyOf(bannedRecipes), Set.copyOf(avoid), pool.sources(o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
     }
 
     private static void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {
@@ -754,7 +760,7 @@ public final class Crafter {
                 return false;
             }
             if ((bot.onGround() || bot.isInWater()) && --wait <= 0) { // afloat there is no place either, but it must not wait for ground
-                wait = 10;
+                wait = bot.brain.practice.work().choose(10,7,14);
                 station = putDown(o, b);
                 if (station == null && ++stalls > 3) {
                     if (have(b.asItem()) == 0) {
@@ -819,7 +825,7 @@ public final class Crafter {
         nav.stop();
         if (s==Station.STOVE || s==Station.DRAIN || s == Station.GRID || s == Station.SAW || s == Station.SPOUT || s.basin() || s == Station.DEPLOYER || s == Station.CUTTING_BOARD || s == Station.PRESS || s == Station.CRUSHER || s == Station.MILL) return true;
         if (--wait > 0) return false;
-        wait = 5;
+        wait = bot.brain.practice.work().choose(5,4,7);
         if (Clicks.open(bot, station)) return false; // next tick, like a screen coming up
         if (++stalls > 4) {
             avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString());
@@ -994,6 +1000,7 @@ public final class Crafter {
                 }
             }
             int amount=fanWork.tick(bot,nav);
+            if(amount>0 && fanWork.usesHandler() && c.item().equals(o.blocks))o.machineOutput+=amount;
             if(amount==0) return false;
             fanWork=null;
             if(amount==-1) {
@@ -1012,6 +1019,7 @@ public final class Crafter {
             if (--wait > 0) return false;
             wait = 4;
             int amount = processing.collect(bot);
+            if(amount>0 && c.item().equals(o.blocks))o.machineOutput+=amount;
             if (amount < 0) conclude(Component.literal("Check the " + processing.station().item + ". I couldn't collect my output."));
             else if (amount > 0) {
                 if (combined) {

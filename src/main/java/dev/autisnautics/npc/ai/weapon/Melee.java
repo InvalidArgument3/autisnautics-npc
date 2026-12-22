@@ -77,7 +77,7 @@ public final class Melee implements Weapon {
         boolean guarding = shield.tick(target, dist, visible, inReach);
         if (inReach) {
             nav.stop();
-            bot.zza = dist > 2.2 ? 0.6f : 0f;
+            bot.zza = dist > bot.brain.practice.fighting().choose(22,20,25) / 10.0 ? 0.6f : 0f;
         } else {
             waitingCrit = false;
             combat.approach(target, visible, dist);

@@ -57,7 +57,7 @@ public final class Navigator {
     /** Ticks between new searches for a goal that moves, while the old path is still being followed. */
     private static final int REFRESH_TICKS = 10;
     /** A way around this long (in ticks) makes a grapple worth trying first. */
-    private static final double LONG_WAY = 250;
+    private static final int LONG_WAY = 250;
     private static final double REACH = 4.5;
 
     private final BotPlayer bot;
@@ -258,6 +258,7 @@ public final class Navigator {
      */
     public State moveTo(Target t, long key) {
         target = t;
+        if (bot.brain.practice.enabled()) bot.brain.practice.path(key,bot.position().distanceTo(Ships.toWorld(bot.level(),t.pos())));
         if (key != goalKey || state == State.IDLE) {
             boolean walking = state == State.MOVING && path != null;
             goalKey = key;
@@ -271,10 +272,12 @@ public final class Navigator {
             if (walking && !backingOff) sinceSearch = Math.max(sinceSearch, REFRESH_TICKS); // looked at in the next tick
             else if (state != State.GRAPPLING) search();
         }
+        if(state==State.ARRIVED || state==State.FAILED) bot.brain.practice.endRoute(state==State.ARRIVED);
         return state;
     }
 
     public void stop() {
+        bot.brain.practice.cancelRoute();
         shortcut = null;
         wallRoute = null;
         if (request != null) BotManager.get().paths.cancel(bot);
@@ -450,7 +453,7 @@ public final class Navigator {
             noWay();
             return false;
         }
-        if (!refresh && !backingOff && (!found.complete || found.cost > LONG_WAY) && tryPoweredTravel()) return false;
+        if (!refresh && !backingOff && (!found.complete || found.cost > bot.brain.practice.travel().choose(LONG_WAY,190,310)) && tryPoweredTravel()) return false;
         if (found.length() < 2) {
             BlockPos s = startNode();
             path = null;
@@ -488,7 +491,7 @@ public final class Navigator {
 
     /** Searches again, without stopping, when the target has moved or the bot has stepped onto or off a ship. */
     private void followTarget() {
-        if (++sinceSearch < REFRESH_TICKS || request != null || !bot.onGround() && !bot.isInWater() || miner.busy() || backingOff) return;
+        if (++sinceSearch < bot.brain.practice.travel().choose(REFRESH_TICKS,6,14) || request != null || !bot.onGround() && !bot.isInWater() || miner.busy() || backingOff) return;
         Move m = path.move(idx);
         if (m == Move.PARKOUR || m == Move.PILLAR || m == Move.BRIDGE) return;
         if (strategic && sinceSearch >= 20 && bot.serverLevel().isLoaded(mpos.set(path.x[idx], path.y[idx], path.z[idx]))) {
@@ -555,7 +558,7 @@ public final class Navigator {
             state = State.FAILED;
             return;
         }
-        waitTicks = ship ? 20 : 10;
+        waitTicks = ship ? 20 : bot.brain.practice.travel().choose(10,6,15);
         state = State.SEARCHING;
     }
 
@@ -599,7 +602,7 @@ public final class Navigator {
             return;
         }
         if (!p.complete && !backingOff && bot.onGround() && !miner.busy() && tryPoweredTravel()) return; // in range on the way to nowhere
-        if (++stepTicks > (miner.busy() ? MAX_DIG_TICKS : MAX_STEP_TICKS)) {
+        if (++stepTicks > (miner.busy() ? MAX_DIG_TICKS : bot.brain.practice.travel().choose(MAX_STEP_TICKS,120,200))) {
             fail();
             return;
         }

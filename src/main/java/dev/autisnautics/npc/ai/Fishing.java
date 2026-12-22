@@ -182,7 +182,7 @@ final class Fishing {
                 || ++age > 1100 || hook.onGround() && !hook.isInWater() || !Protection.canUse(bot,hook.blockPosition())) {
             if (hook.isAlive()) hook.discard();
             hook = null;
-            delay = 10;
+            delay = bot.brain.practice.work().choose(10,7,14);
             return;
         }
         boolean tide = !(hook instanceof FishingBite);
@@ -199,7 +199,7 @@ final class Fishing {
         else useRod();
         hook = null;
         age = 0;
-        delay = 10;
+        delay = bot.brain.practice.work().choose(10,7,14);
         for (var stack : bot.getInventory().items) {
             if (!stack.isEmpty() && bot.getInventory().countItem(stack.getItem()) > inventory.getOrDefault(stack.getItem(),0)) {
                 catchStack = stack.copy();

@@ -24,7 +24,7 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue TRACK_FOR_BOTS;
     public static final ModConfigSpec.BooleanValue ALLOW_BREAKING;
     public static final ModConfigSpec.BooleanValue ALLOW_PLACING;
-    public static final ModConfigSpec.IntValue REMOTE_CHUNKS;
+    public static final ModConfigSpec.IntValue REMOTE_CHUNKS, FACTION_AREAS, OWNER_AREAS;
     public static final ModConfigSpec.IntValue IDLE_DORMANCY_TICKS;
     public static final ModConfigSpec.IntValue IDLE_SLEEP_DISTANCE;
     public static final ModConfigSpec.BooleanValue SLEEP_WHEN_OWNER_OFFLINE;
@@ -42,9 +42,9 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue AUTO_PULL_NEARBY;
     public static final ModConfigSpec.IntValue STORAGE_SCAN_RADIUS;
     public static final ModConfigSpec.IntValue MAX_CACHED_STORAGES;
-    public static final ModConfigSpec.BooleanValue LLM_ENABLED;
+    public static final ModConfigSpec.BooleanValue LLM_ENABLED, SERVER_FOR_HIRES;
     public static final ModConfigSpec.ConfigValue<String> LLM_URL;
-    public static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
+    public static final ModConfigSpec.ConfigValue<String> LLM_MODEL, LLM_ROUTINE_MODEL;
     public static final ModConfigSpec.IntValue LLM_MAX_TOKENS_PER_DAY;
     public static final ModConfigSpec.IntValue LLM_MAX_REQUESTS_PER_MINUTE;
     public static final ModConfigSpec.IntValue LLM_PER_PLAYER_PER_MINUTE;
@@ -127,10 +127,16 @@ public final class NpcConfig {
             .defineInRange("maxCachedStorages", 32, 1, 256);
         b.pop();
         b.push("llm");
+        FACTION_AREAS=b.defineInRange("maxRemoteSettlementWorkers",4,0,8);
+        OWNER_AREAS=b.defineInRange("maxRemoteWorkersPerOwner",4,0,256);
+        SERVER_FOR_HIRES=b.comment("Allow player hires to spend server inference credits. Settlement planning and visitor dialogue remain available when false.")
+            .define("allowServerModelForHires",true);
         LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")
             .define("enabled", false);
-        LLM_URL = b.comment("Messages API endpoint.").define("url", "https://api.anthropic.com/v1/messages");
+        LLM_URL = b.comment("Messages API or chat completions endpoint. For keyless local inference use http://127.0.0.1:PORT/v1/chat/completions.").define("url", "https://api.anthropic.com/v1/messages");
         LLM_MODEL = b.comment("Model to ask.").define("model", "claude-haiku-5-5");
+        LLM_ROUTINE_MODEL=b.comment("Optional second model on the same endpoint for routine steps after a plan is established. Empty uses model.")
+            .define("routineModel","");
         LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
         LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);
         LLM_PER_PLAYER_PER_MINUTE = b.comment("llm requests per minute, per player.").defineInRange("perPlayerPerMinute", 4, 0, 10000);

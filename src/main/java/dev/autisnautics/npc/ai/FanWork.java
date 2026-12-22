@@ -17,7 +17,15 @@ import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
 
 /** One ingredient, processed by a live Create air current. No simulated yields. */
-final class FanWork {
+public final class FanWork {
+    public static boolean washingAt(BotPlayer bot,BlockPos fan,BlockPos depot){
+        try{
+            var be=bot.level().getBlockEntity(fan);
+            if(be==null || !fan(be.getBlockState()) || !allowed(bot,fan) || !allowed(bot,depot))return false;
+            var stream=read(be);
+            return stream!=null && kind(handlers(stream).get(depot))==Station.SPLASHING;
+        }catch(ReflectiveOperationException | LinkageError unavailable){return false;}
+    }
     private static final String TYPES="com.simibubi.create.content.kinetics.fan.processing.AllFanProcessingTypes";
     private record Stream(BlockEntity fan,Object air,Direction axis,Direction flow,int range) {
         Object type(int distance) throws ReflectiveOperationException {
@@ -32,6 +40,7 @@ final class FanWork {
     private final boolean chance;
     private long deadline;
     private ItemEntity loose;
+    boolean usesHandler(){return zone.handler!=null;}
     private boolean started;
     private int before;
     private FanBelt belt;

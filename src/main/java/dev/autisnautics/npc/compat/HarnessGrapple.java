@@ -20,26 +20,29 @@ final class HarnessGrapple implements GrappleTool {
 
     private final Method wearing, handle;
     private final Constructor<?> packet;
-    private final Supplier<?> cost, range, enabled, factor, maxSpeed, oneHook;
+    private final Supplier<?> range, factor, maxSpeed, oneHook;
+    private final Object cost, enabled;
 
     private final boolean sling;
-    private final Supplier<?> tension, launchCost, swingEnabled;
+    private final Supplier<?> tension;
+    private final Object launchCost, swingEnabled;
     private final Method launch;
     private final java.util.Map<BotPlayer, Integer> charging = new java.util.WeakHashMap<>();
 
     HarnessGrapple(boolean sling) throws ReflectiveOperationException {
         this.sling = sling;
-        swingEnabled = config("SWING_ENABLED");
+        Class<?> harnessConfig = Class.forName(ROOT + "config.HarnessConfig");
+        swingEnabled = HarnessFuel.flagField(harnessConfig, "SWING_ENABLED");
         tension = config("SLINGSHOT_TENSION_SECONDS");
-        launchCost = config("COST_SLINGSHOT");
+        launchCost = HarnessFuel.costField(harnessConfig, "SLINGSHOT_COST", "COST_SLINGSHOT");
         launch = Class.forName(ROOT + "ability.Grapple").getMethod("launch", ServerPlayer.class, float.class);
         wearing = Class.forName(ROOT + "harness.WornHarness").getMethod("wearing", LivingEntity.class);
         Class<?> grapple = Class.forName(ROOT + "network.C2S$Grapple");
         packet = grapple.getConstructor(int.class);
         handle = grapple.getMethod("handle", ServerPlayer.class);
-        cost = config("COST_GRAPPLE");
+        cost = HarnessFuel.costField(harnessConfig, "GRAPPLE_COST", "COST_GRAPPLE");
         range = config("GRAPPLE_RANGE");
-        enabled = config(sling ? "SLINGSHOT_ENABLED" : "ZIP_ENABLED");
+        enabled = HarnessFuel.flagField(harnessConfig, sling ? "SLINGSHOT_ENABLED" : "ZIP_ENABLED");
         factor = config("ZIP_SPEED_FACTOR");
         maxSpeed = config("SLINGSHOT_MAX_SPEED");
         oneHook = config("SLINGSHOT_ONE_HOOK_FACTOR");
@@ -55,13 +58,13 @@ final class HarnessGrapple implements GrappleTool {
     }
 
     boolean canSwing(BotPlayer bot) {
-        return Compat.attempt("Harness hold",false,() -> (Boolean)swingEnabled.get() && (Boolean)wearing.invoke(null,bot)
-                && HarnessFuel.prepare(bot,(int)number(cost),false));
+        return Compat.attempt("Harness hold",false,() -> HarnessFuel.allowed(bot, swingEnabled) && (Boolean)wearing.invoke(null,bot)
+                && HarnessFuel.prepare(bot,HarnessFuel.cost(bot,cost),false));
     }
 
     boolean hold(BotPlayer bot) {
         return Compat.attempt("Harness hold",false,() -> {
-            if (!HarnessFuel.prepare(bot,(int)number(cost),true)) return false;
+            if (!HarnessFuel.prepare(bot,HarnessFuel.cost(bot,cost),true)) return false;
             handle.invoke(packet.newInstance(0),bot);
             return true;
         });
@@ -74,12 +77,14 @@ final class HarnessGrapple implements GrappleTool {
         });
     }
 
-    private int fuelCost() { return (int)number(cost) + (sling ? (int)number(launchCost) : 0); }
+    private int fuelCost(BotPlayer bot) throws ReflectiveOperationException {
+        return HarnessFuel.cost(bot, cost) + (sling ? HarnessFuel.cost(bot, launchCost) : 0);
+    }
 
     @Override
     public boolean ready(BotPlayer bot) {
-        return Compat.attempt("Adventurer's Harness", false, () -> (Boolean) wearing.invoke(null, bot) && (Boolean) enabled.get()
-            && HarnessFuel.prepare(bot, fuelCost(), false));
+        return Compat.attempt("Adventurer's Harness", false, () -> (Boolean) wearing.invoke(null, bot) && HarnessFuel.allowed(bot, enabled)
+            && HarnessFuel.prepare(bot, fuelCost(bot), false));
     }
 
     @Override
@@ -95,7 +100,7 @@ final class HarnessGrapple implements GrappleTool {
     @Override
     public boolean fire(BotPlayer bot) {
         return Compat.attempt("Adventurer's Harness", false, () -> {
-            if (!HarnessFuel.prepare(bot, fuelCost(), true)) return false;
+            if (!HarnessFuel.prepare(bot, fuelCost(bot), true)) return false;
             handle.invoke(packet.newInstance(sling ? 0 : ZIP), bot);
             if (sling) charging.put(bot, bot.tickCount + (int)Math.ceil(20 * number(tension)));
             return true;
