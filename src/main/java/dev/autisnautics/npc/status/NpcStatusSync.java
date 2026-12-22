@@ -57,7 +57,7 @@ public final class NpcStatusSync {
         }
     }
 
-    private static void sendToTrackers(BotPlayer bot, NpcStatus.Entry entry) {
+    public static void sendToTrackers(BotPlayer bot, NpcStatus.Entry entry) {
         PacketDistributor.sendToPlayersTrackingEntity(bot, BotStatusPayload.fromEntry(entry));
     }
 }

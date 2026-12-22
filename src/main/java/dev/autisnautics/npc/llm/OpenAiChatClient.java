@@ -77,6 +77,12 @@ public final class OpenAiChatClient implements LlmClient {
         });
     }
 
+    @Override
+    public CompletableFuture<String> order(UUID bot, UUID owner, String text) {
+        return complete(owner, OrderParser.systemPrompt(), text, OrderParser.responseFormat(), 512)
+            .thenApply(ChatResult::content);
+    }
+
     /** Sends a single schema-constrained chat completion request and returns raw text + usage. */
     public CompletableFuture<ChatResult> complete(UUID requester, String system, String user,
                                                   JsonObject responseFormat, int maxTokens) {

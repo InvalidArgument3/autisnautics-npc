@@ -9,6 +9,9 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
+import dev.autisnautics.npc.llm.AskOrder;
+import dev.autisnautics.npc.llm.LlmService;
+import dev.autisnautics.npc.status.NpcStatusSync;
 import dev.autisnautics.npc.ai.Gatherer;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.BotManager;
@@ -204,8 +207,8 @@ public final class NpcCommands {
             .then(Commands.literal("mode").then(botArg()
                 .then(Commands.literal("script").executes(c -> mode(c, false)))
                 .then(Commands.literal("llm").executes(c -> mode(c, true)))))
-            .then(Commands.literal("ask").then(botArg()
-                .then(Commands.argument("text", StringArgumentType.string()).executes(NpcCommands::ask))))
+            .then(Commands.literal("ask")
+                .then(Commands.argument("text", StringArgumentType.greedyString()).executes(NpcCommands::ask)))
             .then(Commands.literal("give").then(botArg()
                 .then(Commands.argument("to", StringArgumentType.word()).suggests(RECEIVER_NAMES)
                     .then(Commands.argument("item", ResourceLocationArgument.id())
@@ -871,21 +874,45 @@ public final class NpcCommands {
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
     }
 
-    /** /npc ask <bot> <text>: the owner's words to a bot in llm mode. */
+    /** /npc ask [bot] <text>. An unnamed order requires a single awake LLM bot. */
     private static int ask(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         ServerPlayer player = c.getSource().getPlayerOrException();
-        BotRecord r = resolve(c, true).get(0);
-        if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
-        String text = StringArgumentType.getString(c, "text");
-        return switch (BotManager.get().ask(r.entity, player, text)) {
-            case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
-            case MODE_OFF -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name)).create();
-            case DOWN -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_down")).create();
-            case NOT_YOURS -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.not_yours", r.name, player.getName().getString())).create();
-        };
+        if (!LlmService.active() || !NpcConfig.LLM_ENABLED.get())
+            return reply(c, Component.literal(AskOrder.OFF));
+        var manager = BotManager.get();
+        var args = AskOrder.arguments(StringArgumentType.getString(c, "text"), name -> manager.byName(name) != null);
+        if (args.text().isBlank()) return reply(c, Component.literal("Usage: /npc ask [bot] <text>"));
+        var targets = manager.botsOf(player.getUUID()).stream()
+            .filter(r -> args.name() == null || r.name.equalsIgnoreCase(args.name()))
+            .filter(r -> r.llmMode && r.entity != null && r.entity.isAlive()).toList();
+        if (targets.size() != 1)
+            return reply(c, Component.literal("Name one awake bot you own with /npc mode <bot> llm enabled."));
+        var record = targets.getFirst();
+        var bot = record.entity;
+        if (!bot.brain.availableForTeam()) return reply(c, Component.literal("Bot needs a standing order first."));
+        var owner = player.getUUID();
+        var server = manager.server;
+        String feedback = AskOrder.start(bot.getUUID(), bot.getId(), owner, args.text(), server,
+            NpcStatusSync.TRACKER, entry -> NpcStatusSync.sendToTrackers(bot, entry), result -> {
+                if (server.getPlayerList().getPlayer(owner) != player) return;
+                String message;
+                if (!result.ok()) message = result.error();
+                else if (manager.byId(record.id) != record || record.entity != bot || !bot.isAlive()
+                    || !owner.equals(record.owner) || !record.llmMode || !NpcConfig.LLM_ENABLED.get()
+                    || !bot.brain.availableForTeam()) message = "Bot no longer available for this order.";
+                else {
+                    var spec = result.order();
+                    var item = ResourceLocation.tryParse(spec.item());
+                    if (item == null || !BuiltInRegistries.ITEM.containsKey(item) || item.equals(ResourceLocation.withDefaultNamespace("air")))
+                        message = "Unknown item in order.";
+                    else {
+                        bot.brain.joinTeam(new dev.autisnautics.npc.ai.TeamGoal(item.toString(), spec.count(), 1, null), 0);
+                        message = record.name + " will acquire " + spec.count() + " x " + item + ".";
+                    }
+                }
+                player.sendSystemMessage(Component.literal(message));
+            });
+        return reply(c, Component.literal(feedback));
     }
 
     /** /npc build <bot> <name> dry: list what the template needs, what the bot carries, and what is missing. */
