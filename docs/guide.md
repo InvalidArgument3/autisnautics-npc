@@ -45,7 +45,7 @@ Everyone nearby sees the change at once. The ally keeps its items and orders, an
 
 `player` asks Mojang, so a server without internet access cannot use it for someone who is offline. Base skins and `reset` need no outside service.
 
-**About links.** The server does not open the link. It sends it to [MineSkin](https://mineskin.org), which downloads the image, puts it on a Mojang account to get it signed, and keeps a copy. **The image and the resulting skin are public**, so do not link anything private. MineSkin is only needed while the skin is being set. To turn links off, set `links = false` under `[skins]` in `serverconfig/autisnautics_npc-server.toml`. MineSkin needs no key at the small numbers this mod allows; if you have an API key, put it alone in `config/autisnautics_npc-mineskin.key` on the server.
+**About links.** The server does not open the link. It sends it to [MineSkin](https://mineskin.org), which downloads the image, puts it on a Mojang account to get it signed, and keeps a copy. **The image and the resulting skin are public**, so do not link anything private. MineSkin is only needed while the skin is being set. To turn links off, set `links = false` under `[skins]` in `config/autisnautics_npc-server.toml`. MineSkin needs no key at the small numbers this mod allows; if you have an API key, put it alone in `config/autisnautics_npc-mineskin.key` on the server.
 
 ### Teleporting and following
 
