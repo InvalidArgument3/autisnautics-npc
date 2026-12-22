@@ -58,6 +58,7 @@ public final class BotManager {
     @Nullable private static BotManager instance;
 
     public final MinecraftServer server;
+    public final dev.autisnautics.npc.ai.BlockClaims claims;
     public final BotRegistry registry;
     public final dev.autisnautics.npc.network.Personal personal=new dev.autisnautics.npc.network.Personal();
     public final NpcLimits limits;
@@ -71,6 +72,7 @@ public final class BotManager {
 
     private BotManager(MinecraftServer server) {
         this.server = server;
+        claims = new dev.autisnautics.npc.ai.BlockClaims(() -> server.overworld().getGameTime());
         this.registry = server.overworld().getDataStorage().computeIfAbsent(BotRegistry.FACTORY, BotRegistry.ID);
         this.limits = server.overworld().getDataStorage().computeIfAbsent(NpcLimits.FACTORY, NpcLimits.ID);
     }
@@ -363,6 +365,7 @@ public final class BotManager {
     private void park(BotRecord r) {
         BotPlayer bot = r.entity;
         if (bot == null) return;
+        claims.releaseAll(bot.getUUID());
         paths.cancel(bot);
         if (!bot.isRemoved() || bot.isDeadOrDying()) {
             r.dimension = bot.level().dimension();
@@ -728,6 +731,7 @@ public final class BotManager {
                     // death does not look like a player disconnect/reconnect.
                     if (bot.isRemoved() && server.getPlayerList().getPlayer(r.id) == bot) {
                         areas.release(r);
+                        claims.releaseAll(bot.getUUID());
                         paths.cancel(bot);
                         if (BotRespawn.shouldRemoveFromPlayerListOnDeath(ownerAllowsAwake(r))) {
                             server.getPlayerList().remove(bot);

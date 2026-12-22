@@ -70,7 +70,14 @@ public final class BotBrain {
     private String lastSaid = "";
     private int lastSaidTick;
 
+    final Expedition expedition;
+
+    public void guardExpeditionEdge() {
+        if (expedition != null) expedition.guardEdge();
+    }
+
     public BotBrain(BotPlayer bot) {
+        expedition = Boolean.getBoolean("npc.expedition") ? new Expedition(bot) : null;
         this.bot = bot;
         practice=new dev.autisnautics.npc.llm.Practice(bot);
         behavior=new dev.autisnautics.npc.llm.Behavior(bot);
@@ -202,6 +209,7 @@ public final class BotBrain {
         training.trainer.cancel();
         rec().trainingPlan=""; rec().trainingHome=null; rec().trainingMember=null;
         action = "order accepted";
+        BotManager.get().claims.releaseAll(bot.getUUID());
         activeTarget = null;
         stuckPending = false;
         rec().order = order;
@@ -245,6 +253,7 @@ public final class BotBrain {
      * the answer, when it comes, replaces the order (see BotManager). Otherwise this is {@link #finish(Component)}.
      */
     void finish(Component report, boolean failed) {
+        BotManager.get().claims.releaseAll(bot.getUUID());
         say(report);
         Order o = rec().order;
         if(!failed && o.automatic) rec().routes.delivered(bot,o);
@@ -328,6 +337,7 @@ public final class BotBrain {
 
     public void onDeath() {
         practice.death();
+        BotManager.get().claims.releaseAll(bot.getUUID());
         cliff.stop(bot);
         if (activeDrill != null) activeDrill.stop(bot);
         fishing.reset();
@@ -396,6 +406,7 @@ public final class BotBrain {
         bot.setShiftKeyDown(false);
         bot.setSprinting(false);
 
+        if (expedition != null && expedition.tick()) return;
         if (nav.island.active()) {
             action = "riding Pokémon";
             if (!nav.island.tick(bot)) {

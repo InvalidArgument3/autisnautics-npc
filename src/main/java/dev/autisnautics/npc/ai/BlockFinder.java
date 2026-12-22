@@ -57,6 +57,7 @@ final class BlockFinder {
     private int radius, fullRadius;
     private Mode mode = Mode.ORDER;
     @Nullable private Predicate<BlockState> predicate;
+    boolean contested;
     @Nullable private BlockPos best;
     @Nullable private BlockState tooHard;
     @Nullable private BlockState hidden;
@@ -126,6 +127,7 @@ final class BlockFinder {
         this.mode = mode;
         tooHard = null;
         best = null;
+        contested = false;
         refused.clear();
         tries = 0;
         running = true;
@@ -146,14 +148,21 @@ final class BlockFinder {
         // Preload only the loaded columns and keep this larger job on the local worker.
         // Boundaries contain player build coordinates. Keep these requests on the server.
         java.util.List<Job.Boundary> zones=mode.toUse ? java.util.List.of() : BotManager.get().registry.zones.snapshot(bot);
+        if (!mode.toUse && bot.brain.expedition != null) {
+            zones = new java.util.ArrayList<>(zones);
+            zones.add(bot.brain.expedition.deckBoundary());
+            if ("#autisnautics_npc:gravity_fill".equals(bot.record.order.blocks))
+                zones.add(bot.brain.expedition.overhead());
+        }
+        final var boundaries = zones;
         long[] loaded=radius>64 ? Snapshots.loadedSections(level,anchor,radius,mode.column) : null;
         ask = thinking.dispatcher.ask(new Dispatcher.Question() {
-            @Override public boolean remote() { return loaded==null && zones.isEmpty(); }
+            @Override public boolean remote() { return loaded==null && boundaries.isEmpty(); }
             @Override public Job job(long[] sections,long[] chunks,boolean last) {
                 return new Job.Scan(thinking.snapshots.of(level).id, loaded==null?sections:loaded, last || loaded!=null,
                     thinking.snapshots.kinds(predicate),anchor.getX(),anchor.getY(),anchor.getZ(),radius,
                     from.x,from.y,from.z,thinking.snapshots.toolsOf(bot,allowDrill ? HarnessDrill.tools(bot) : java.util.List.of()).id,
-                    mode.column,mode.buried,mode.natural,!NpcConfig.MINE_UNSEEN_ORE.get(),mode.toUse,skipped,zones);
+                    mode.column,mode.buried,mode.natural,!NpcConfig.MINE_UNSEEN_ORE.get(),mode.toUse,skipped,boundaries);
             }
         }, a -> answer = a, false);
     }
@@ -168,6 +177,16 @@ final class BlockFinder {
         return done;
     }
 
+    private boolean contested(ServerLevel level, BlockPos p, BlockState state) {
+        var claims = BotManager.get().claims;
+        if (claims.isClaimedByOther(bot.getUUID(), level.dimension(), p.asLong())) return true;
+        if (state.is(BlockTags.LOGS)) {
+            for (int dy = -6; dy <= 6; dy++)
+                if (dy != 0 && claims.isClaimedByOther(bot.getUUID(), level.dimension(), p.above(dy).asLong())) return true;
+        }
+        return false;
+    }
+
     /** Takes the first block on the list that is still there and that the bot may touch. */
     private boolean judge() {
         ask = null;
@@ -179,7 +198,18 @@ final class BlockFinder {
         for (long at : found.found()) {
             BlockPos p = BlockPos.of(at);
             BlockState st = level.isLoaded(p) ? level.getBlockState(p) : null;
+            if (!mode.toUse && bot.brain.expedition != null && bot.brain.expedition.floor(p)) {
+                refused.add(at);
+                continue;
+            }
             if (st != null && inArea(p) && predicate.test(st) && mayKnow(p, st) && (mode.toUse ? Protection.canUse(bot, p) : harvestable(st) && Protection.canBreak(bot, p))) {
+                if (!mode.toUse && contested(level, p, st)) {
+                    contested = true;
+                    refused.add(at);
+                    continue;
+                }
+                if (!mode.toUse && bot.brain.expedition != null)
+                    System.out.println("EXP target " + bot.record.name + " " + p + " " + st);
                 best = p;
                 running = false;
                 return true;
@@ -209,7 +239,8 @@ final class BlockFinder {
             BlockState state = level.getBlockState(p);
             // Leave tree classification and buried deposits to the snapshot worker.
             if (state.is(BlockTags.LOGS) || !predicate.test(state) || !level.isEmptyBlock(p.above())) continue;
-            if (harvestable(state) && Protection.canBreak(bot, p)) return p.immutable();
+            if (harvestable(state) && Protection.canBreak(bot, p)
+                    && !BotManager.get().claims.isClaimedByOther(bot.getUUID(), level.dimension(), p.asLong())) return p.immutable();
         }
         return null;
     }

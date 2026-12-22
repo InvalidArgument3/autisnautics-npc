@@ -849,10 +849,11 @@ public final class Crafter {
         double bd = Double.MAX_VALUE;
         for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, -1, -3), feet.offset(3, 1, 3))) {
             double d = p.distSqr(feet);
+            if (p.getY() != feet.getY()) d += 4; // prefer adjacent, level supports
             if (d < 1 || d >= bd || !level.getBlockState(p).canBeReplaced() || !level.getFluidState(p).isEmpty()
                 || !level.getBlockState(p.below()).isFaceSturdy(level, p.below(), Direction.UP)
                 || !bot.canInteractWithBlock(p.below(), -0.5) || !Protection.canPlace(bot, p)) continue;
-            if (Ships.at(level, feet) == null && !level.getEntities(null, new AABB(p)).isEmpty()) continue;
+            if (Ships.at(level, feet) == null && !level.getEntities((net.minecraft.world.entity.Entity) null, new AABB(p), e -> e.blocksBuilding).isEmpty()) continue;
             bd = d;
             best = p.immutable();
         }

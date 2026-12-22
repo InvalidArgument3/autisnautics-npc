@@ -78,7 +78,7 @@ public final class NpcMod {
         modBus.addListener(NpcMod::gameTests);
         modBus.addListener(NpcMod::payloads);
 
-        if (Boolean.getBoolean("autisnautics_npc.fullPackTest")
+        if (Boolean.getBoolean("autisnautics_npc.skillLab") || Boolean.getBoolean("autisnautics_npc.fullPackTest")
                 || Boolean.getBoolean("autisnautics_npc.equipmentAudit") && net.neoforged.fml.ModList.get().isLoaded("openpartiesandclaims")) {
             NeoForge.EVENT_BUS.addListener(net.neoforged.bus.api.EventPriority.HIGHEST,
                 (net.neoforged.neoforge.event.server.ServerAboutToStartEvent e) ->
@@ -92,6 +92,7 @@ public final class NpcMod {
             });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
+            if (Boolean.getBoolean("npc.oceanLab")) dev.autisnautics.npc.skill.OceanLab.tick(e.getServer());
             if (m != null) { m.tick(); m.debug.tick(m); }
         });
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
@@ -173,6 +174,9 @@ public final class NpcMod {
 
     private static void gameTests(RegisterGameTestsEvent e) {
         e.register(dev.autisnautics.npc.gametest.TeamGoalTests.class);
+        if (Boolean.getBoolean("autisnautics_npc.skillLab")) {
+            e.register(dev.autisnautics.npc.gametest.SkillTests.class);
+        }
         if (Boolean.getBoolean("autisnautics_npc.equipmentAudit"))
             e.register(dev.autisnautics.npc.gametest.EquipmentAudit.class);
         e.register(NpcGameTests.class);

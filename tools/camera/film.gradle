@@ -1,0 +1,11 @@
+allprojects {
+    afterEvaluate {
+        sourceSets.main.java.srcDir("tools/camera")
+        tasks.register("cameraJar", Jar) {
+            dependsOn classes
+            archiveFileName = "observer.jar"
+            destinationDirectory = layout.buildDirectory.dir("camera")
+            from sourceSets.main.output
+        }
+    }
+}
