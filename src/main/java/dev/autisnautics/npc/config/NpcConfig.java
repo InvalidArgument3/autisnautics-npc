@@ -39,6 +39,9 @@ public final class NpcConfig {
     public static final ModConfigSpec.BooleanValue MINE_UNSEEN_ORE;
     public static final ModConfigSpec.IntValue MINE_LENGTH;
     public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
+    public static final ModConfigSpec.BooleanValue AUTO_PULL_NEARBY;
+    public static final ModConfigSpec.IntValue STORAGE_SCAN_RADIUS;
+    public static final ModConfigSpec.IntValue MAX_CACHED_STORAGES;
     public static final ModConfigSpec.BooleanValue LLM_ENABLED;
     public static final ModConfigSpec.ConfigValue<String> LLM_URL;
     public static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
@@ -114,6 +117,14 @@ public final class NpcConfig {
         MINE_LENGTH = b.comment("How many blocks of tunnel a bot digs for one sort of ore before it gives up.").defineInRange("mineLength", 400, 16, 10000);
         CRAFT_MAX_PLAN_MILLIS = b.comment("Give up planning a craft order after this long. Planning runs on its own thread, so this does not hold up the server.")
             .defineInRange("maxPlanMillis", 5000, 100, 60000);
+        b.pop();
+        b.push("storage");
+        AUTO_PULL_NEARBY = b.comment("Allow bots to lazily auto-pull crafting ingredients and food from nearby owner-permitted storages when not found in inventory or staff-designated storages.")
+            .define("autoPullNearby", true);
+        STORAGE_SCAN_RADIUS = b.comment("Maximum radius in blocks for lazy on-demand storage discovery around a bot.")
+            .defineInRange("storageScanRadius", 16, 4, 64);
+        MAX_CACHED_STORAGES = b.comment("Maximum number of auto-discovered storages cached per bot owner.")
+            .defineInRange("maxCachedStorages", 32, 1, 256);
         b.pop();
         b.push("llm");
         LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")

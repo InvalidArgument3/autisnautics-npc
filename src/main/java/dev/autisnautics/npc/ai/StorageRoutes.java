@@ -145,7 +145,18 @@ public final class StorageRoutes {
             .filter(r->r.filter.equals("*") && !craft.supplyAttempts.contains(attempt(r,id)) && markedItems(bot,r,s->s.is(item.getItem())))
             .min(Comparator.comparingDouble(r->bot.distanceToSqr(dev.autisnautics.npc.compat.Ships.toWorld(bot.level(),net.minecraft.world.phys.Vec3.atCenterOf(r.pos)))))
             .orElse(null);
-        if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) return null;
+        if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) {
+            // Priority 2: lazy auto-pull from nearby owner-permitted cached storage.
+            if (rule == null && count > 0 && !item.isEmpty() && dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()) {
+                BlockPos nearby = StorageIndex.findNearby(bot, item);
+                if (nearby != null && craft.supplyAttempts.add(id + "@" + nearby.asLong())) {
+                    Order order = Order.withdraw(nearby, id, count, craft);
+                    order.supply = true;
+                    return order;
+                }
+            }
+            return null;
+        }
         Order order = Order.withdraw(rule.ender ? bot.blockPosition() : rule.pos, id, count, craft);
         order.supply = true;
         order.ender = rule.ender;
