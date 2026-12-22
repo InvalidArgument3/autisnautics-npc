@@ -192,5 +192,20 @@
   "autisnautics_npc.cmd.guide_no_patchouli": "The NPC Field Manual requires Patchouli to be installed.",
   "autisnautics_npc.cmd.none": "No bots.",
   "autisnautics_npc.cmd.awake": "awake",
-  "autisnautics_npc.cmd.asleep": "asleep"
+  "autisnautics_npc.cmd.asleep": "asleep",
+  "autisnautics_npc.cmd.llm.on": "llm: on",
+  "autisnautics_npc.cmd.llm.off": "llm: off - %s",
+  "autisnautics_npc.cmd.llm.rejected": "llm: off - the endpoint rejected the key (401). Replace the key or run /npc llm reload.",
+  "autisnautics_npc.cmd.llm.endpoint": "url: %s | model: %s | routineModel: %s",
+  "autisnautics_npc.cmd.llm.limits": "enabled: %s | tokens today: %s of %s | requests a minute: %s | per player: %s",
+  "autisnautics_npc.cmd.llm.hires": "allowServerModelForHires: %s | maxRemoteSettlementWorkers: %s | maxRemoteWorkersPerOwner: %s",
+  "autisnautics_npc.cmd.llm.file": "file: %s",
+  "autisnautics_npc.cmd.llm.problem": "The file was not applied: %s. The last good settings stay.",
+  "autisnautics_npc.cmd.llm.refused": "Not changed: %s",
+  "autisnautics_npc.cmd.llm.write_failed": "Could not write the file.",
+  "autisnautics_npc.cmd.llm.testing": "Asking the model...",
+  "autisnautics_npc.cmd.llm.test_ok": "The model answered in %s ms with action '%s'.",
+  "autisnautics_npc.cmd.llm.test_failed": "Test failed: %s",
+  "autisnautics_npc.cmd.llm.trusted": "The current key may now be sent to %s.",
+  "autisnautics_npc.cmd.llm.no_key": "There is no key or no url to trust."
 }

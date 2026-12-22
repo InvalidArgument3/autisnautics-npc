@@ -2306,4 +2306,97 @@ public final class LlmAskTests {
                 cleanup(h,b,owner);
             }).thenSucceed();
     }
+
+    /** {@code /npc llm}: ops change the model live; nobody else can, and the key is never shown or sent. */
+    @GameTest(templateNamespace = NpcMod.MODID, template = "arena", timeoutTicks = 200, batch = "npc_llm_live")
+    public static void operatorsChangeSettingsLive(GameTestHelper h) throws java.io.IOException {
+        String key = "sk-gametest-must-never-appear";
+        var server = h.getLevel().getServer();
+        var dir = java.nio.file.Files.createTempDirectory("npc-llm-live");
+        var file = dir.resolve("autisnautics_npc-llm.toml");
+        java.nio.file.Files.writeString(file, dev.autisnautics.npc.llm.LlmSettings.DEFAULTS.toToml());
+        LlmService.open(file, dir.resolve("hosts"), url -> key);
+
+        var seen = new StringBuilder();
+        var capture = new net.minecraft.commands.CommandSource() {
+            @Override public void sendSystemMessage(net.minecraft.network.chat.Component m) {
+                seen.append(m.getString()).append(m).append('\n');
+            }
+            @Override public boolean acceptsSuccess() { return true; }
+            @Override public boolean acceptsFailure() { return true; }
+            @Override public boolean shouldInformAdmins() { return false; }
+        };
+        var op = server.createCommandSourceStack().withSource(capture).withPermission(2);
+        var admin = op.withPermission(4);
+        java.util.function.BiConsumer<net.minecraft.commands.CommandSourceStack, String> run =
+            (source, command) -> server.getCommands().performPrefixedCommand(source, command);
+
+        GameProfile profile = new GameProfile(java.util.UUID.randomUUID(), "test-mock-player");
+        ClientInformation info = ClientInformation.createDefault();
+        ServerPlayer guest = new ServerPlayer(server, h.getLevel(), profile, info);
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel wire = new EmbeddedChannel(connection);
+        NetworkRegistry.configureMockConnection(connection);
+        server.getPlayerList().placeNewPlayer(connection, guest,
+            new CommonListenerCookie(profile, 0, info, false, ConnectionType.NEOFORGE));
+
+        try {
+            h.assertTrue(LlmService.client() == null && LlmService.status().offBecause() != null, "on with empty settings");
+            String untouched = java.nio.file.Files.readString(file);
+            run.accept(guest.createCommandSourceStack(), "npc llm set url https://guest.invalid/v1/chat/completions");
+            run.accept(guest.createCommandSourceStack(), "npc llm set enabled true");
+            run.accept(guest.createCommandSourceStack(), "npc llm trust");
+            h.assertTrue(java.nio.file.Files.readString(file).equals(untouched), "a player without op changed the settings");
+
+            run.accept(op, "npc llm set url https://one.invalid/v1/chat/completions");
+            run.accept(op, "npc llm set model first-model");
+            run.accept(op, "npc llm set routineModel small-model");
+            run.accept(op, "npc llm set maxTokensPerDay 1234");
+            run.accept(op, "npc llm set maxRequestsPerMinute 7");
+            run.accept(op, "npc llm set perPlayerPerMinute 3");
+            run.accept(op, "npc llm set enabled true");
+            var s = LlmService.status().settings();
+            h.assertTrue(s.enabled() && s.model().equals("first-model") && s.routineModel().equals("small-model")
+                && s.maxTokensPerDay() == 1234 && s.maxRequestsPerMinute() == 7 && s.perPlayerPerMinute() == 3,
+                "not applied: " + s);
+            var first = LlmService.client();
+            h.assertTrue(first != null, "no client: " + LlmService.status().offBecause());
+
+            run.accept(op, "npc llm set maxTokensPerDay lots");
+            h.assertTrue(LlmService.status().settings().maxTokensPerDay() == 1234, "bad value accepted");
+            run.accept(op, "npc llm set model second-model");
+            h.assertTrue(LlmService.client() != null && LlmService.client() != first, "client not replaced");
+
+            String good = java.nio.file.Files.readString(file);
+            java.nio.file.Files.writeString(file, "enabled = maybe");
+            run.accept(op, "npc llm reload");
+            h.assertTrue(LlmService.client() != null && LlmService.status().fileProblem() != null
+                && LlmService.status().settings().model().equals("second-model"), "bad edit not held off");
+            java.nio.file.Files.writeString(file, good.replace("second-model", "third-model"));
+            run.accept(op, "npc llm reload");
+            h.assertTrue(LlmService.status().fileProblem() == null
+                && LlmService.status().settings().model().equals("third-model"), "file edit not read");
+
+            run.accept(op, "npc llm set url https://two.invalid/v1/chat/completions");
+            h.assertTrue(LlmService.client() == null, "the key followed the url to another host");
+            run.accept(op, "npc llm trust");
+            h.assertTrue(LlmService.client() == null, "level 2 moved the key");
+            run.accept(admin, "npc llm trust");
+            h.assertTrue(LlmService.client() != null, "trust did nothing: " + LlmService.status().offBecause());
+            run.accept(op, "npc llm status");
+
+            h.assertTrue(seen.indexOf("third-model") >= 0, "status did not name the model");
+            h.assertTrue(seen.indexOf(key) < 0, "the key was printed");
+            h.assertTrue(!java.nio.file.Files.readString(file).contains(key), "the key was written to the settings");
+            for (Object packet : wire.outboundMessages()) {
+                String text = String.valueOf(packet);
+                h.assertTrue(!text.contains(key) && !text.contains("one.invalid") && !text.contains("two.invalid"),
+                    "sent to a player: " + packet.getClass().getSimpleName());
+            }
+        } finally {
+            LlmService.stop();
+            server.getPlayerList().remove(guest);
+        }
+        h.succeed();
+    }
 }

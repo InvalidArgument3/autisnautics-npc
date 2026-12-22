@@ -131,15 +131,16 @@ public final class NpcConfig {
         OWNER_AREAS=b.defineInRange("maxRemoteWorkersPerOwner",4,0,256);
         SERVER_FOR_HIRES=b.comment("Allow player hires to spend server inference credits. Settlement planning and visitor dialogue remain available when false.")
             .define("allowServerModelForHires",true);
-        LLM_ENABLED = b.comment("Let bots be driven by a language model (L2/L3). The API key is read from config/autisnautics_npc-llm.key or the NPC_LLM_KEY environment variable, never from here.")
-            .define("enabled", false);
-        LLM_URL = b.comment("Messages API or chat completions endpoint. For keyless local inference use http://127.0.0.1:PORT/v1/chat/completions.").define("url", "https://api.anthropic.com/v1/messages");
-        LLM_MODEL = b.comment("Model to ask.").define("model", "claude-haiku-5-5");
-        LLM_ROUTINE_MODEL=b.comment("Optional second model on the same endpoint for routine steps after a plan is established. Empty uses model.")
-            .define("routineModel","");
-        LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
-        LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);
-        LLM_PER_PLAYER_PER_MINUTE = b.comment("llm requests per minute, per player.").defineInRange("perPlayerPerMinute", 4, 0, 10000);
+        // Old home of the model settings. Read once to carry them into autisnautics_npc-llm.toml (LlmSettings).
+        // They stay declared so NeoForge does not delete them from an existing file before that happens.
+        String moved = "Moved to autisnautics_npc-llm.toml. Ignored once that file exists.";
+        LLM_ENABLED = b.comment(moved).define("enabled", false);
+        LLM_URL = b.comment(moved).define("url", "");
+        LLM_MODEL = b.comment(moved).define("model", "");
+        LLM_ROUTINE_MODEL = b.comment(moved).define("routineModel", "");
+        LLM_MAX_TOKENS_PER_DAY = b.comment(moved).defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
+        LLM_MAX_REQUESTS_PER_MINUTE = b.comment(moved).defineInRange("maxRequestsPerMinute", 20, 0, 10000);
+        LLM_PER_PLAYER_PER_MINUTE = b.comment(moved).defineInRange("perPlayerPerMinute", 4, 0, 10000);
         b.pop();
         SPEC = b.build();
     }
