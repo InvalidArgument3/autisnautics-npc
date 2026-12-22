@@ -228,6 +228,30 @@ class PlannerTest {
         return b;
     }
 
+    // #14: a short supply of the nearest kind is used up before going further for another.
+    @Test
+    void aFewNearbyLogsCountTowardsAnyLog() {
+        var near = new Plan.Gather("birch_log", 2, List.of("birch_log"));
+        World w = new World(vanilla().build()).ore("birch_log", 2, 5, null, "birch_log").ore("oak_log", 60, 9, null, "oak_log");
+        Plan sticks = w.plan("stick", 32); // 16 planks; the birch gives only eight
+        assertTrue(sticks.ok(), sticks.toString());
+        assertTrue(sticks.steps().contains(near), sticks.toString());
+        assertTrue(sticks.steps().contains(new Plan.Gather("oak_log", 2, List.of("oak_log"))), sticks.toString());
+        carryOut(w, sticks);
+
+        w.has(FURNACE, 1).has("coal", 8);
+        w.near.add(Station.FURNACE);
+        Plan charcoal = w.plan("charcoal", 5); // the recipe takes the logs themselves
+        assertTrue(charcoal.ok(), charcoal.toString());
+        assertTrue(charcoal.steps().contains(near), charcoal.toString());
+        assertTrue(charcoal.steps().contains(new Plan.Gather("oak_log", 3, List.of("oak_log"))), charcoal.toString());
+        carryOut(w, charcoal);
+
+        Plan exact = w.plan("oak_planks", 12); // one kind asked for stays that kind
+        assertTrue(exact.ok(), exact.toString());
+        assertTrue(exact.steps().stream().noneMatch(st -> st instanceof Plan.Gather g && g.item().equals("birch_log")), exact.toString());
+    }
+
     private static final class World {
         final RecipeBook book;
         final Map<String, Integer> stock = new HashMap<>();
@@ -408,6 +432,16 @@ class PlannerTest {
         assertTrue(p.ok(), p.toString());
         carryOut(w, p);
         assertTrue(p.steps().stream().anyMatch(s -> s instanceof Plan.Gather g && g.item().equals("raw_iron") && g.count() == 1), p.steps().toString());
+    }
+
+    // Modpack #382: with no ore in sight, a pack that smelts ore blocks must not send the NPC after deepslate.
+    @Test
+    void looksForStoneOreRatherThanDeepslate() {
+        var b = vanilla().drop("deepslate_iron_ore","deepslate_iron_ore",1).drop("iron_ore","iron_ore",1);
+        b.recipe("smelt",Station.FURNACE,"iron_ingot",1,200,slots(List.of("deepslate_iron_ore","iron_ore"),1));
+        var w = new World(b.build()).has(FURNACE,1).has("coal",1);
+        var ores = Set.of("iron_ore","deepslate_iron_ore");
+        assertEquals("iron_ore",w.plan("iron_ingot",1,ores).missing().getFirst().item());
     }
 
     @Test

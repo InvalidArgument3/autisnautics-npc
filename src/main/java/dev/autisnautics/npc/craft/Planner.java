@@ -273,7 +273,8 @@ public final class Planner {
     private double missingCost(int i) {
         // A pack can replace raw metal drops with smeltable ore blocks.
         // Prefer a local stone type only after stock and nearby sources have failed.
-        if (nativeOres.contains(book.items[i]) && !craftedNormally(i)) return 0.9 * MISSING;
+        // Deepslate kinds cost a little more, or whichever was registered first would be looked for.
+        if (nativeOres.contains(book.items[i]) && !craftedNormally(i)) return (book.items[i].contains("deepslate") ? 0.95 : 0.9) * MISSING;
         if (!craftedNormally(i)) return MISSING;
         if (!book.machines(i).isEmpty()) return 1.2 * MISSING;
         return !book.dropsOf(i).isEmpty() ? 12 * MISSING // only found as itself: perhaps a natural block, perhaps the storage block of an unknown metal
@@ -341,6 +342,11 @@ public final class Planner {
 
     private boolean hasBoardTool(Recipe recipe, IntSet tools) {
         for (int option : book.sets[recipe.sets()[1]]) if (tools.contains(option)) return true;
+        return false;
+    }
+
+    private static boolean contains(int[] options, int item) {
+        for (int option : options) if (option == item) return true;
         return false;
     }
 
@@ -593,6 +599,43 @@ public final class Planner {
             stock.addTo(r.output(), times * r.count() - n);
         }
 
+        /**
+         * A kind that was the cheapest but runs short is still used up before going further for another:
+         * a few nearby modded logs count towards "any log" although they cannot cover all of it.
+         * Returns how many are still wanted.
+         */
+        int nearbyFirst(int[] options, int n, int depth) {
+            for (int s : noMine.toIntArray()) {
+                if (n <= 0 || stop()) break;
+                Source src = q.sources.get(s);
+                if (supply[s] <= 0) continue;
+                if (contains(options, src.item)) {
+                    int take = Math.min(n, supply[s]);
+                    need(src.item, take, depth + 1);
+                    n -= take;
+                    continue;
+                }
+                Recipe use = byHand(src.item, options); // as planks are one step from logs
+                if (use == null || making.contains(use.output())) continue;
+                int times = Math.min(supply[s] / use.counts()[0], Math.ceilDiv(n, use.count()));
+                if (times == 0) continue;
+                int take = Math.min(n, times * use.count());
+                recipe(use, take, depth + 1);
+                n -= take;
+            }
+            return n;
+        }
+
+        /** A one-ingredient hand recipe that turns the item into one of the options. */
+        Recipe byHand(int item, int[] options) {
+            for (int set : book.setsOf[item]) for (int r : book.recipesUsing[set]) {
+                Recipe recipe = book.recipes[r];
+                if (recipe.sets().length == 1 && recipe.station() == Station.HAND && !q.banned.contains(recipe.id())
+                        && contains(options, recipe.output())) return recipe;
+            }
+            return null;
+        }
+
         /** The best fuel of which enough is at hand, -1 if none. */
         int fuel(int ticks) {
             int best = -1;
@@ -617,6 +660,7 @@ public final class Planner {
                     n -= have;
                 }
             }
+            if (n > 0 && !record) n = nearbyFirst(options, n, depth);
             if (n > 0 && !stop()) {
                 if (record) materials.merge(setBest[set],n,Integer::sum);
                 need(setBest[set], n, depth + 1);

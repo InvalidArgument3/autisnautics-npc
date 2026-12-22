@@ -27,6 +27,7 @@ public final class Compat {
         if (loaded("polymorph")) enable("Polymorph", Polymorph::init);
         if (loaded("caelus")) enable("Caelus", CaelusFlight::init);
         if (loaded("immersiveengineering")) enable("Immersive Engineering toolbox", EngineeringToolbox::init);
+        if (loaded("treechop")) enable("HT TreeChop", TreeChop::init);
         if (loaded("cobblemon")) enable("Cobblemon", Cobble::init);
         if (loaded("logprot")) enable("LogProt", LoginProtection::init);
         if (loaded("neoorigins")) enable("NeoOrigins", NeoOrigins::init);

@@ -21,6 +21,20 @@ class SortFilterTest {
     }
 
     @Test
+    void gatherPatternWithoutANamespaceNamesEveryNamespace() {
+        var name = SortFilter.parsePattern("oak_*").pattern();
+        assertTrue(SortFilter.patternNames(name, "minecraft:oak_log"));
+        assertTrue(SortFilter.patternNames(name, "somemod:oak_planks"));
+        assertFalse(SortFilter.patternNames(name, "somemod:dark_oak_log"));
+        assertEquals("minecraft:oak_*", SortFilter.parseRule("oak_*").pattern(), "sorting keeps to minecraft");
+
+        var tag = SortFilter.parsePattern("#ores/*");
+        assertTrue(tag.explicitTag());
+        assertTrue(SortFilter.patternNames(tag.pattern(), "c:ores/iron"));
+        assertEquals("minecraft:ores/*", SortFilter.parseRule("#ores/*").pattern(), "sorting keeps to minecraft");
+    }
+
+    @Test
     void exactItemIdMatchesCaseInsensitive() {
         SortFilter.Rule r = SortFilter.parseRule("Minecraft:Diamond");
         assertNotNull(r);

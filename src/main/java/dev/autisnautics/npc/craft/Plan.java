@@ -14,7 +14,10 @@ public record Plan(Status status, String goal, List<Step> steps, List<Missing> m
     public record Material(String item,int count) {}
     public enum Status { OK, MISSING, TOO_COMPLEX, PREPARING }
 
-    public sealed interface Step permits Gather, Farm, Craft, Smelt, Supply {}
+    public sealed interface Step permits Gather, Farm, Craft, Smelt, Supply {
+        /** What the step is for. */
+        String item();
+    }
 
     /** Probe an explicitly enabled storage source, then replan with actual inventory. */
     public record Supply(String item, int count) implements Step {}

@@ -355,7 +355,8 @@ public final class AStar {
             if (!PathWorld.passable(t) || t == PathWorld.DOOR) return; // hit something with no landing on it
             byte under = w.type(tx, ty - 1, tz);
             if (supports(under) || PathWorld.selfSupporting(t)) {
-                if (d <= max || t == PathWorld.CLIMB) open(tx, ty, tz, cur, Move.FALL, cost + Costs.fall(t == PathWorld.CLIMB ? Math.min(d, Costs.MAX_FALL) : d));
+                if (t == PathWorld.CLIMB) open(tx, ty, tz, cur, Move.FALL, cost + Costs.fall(Math.min(d, Costs.MAX_FALL)));
+                else if (d <= max) open(tx, ty, tz, cur, Move.FALL, cost + (max >= Costs.CAUGHT_FALL ? 2.0 + d * 1.5 : Costs.fall(d)));
                 return;
             }
             if (under != PathWorld.AIR && under != PathWorld.WATER && !PathWorld.selfSupporting(under)) return;

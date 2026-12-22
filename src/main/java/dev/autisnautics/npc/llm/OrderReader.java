@@ -162,6 +162,10 @@ public final class OrderReader {
         String block = string(json, "block");
         if (block == null) return Result.err(json.has("block") ? "The block must be words." : "block is missing.");
         block=Gatherer.oreFamily(block);
+        if (block.length() > 200) return Result.err("The block is too long.");
+        var kinds = block.contains("*") && !block.contains(";") ? Gatherer.matching(block) : null;
+        if (kinds != null && kinds.size() > Gatherer.MAX_PATTERN_BLOCKS)
+            return Result.err("That pattern names too many kinds of block: " + block + ".");
         if (Gatherer.parse(block) == null) return Result.err("Unknown block: " + block + ".");
         String[] err = new String[1];
         Integer n = count(json, "count", 0, err);
