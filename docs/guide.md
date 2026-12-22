@@ -38,7 +38,17 @@ When you board a Sable craft, a following bot checks for a clear, supported deck
 
 ### Staff selection, supplies and terrain
 
-Release R over **Select**, choose your bots and click **Done** before giving an order. **All** and **None** change the whole list, and a **G1** to **G9** button selects the members of that group (assign groups with **Group** or `/npc group`). With many bots, use the arrows or the mouse wheel to page through the list. Use **Supply** on a loaded inventory to let selected bots search its current contents for ingredients. Use it again to revoke access. Bots can combine supplies from multiple marked inventories.
+Release R over **Select**, choose your bots and click **Done** before giving an order. **All** and **None** change the whole list, and a **G1** to **G9** button selects the members of that group (assign groups with **Group** or `/npc group`). With many bots, use the arrows or the mouse wheel to page through the list.
+
+Use **Supply** on a loaded inventory within reach to mark it for the selected bots. Use it again to remove the mark. Marks are saved, and they are dropped when the container is removed. While you hold the staff, your marked containers within 64 blocks have a green outline. Bots can combine supplies from several marked inventories. A mark never overrides a land claim.
+
+Which containers a bot takes from on its own:
+
+1. It never takes from a container that your claim rights do not let you use.
+2. It takes from the containers marked for it.
+3. It also takes from other nearby containers, as before. This stops if you run `/npc storage marked-only on` (your bots only; `off` restores it) or the server sets `autoPullNearby = false`. A bot with the sorter role takes from its Inbox containers.
+
+An explicit order such as `/npc withdraw` still works on any container you may use. A mark belongs to the bots that were selected, so mark again for a new hire.
 
 Use **Protect** on two corners to keep your bots from breaking or placing blocks inside a box. They can still walk through and use storage there. Alternatively, `/npc protect 16` protects a cube around you. Use `/npc protect list` to review zones and `/npc protect remove` while inside one to remove it.
 

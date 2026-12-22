@@ -148,6 +148,10 @@ public final class NpcCommands {
                 .executes(c->reply(c,Component.literal(BotManager.get().registry.director.pause()))))
             .then(Commands.literal("settlement").then(Commands.argument("request",StringArgumentType.greedyString()).executes(c->
                 reply(c,Component.literal(BotManager.get().registry.director.command(c.getSource().getPlayerOrException(),StringArgumentType.getString(c,"request")))))))
+            .then(Commands.literal("storage").then(Commands.literal("marked-only")
+                .executes(c->markedOnly(c,null))
+                .then(Commands.literal("on").executes(c->markedOnly(c,true)))
+                .then(Commands.literal("off").executes(c->markedOnly(c,false)))))
             .then(Commands.literal("protect")
                 .then(Commands.literal("list").executes(c->reply(c,Component.literal(BotManager.get().registry.zones.describe(c.getSource().getPlayerOrException())))))
                 .then(Commands.literal("remove")
@@ -609,6 +613,16 @@ public final class NpcCommands {
             return reply(c, Component.literal("Team goal accepted."));
         }
         return order(c, r -> Order.craft(id.toString(), count, r.entity != null ? Ships.nativeBlock(r.entity) : r.lastPos, NpcConfig.CRAFT_SEARCH_RADIUS.get(), r.order.standing()));
+    }
+
+    private static int markedOnly(CommandContext<CommandSourceStack> c,Boolean on) throws CommandSyntaxException {
+        var owner=c.getSource().getPlayerOrException().getUUID();
+        var registry=BotManager.get().registry;
+        if(on!=null) registry.setMarkedOnly(owner,on);
+        return reply(c,Component.literal(registry.markedOnly(owner)
+            ? "Your NPCs take supplies only from inventories you marked with the staff or gave a supply rule."
+            : NpcConfig.AUTO_PULL_NEARBY.get() ? "Your NPCs may also take supplies from nearby inventories they are allowed to use."
+            : "This server only lets NPCs take supplies from marked inventories and supply rules."));
     }
 
     private static ArgumentBuilder<CommandSourceStack, ?> storageRules(CommandBuildContext build, boolean supply) {

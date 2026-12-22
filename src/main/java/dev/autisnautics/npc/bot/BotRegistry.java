@@ -20,6 +20,7 @@ public final class BotRegistry extends SavedData {
     public static final String ID = "autisnautics_npc_bots";
     public final Settlement director=new Settlement();
     public final TerrainZones zones=new TerrainZones();
+    private final Set<UUID> markedOnly = new LinkedHashSet<>(); // owners whose bots take only from marked containers
     private final Map<UUID, BotRecord> bots = new LinkedHashMap<>();
     private final Set<UUID> spentContracts = new LinkedHashSet<>(); // tickets of contracts already placed
 
@@ -62,6 +63,7 @@ public final class BotRegistry extends SavedData {
         r.director.load(new String(tag.getByteArray("settlement"),java.nio.charset.StandardCharsets.UTF_8));
         r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
         for (Tag ticket : tag.getList("spentContracts", Tag.TAG_INT_ARRAY)) r.spentContracts.add(NbtUtils.loadUUID(ticket));
+        for (Tag owner : tag.getList("markedOnly", Tag.TAG_INT_ARRAY)) r.markedOnly.add(NbtUtils.loadUUID(owner));
         return r;
     }
 
@@ -105,6 +107,9 @@ public final class BotRegistry extends SavedData {
         ListTag spent = new ListTag();
         for (UUID ticket : spentContracts) spent.add(NbtUtils.createUUID(ticket));
         tag.put("spentContracts", spent);
+        ListTag marked = new ListTag();
+        for (UUID owner : markedOnly) marked.add(NbtUtils.createUUID(owner));
+        tag.put("markedOnly", marked);
         return tag;
     }
 
@@ -119,4 +124,8 @@ public final class BotRegistry extends SavedData {
     public void remove(UUID id) { bots.remove(id); }
     public boolean contractSpent(UUID ticket) { return spentContracts.contains(ticket); }
     public void spendContract(UUID ticket) { spentContracts.add(ticket); }
+    public boolean markedOnly(UUID owner) { return markedOnly.contains(owner); }
+    public void setMarkedOnly(UUID owner, boolean on) {
+        if (on) markedOnly.add(owner); else markedOnly.remove(owner);
+    }
 }

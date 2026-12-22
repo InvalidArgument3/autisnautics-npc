@@ -146,6 +146,61 @@ public final class IssueTests {
         h.succeed();
     }
 
+    // #15: the staff marks containers, one rule says what NPCs may take from, and a mark goes with its container
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_marks",timeoutTicks=600)
+    public static void storageMarks(GameTestHelper h) throws Exception {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,5,1,5);
+        var manager=BotManager.get();
+        var first=manager.hire(owner.getUUID(),"Owner","MarkOne",h.getLevel(),h.absoluteVec(new Vec3(3.5,1,3.5)),null,true);
+        var second=manager.hire(owner.getUUID(),"Owner","MarkTwo",h.getLevel(),h.absoluteVec(new Vec3(3.5,1,6.5)),null,true);
+        owner.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(NpcMod.COMMAND_STAFF.get()));
+        var staff=owner.getMainHandItem();
+        var barrel=new BlockPos(6,1,5);
+        h.setBlock(barrel,Blocks.BARREL);
+        var pos=h.absolutePos(barrel);
+        var dim=h.getLevel().dimension().location();
+        CommandStaffItem.choose(staff,first.id,true);
+        click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+        h.assertTrue(first.supplies.marked(dim,pos) && !second.supplies.marked(dim,pos),"one selected");
+        CommandStaffItem.choose(staff,second.id,true);
+        click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+        h.assertTrue(first.supplies.marked(dim,pos) && second.supplies.marked(dim,pos),"a mixed selection flipped");
+        click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+        h.assertTrue(!first.supplies.marked(dim,pos) && !second.supplies.marked(dim,pos),"not unmarked");
+        click(owner,CommandStaffItem.Mode.SUPPLY,pos);
+        h.assertTrue(BotRecord.load(first.save()).supplies.marked(dim,pos),"mark lost on save");
+        var outlines=dev.autisnautics.npc.bot.StaffView.boxes(manager,owner);
+        h.assertTrue(outlines.size()==1 && outlines.getFirst().mark()
+            && outlines.getFirst().corner().distanceTo(Vec3.atLowerCornerOf(pos))<0.01,"mark outline "+outlines);
+        var buf=new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),h.getLevel().registryAccess());
+        try {
+            var sent=new dev.autisnautics.npc.network.StaffViewPayload(outlines);
+            dev.autisnautics.npc.network.StaffViewPayload.CODEC.encode(buf,sent);
+            h.assertTrue(dev.autisnautics.npc.network.StaffViewPayload.CODEC.decode(buf).equals(sent),"outline codec");
+        } finally { buf.release(); }
+        // a chest nobody marked: usable as before, unless the owner limits their NPCs to marked ones
+        var loose=new BlockPos(8,1,5);
+        h.setBlock(loose,Blocks.CHEST);
+        ((net.minecraft.world.Container)h.getBlockEntity(loose)).setItem(0,new ItemStack(Items.EMERALD,4));
+        var bot=first.entity;
+        var dispatcher=h.getLevel().getServer().getCommands().getDispatcher();
+        dispatcher.execute("npc storage marked-only on",owner.createCommandSourceStack());
+        h.assertTrue(!dev.autisnautics.npc.ai.StorageIndex.autoPull(bot)
+            && dev.autisnautics.npc.ai.StorageIndex.findNearby(bot,new ItemStack(Items.EMERALD))==null,"unmarked chest used");
+        var registries=h.getLevel().registryAccess();
+        h.assertTrue(BotRegistry.load(manager.registry.save(new net.minecraft.nbt.CompoundTag(),registries),registries)
+            .markedOnly(owner.getUUID()),"marked-only lost on save");
+        dispatcher.execute("npc storage marked-only off",owner.createCommandSourceStack());
+        h.assertTrue(h.absolutePos(loose).equals(dev.autisnautics.npc.ai.StorageIndex.findNearby(bot,new ItemStack(Items.EMERALD))),
+            "default no longer finds a nearby chest");
+        h.setBlock(barrel,Blocks.AIR);
+        h.succeedWhen(()->{
+            h.assertTrue(!first.supplies.marked(dim,pos) && !second.supplies.marked(dim,pos),"mark outlived its container");
+            ChunkAndPlanningGameTests.releaseOwners(owner);
+        });
+    }
+
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_terrain",timeoutTicks=900)
     public static void protectedWildcard(GameTestHelper h) throws Exception {
         floor(h);
