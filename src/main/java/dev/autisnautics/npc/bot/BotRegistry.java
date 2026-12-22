@@ -4,12 +4,15 @@ import dev.autisnautics.npc.ai.TeamGoal;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.level.saveddata.SavedData;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** All bots on the server, stored in data/autisnautics_npc_bots.dat of the overworld. */
@@ -18,6 +21,7 @@ public final class BotRegistry extends SavedData {
     public final Settlement director=new Settlement();
     public final TerrainZones zones=new TerrainZones();
     private final Map<UUID, BotRecord> bots = new LinkedHashMap<>();
+    private final Set<UUID> spentContracts = new LinkedHashSet<>(); // tickets of contracts already placed
 
     public static final SavedData.Factory<BotRegistry> FACTORY = new SavedData.Factory<>(BotRegistry::new, BotRegistry::load, null);
 
@@ -57,6 +61,7 @@ public final class BotRegistry extends SavedData {
         }
         r.director.load(new String(tag.getByteArray("settlement"),java.nio.charset.StandardCharsets.UTF_8));
         r.zones.load(tag.getList("terrainZones",Tag.TAG_COMPOUND));
+        for (Tag ticket : tag.getList("spentContracts", Tag.TAG_INT_ARRAY)) r.spentContracts.add(NbtUtils.loadUUID(ticket));
         return r;
     }
 
@@ -97,6 +102,9 @@ public final class BotRegistry extends SavedData {
         tag.put("bots", list);
         tag.putByteArray("settlement",director.save().getBytes(java.nio.charset.StandardCharsets.UTF_8));
         tag.put("terrainZones",zones.save());
+        ListTag spent = new ListTag();
+        for (UUID ticket : spentContracts) spent.add(NbtUtils.createUUID(ticket));
+        tag.put("spentContracts", spent);
         return tag;
     }
 
@@ -109,4 +117,6 @@ public final class BotRegistry extends SavedData {
     public BotRecord get(UUID id) { return bots.get(id); }
     public void add(BotRecord r) { bots.put(r.id, r); }
     public void remove(UUID id) { bots.remove(id); }
+    public boolean contractSpent(UUID ticket) { return spentContracts.contains(ticket); }
+    public void spendContract(UUID ticket) { spentContracts.add(ticket); }
 }

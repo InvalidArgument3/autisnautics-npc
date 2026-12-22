@@ -17,6 +17,8 @@
   "autisnautics_npc.contract.filled_hint": "Right-click a block to place.",
   "autisnautics_npc.msg.packed": "Packaged %s into a Hiring Contract.",
   "autisnautics_npc.msg.placed": "Placed %s.",
+  "autisnautics_npc.msg.already_placed": "%s is already here. The contract was not used.",
+  "autisnautics_npc.msg.contract_spent": "This copy of %s's contract has already been used.",
   "autisnautics_npc.cmd.dismiss_confirm": "Run /npc dismiss %2$s confirm to package %1$d bot(s) into Hiring Contracts.",
   "autisnautics_npc.cmd.recall_confirm": "Run /npc recall %3$s confirm to recall %1$d bot(s) matching '%2$s'.",
   "autisnautics_npc.cmd.recalled": "Recalled %d bot(s).",
