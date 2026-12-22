@@ -151,7 +151,10 @@ With `mineUnseenOre = true` bots know where all ore is and dig straight to it.
 
 ### Worn items and backpacks
 
-- **Curios / Accessories**: `/npc equip|unequip <bot> [item]`; the slots also show in the give/take screen.
+- **Curios / Accessories**: `/npc equip|unequip <bot> [item]`; the slots also show in the give/take screen. Accessories also
+  adds armor-shaped slots (`accessories:head|chest|legs|feet`) that its own screen never shows, because it draws the
+  real armor slot there. Bots never put anything in them; one is listed only while it still holds an item, so armor
+  stranded by an earlier version can be taken back.
 - **Sophisticated Backpacks**: a worn backpack is part of the bot's storage: `/npc stow|unstow`, and deposit, withdraw and crafting use it.
 
 ### Automatic delivery and modded storage
