@@ -95,7 +95,7 @@ public final class NpcMod {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post e) -> {
             BotManager m = BotManager.getOrNull();
             if (Boolean.getBoolean("npc.oceanLab")) dev.autisnautics.npc.skill.OceanLab.tick(e.getServer());
-            if (m != null) { m.tick(); m.debug.tick(m); }
+            if (m != null) { m.tick(); m.debug.tick(m); dev.autisnautics.npc.bot.LandGuards.keepOut(m); dev.autisnautics.npc.bot.StaffView.tick(m); }
         });
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Load e) -> chunk(e, true));
         NeoForge.EVENT_BUS.addListener((ChunkEvent.Unload e) -> chunk(e, false));
@@ -128,6 +128,7 @@ public final class NpcMod {
         NeoForge.EVENT_BUS.addListener(NpcMod::tabName);
         NeoForge.EVENT_BUS.addListener(NpcMod::ownerLoggedOut);
         NeoForge.EVENT_BUS.addListener(NpcMod::startTracking);
+        dev.autisnautics.npc.bot.LandGuards.init();
         Compat.init();
         LOG.info("[autisnautics_npc] loaded");
     }
@@ -153,6 +154,13 @@ public final class NpcMod {
             dev.autisnautics.npc.network.Roster.Choose.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
                 if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
             }));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Roster.Bulk.TYPE,
+            dev.autisnautics.npc.network.Roster.Bulk.CODEC,(payload,ctx)->ctx.enqueueWork(()->{
+                if(ctx.player() instanceof net.minecraft.server.level.ServerPlayer player) payload.apply(player);
+            }));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.StaffViewPayload.TYPE,
+            dev.autisnautics.npc.network.StaffViewPayload.CODEC,(payload,ctx)->ctx.enqueueWork(()->
+                dev.autisnautics.npc.client.StaffViewRenderer.accept(payload)));
         e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.Personal.Query.TYPE,
             dev.autisnautics.npc.network.Personal.Query.CODEC,(p,c)->c.enqueueWork(()->dev.autisnautics.npc.client.PersonalScreen.receive(p)));
         e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.Personal.Reply.TYPE,
@@ -215,6 +223,7 @@ public final class NpcMod {
         e.register(dev.autisnautics.npc.gametest.SortTests.class);
         e.register(dev.autisnautics.npc.gametest.WheelTests.class);
         e.register(dev.autisnautics.npc.gametest.IssueTests.class);
+        if(net.neoforged.fml.ModList.get().isLoaded("openpartiesandclaims")) e.register(dev.autisnautics.npc.gametest.OpacClaimTests.class);
         if(net.neoforged.fml.ModList.get().isLoaded("cobblemon")) e.register(dev.autisnautics.npc.gametest.TrainerTests.class);
         e.register(dev.autisnautics.npc.gametest.RecallAndLeashTests.class);
         if (net.neoforged.fml.ModList.get().isLoaded("simplyswords")) {

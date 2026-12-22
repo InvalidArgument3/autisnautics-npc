@@ -198,6 +198,10 @@ public final class BotPlayer extends ServerPlayer {
         }
     }
 
+    /** Last place outside every claim that keeps this bot out; {@link LandGuards#keepOut} sends it back there. */
+    net.minecraft.world.phys.Vec3 freePos;
+    net.minecraft.world.level.Level freeLevel;
+
     @Override
     public void tick() {
         if (isRemoved() || !BotManager.get().ownerAllowsAwake(record)) return;

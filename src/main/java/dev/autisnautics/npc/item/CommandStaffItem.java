@@ -101,7 +101,11 @@ public class CommandStaffItem extends Item {
     public static void choose(ItemStack staff,UUID id,boolean on) {
         var selected=selection(staff);
         if(on) selected.add(id); else selected.remove(id);
-        write(staff,mode(staff),selected);
+        chooseAll(staff,selected);
+    }
+
+    public static void chooseAll(ItemStack staff,java.util.Collection<UUID> ids) {
+        write(staff,mode(staff),new HashSet<>(ids));
         // An explicitly empty selection never broadcasts to nearby bots.
         CustomData.update(DataComponents.CUSTOM_DATA,staff,t->t.putBoolean("groupSelection",true));
     }
@@ -282,8 +286,11 @@ public class CommandStaffItem extends Item {
                 sp.displayClientMessage(Component.literal("Select your NPCs, then click an inventory within reach."),true);
                 return;
             }
-            for(var r:targets(sp,stack,m))
-                sp.sendSystemMessage(Component.literal(r.name+" "+r.supplies.toggle(sp.serverLevel(),block)));
+            var chosen=targets(sp,stack,m);
+            // One click gives the whole selection the same mark: off only when every one of them has it.
+            var dim=sp.level().dimension().location();
+            boolean on=chosen.stream().anyMatch(r->!r.supplies.marked(dim,block));
+            for(var r:chosen) sp.sendSystemMessage(Component.literal(r.name+" "+r.supplies.mark(sp.serverLevel(),block,on)));
             return;
         }
         if (mode == Mode.FORMATION) {

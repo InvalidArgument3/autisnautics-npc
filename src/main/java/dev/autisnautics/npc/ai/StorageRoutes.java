@@ -18,13 +18,30 @@ public final class StorageRoutes {
     private final Map<Rule, Long> retry = new HashMap<>();
     private long next;
     // A marked inventory is a live, unfiltered supply source. Explicit rules take precedence.
-    public String toggle(net.minecraft.server.level.ServerLevel level,BlockPos pos) {
+    public String mark(net.minecraft.server.level.ServerLevel level,BlockPos pos,boolean on) {
         var dim=level.dimension().location();
-        if(rules.removeIf(r->r.filter.equals("*") && r.dimension.equals(dim) && r.pos.equals(pos)))
+        if(!on) {
+            rules.removeIf(r->r.filter.equals("*") && r.dimension.equals(dim) && r.pos.equals(pos));
             return "stopped searching "+pos.toShortString();
+        }
+        if(marked(dim,pos)) return "will search "+pos.toShortString();
         if(level.getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,pos,null)==null)
             return "needs an inventory with item storage.";
         return set(dim,pos,"*") ? "will search "+pos.toShortString() : "has too many supply rules.";
+    }
+    public boolean marked(ResourceLocation dim,BlockPos pos) {
+        return rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(pos) && r.dimension.equals(dim));
+    }
+    /** Marked inventories in one dimension. */
+    public List<BlockPos> marks(ResourceLocation dim) {
+        return rules.stream().filter(r->r.filter.equals("*") && r.dimension.equals(dim)).map(Rule::pos).toList();
+    }
+    /** Forgets the marks of containers that are gone. Only loaded chunks are looked at. */
+    public void dropGoneMarks(net.minecraft.server.level.ServerLevel level) {
+        if(rules.isEmpty()) return;
+        var dim=level.dimension().location();
+        rules.removeIf(r->r.filter.equals("*") && r.dimension.equals(dim) && level.isLoaded(r.pos) && level.getBlockEntity(r.pos)==null
+            && level.getCapability(net.neoforged.neoforge.capabilities.Capabilities.ItemHandler.BLOCK,r.pos,null)==null);
     }
 
     private static boolean markedItems(BotPlayer bot,Rule r,java.util.function.Predicate<ItemStack> visit) {
@@ -112,7 +129,7 @@ public final class StorageRoutes {
     /** Resolve datapack tags on the server thread before handing ids to the planner. */
     Set<String> supplyItems(BotPlayer bot, Order craft) {
         if (craft.supplyAttempts.size() >= 32) return Set.of();
-        boolean autoPull = dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get();
+        boolean autoPull = StorageIndex.autoPull(bot);
         if (rules.isEmpty() && !autoPull) return Set.of();
         Set<String> ids = new TreeSet<>();
         for (Rule r : rules) {
@@ -152,7 +169,7 @@ public final class StorageRoutes {
             .orElse(null);
         if (rule == null || count <= 0 || !craft.supplyAttempts.add(attempt(rule,id))) {
             // Priority 2: lazy auto-pull from nearby owner-permitted cached storage.
-            if (rule == null && count > 0 && !item.isEmpty() && dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()) {
+            if (rule == null && count > 0 && !item.isEmpty() && StorageIndex.autoPull(bot)) {
                 BlockPos nearby = StorageIndex.findNearby(bot, item);
                 if (nearby != null && craft.supplyAttempts.add(id + "@" + nearby.asLong())) {
                     Order order = Order.withdraw(nearby, id, count, craft);
@@ -207,9 +224,8 @@ public final class StorageRoutes {
     boolean permitsSupply(BotPlayer bot, Order order, ItemStack stack) {
         Rule rule = match(bot.level().dimension().location(), stack);
         if(rule==null && !order.handheld && !order.meCraft && !order.ender && order.face==null) {
-            if (rules.stream().anyMatch(r->r.filter.equals("*") && r.pos.equals(order.pos)
-                    && r.dimension.equals(bot.level().dimension().location()))) return true;
-            return dev.autisnautics.npc.config.NpcConfig.AUTO_PULL_NEARBY.get()
+            if (order.pos!=null && marked(bot.level().dimension().location(),order.pos)) return true;
+            return StorageIndex.autoPull(bot)
                 && order.pos != null
                 && dev.autisnautics.npc.compat.Protection.canUse(bot, order.pos);
         }

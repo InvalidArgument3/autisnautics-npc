@@ -595,7 +595,7 @@ public final class BotBrain {
             if (bot.tickCount >= nextTeleportTryTick) {
                 nextTeleportTryTick = bot.tickCount + 20;
                 Vec3 spot = BotManager.findSafeTeleportSpot(bot.serverLevel(), owner, bot.getBoundingBox(), bot.getRandom());
-                if (spot != null) {
+                if (spot != null && !dev.autisnautics.npc.compat.LandClaims.barred(bot, BlockPos.containing(spot))) {
                     bot.teleportTo(spot.x, spot.y, spot.z);
                     bot.setDeltaMovement(Vec3.ZERO);
                     bot.fallDistance=0;

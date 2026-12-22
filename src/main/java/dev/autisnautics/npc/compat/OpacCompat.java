@@ -7,6 +7,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import xaero.pac.common.parties.party.member.PartyMemberRank;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -36,7 +38,7 @@ import java.util.UUID;
  * ("party members may open doors"), which the API has no hook for. A bot never gets more than its owner: there
  * is no full pass anywhere. Only loaded when OPAC is installed.
  */
-final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessOverriderAPI {
+final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessOverriderAPI, LandClaims.Provider {
     private static final ChunkAccessOverride PASS = new ChunkAccessOverride(ChunkAccessOverrideType.PASS);
     private static final ChunkAccessOverride ALLOW = new ChunkAccessOverride(ChunkAccessOverrideType.ALLOW);
     private static final ChunkAccessOverride PROTECT = new ChunkAccessOverride(ChunkAccessOverrideType.PROTECT);
@@ -45,7 +47,21 @@ final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessO
         OpacCompat c = new OpacCompat();
         NeoForge.EVENT_BUS.addListener((OPACServerAddonRegisterEvent e) -> e.getContext().getChunkAccessOverriderManagerAPI().register(c));
         Protection.install(c);
+        LandClaims.install(c);
         Teams.add(c);
+    }
+
+    @Override
+    public LandClaims.Claim at(ServerLevel level, int cx, int cz) {
+        var claim = OpenPACServerAPI.get(level.getServer()).getServerClaimsManager().get(level.dimension().location(), cx, cz);
+        return claim == null ? null : new LandClaims.Claim(claim.getPlayerId(), claim.getSubConfigIndex());
+    }
+
+    @Override
+    public boolean partyManages(ServerPlayer player, LandClaims.Claim claim) {
+        IServerPartyAPI p = OpenPACServerAPI.get(player.server).getPartyManager().getPartyByOwner(claim.owner());
+        var member = p == null ? null : p.getMemberInfo(player.getUUID());
+        return member != null && (member.getRank() == PartyMemberRank.ADMIN || member.getRank() == PartyMemberRank.MODERATOR);
     }
 
     @Override
@@ -78,6 +94,7 @@ final class OpacCompat implements Protection.Rules, Teams.Friends, IChunkAccessO
         BotRecord bot = botRecord(accessor, accessorId);
         if (bot == null) return PASS;
         if (current.getType() == ChunkAccessOverrideType.PROTECT) return current; // another addon refused it: keep that
+        if (claim.getPlayerId() != null && LandClaims.barred(bot.owner, new LandClaims.Claim(claim.getPlayerId(), claim.getSubIndex()))) return PROTECT;
         IChunkProtectionAPI p = OpenPACServerAPI.get(server).getChunkProtection();
         ServerPlayer owner = server.getPlayerList().getPlayer(bot.owner); // online: their party, admin mode etc. count too
         boolean ok;

@@ -54,11 +54,13 @@ public final class ClientMod {
         NeoForge.EVENT_BUS.addListener(ClientMod::tick);
         NeoForge.EVENT_BUS.addListener(DebugOverlay::render);
         NeoForge.EVENT_BUS.addListener(NpcNameTagOverlay::render);
+        NeoForge.EVENT_BUS.addListener(StaffViewRenderer::render);
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut e) -> {
             DebugOverlay.clear();
             PersonalScreen.clear();
             ServerSettingsClient.clear();
             NpcNameTagOverlay.clear();
+            StaffViewRenderer.clear();
         });
     }
 

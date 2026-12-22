@@ -63,6 +63,16 @@ public final class StorageIndex {
         });
     }
 
+    /**
+     * Whether this bot may take from containers nobody pointed out to it: the server option allows it and its
+     * owner has not limited their bots to marked containers.
+     */
+    public static boolean autoPull(BotPlayer bot) {
+        if (!NpcConfig.AUTO_PULL_NEARBY.get()) return false;
+        var m = dev.autisnautics.npc.bot.BotManager.getOrNull();
+        return m == null || bot.record == null || !m.registry.markedOnly(bot.record.owner);
+    }
+
     public static void invalidate(ResourceLocation dim, BlockPos pos) {
         PosKey key = PosKey.of(dim, pos);
         for (var cache : OWNER_CACHES.values()) {
@@ -76,7 +86,7 @@ public final class StorageIndex {
      * Returns null when auto-pull is disabled or no permitted container has the item.
      */
     public static BlockPos findNearby(BotPlayer bot, ItemStack sample) {
-        if (!NpcConfig.AUTO_PULL_NEARBY.get() || sample.isEmpty()) return null;
+        if (!autoPull(bot) || sample.isEmpty()) return null;
         ServerLevel level = bot.serverLevel();
         UUID owner = bot.record != null ? bot.record.owner : bot.getUUID();
         int maxCached = NpcConfig.MAX_CACHED_STORAGES.get();
@@ -159,7 +169,7 @@ public final class StorageIndex {
      * see Priority 2 undesignated chests even when manual storage rules are empty.
      */
     public static void collectNearbyItems(BotPlayer bot, Set<String> out, Set<String> supplyAttempts) {
-        if (!NpcConfig.AUTO_PULL_NEARBY.get()) return;
+        if (!autoPull(bot)) return;
         ServerLevel level = bot.serverLevel();
         UUID owner = bot.record != null ? bot.record.owner : bot.getUUID();
         int maxCached = NpcConfig.MAX_CACHED_STORAGES.get();

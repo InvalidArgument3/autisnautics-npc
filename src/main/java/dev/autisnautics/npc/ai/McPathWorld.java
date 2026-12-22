@@ -62,6 +62,7 @@ final class McPathWorld implements PathWorld {
     private final BlockPos.MutableBlockPos mpos = new BlockPos.MutableBlockPos();
     private final Long2ByteOpenHashMap types = new Long2ByteOpenHashMap();
     private final Long2FloatOpenHashMap breaks = new Long2FloatOpenHashMap();
+    private boolean barredWalls;
     private final Long2ByteOpenHashMap chunkAccess = new Long2ByteOpenHashMap();
     private final Reference2FloatOpenHashMap<BlockState> stateBreak = new Reference2FloatOpenHashMap<>();
     private final List<SubLevelAccess> ships = new ArrayList<>();
@@ -96,6 +97,9 @@ final class McPathWorld implements PathWorld {
         types.clear();
         breaks.clear();
         chunkAccess.clear();
+        // a bot already inside has to be able to walk out
+        barredWalls = frame == null && dev.autisnautics.npc.compat.LandClaims.active()
+            && !dev.autisnautics.npc.compat.LandClaims.barred(bot, bot.blockPosition());
         stateBreak.clear();
         ships.clear();
         AABB bounds = PathService.movingBounds(bot.position(),goalInWorld);
@@ -182,6 +186,7 @@ final class McPathWorld implements PathWorld {
             if (MachineFields.intersects(machineFields, x, y, z)) return DANGER;
             if (y < minY) return DANGER; // the void
             if (y >= maxY) return AIR;
+            if (barredWalls && !chunkFree(x, z) && dev.autisnautics.npc.compat.LandClaims.barred(bot, x >> 4, z >> 4)) return SOLID;
         }
         long key = BlockPos.asLong(x, y, z);
         byte t = types.get(key);

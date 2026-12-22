@@ -365,6 +365,11 @@ public final class PathService {
             exact.submit(r);
             return;
         }
+        if (p != null && crossesBarred(r.bot, p)) { // the workers do not know which claims keep NPCs out
+            r.bot.record.planSource = "server";
+            exact.submit(r);
+            return;
+        }
         Job.Route job = r.job;
         if (p != null && !holds(job.terrain(), found.keys(), found.stamps())) { // something has changed along the way: does it matter?
             metrics.stale();
@@ -387,6 +392,14 @@ public final class PathService {
             if (a instanceof Answer.Routed first && first.nodes() > job.maxNodes() / 2) trouble.merge(r.goal, 1, Integer::sum);
         }
         r.finish(p);
+    }
+
+    private static boolean crossesBarred(BotPlayer bot, Path p) {
+        if (!dev.autisnautics.npc.compat.LandClaims.active()
+                || dev.autisnautics.npc.compat.LandClaims.barred(bot, bot.blockPosition())) return false;
+        for (int i = 0; i < p.length(); i++)
+            if (dev.autisnautics.npc.compat.LandClaims.barred(bot, p.x[i] >> 4, p.z[i] >> 4)) return true;
+        return false;
     }
 
     private record Recheck(Job.Route route, Path path) implements Dispatcher.Question {
