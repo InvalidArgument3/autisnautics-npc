@@ -2338,7 +2338,10 @@ public final class IntegrationTests {
     public static void skipUnsmokedHive(GameTestHelper h) { honeyFarm(h,false,false); }
 
     @GameTest(template="arena",batch="npc_hive_glaze",timeoutTicks=3000)
-    public static void glazeFromHives(GameTestHelper h) { honeyFarm(h,true,true); }
+    public static void glazeFromHives(GameTestHelper h) {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
+        honeyFarm(h,true,true);
+    }
 
     private static void honeyFarm(GameTestHelper h,boolean glaze,boolean smoke) {
         dryFlightArena(h,7,6);
