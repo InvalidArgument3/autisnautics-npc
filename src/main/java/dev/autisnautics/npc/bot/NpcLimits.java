@@ -27,9 +27,18 @@ public final class NpcLimits extends SavedData {
         setDirty();
     }
 
+    public void clearGlobalLimit() {
+        this.globalLimit = null;
+        setDirty();
+    }
+
     public void setPlayerLimit(UUID player, int max) {
         this.playerLimits.put(player, Math.max(0, max));
         setDirty();
+    }
+
+    public void clearPlayerLimit(UUID player) {
+        if (this.playerLimits.remove(player) != null) setDirty();
     }
 
     @Nullable

@@ -241,7 +241,7 @@ public final class LlmAskTests {
         AtomicInteger calls=new AtomicInteger();
         LlmService.installClient(q->{
             int n=calls.incrementAndGet();
-            if(n==2) h.assertTrue(q.recentMessages().getLast().contains("Inventory target unmet"),"no feedback");
+            if(n==2) h.assertTrue(q.recentMessages().getLast().contains("Measured target unmet"),"no feedback");
             return CompletableFuture.completedFuture(n==1?bad:good);
         });
         BotManager.get().ask(a,owner,"make a table");
@@ -580,6 +580,7 @@ public final class LlmAskTests {
 
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",timeoutTicks=1200,batch="npc_press_lab")
     public static void workshopTrial(GameTestHelper h) throws Exception {
+        if(!net.neoforged.fml.ModList.get().isLoaded("create")) { h.succeed(); return; }
         fixtureJob(h,TrialScene.WORKSHOP,"craft","create:iron_sheet");
     }
 
@@ -1581,7 +1582,8 @@ public final class LlmAskTests {
         h.setBlock(10,1,4,Blocks.STONE);
         h.assertTrue(places.command(b,"locate stock").contains("changed to minecraft:stone"),"stale memory");
         h.assertTrue(b.brain.behavior.inspect(answer("{'source':'catalog','text':'crafting_table'}")).contains("minecraft:crafting_table"),"catalog");
-        h.assertTrue(b.brain.behavior.inspect(answer("{'source':'tools'}")).contains("Create:"),"mod tools");
+        if(net.neoforged.fml.ModList.get().isLoaded("create"))
+            h.assertTrue(b.brain.behavior.inspect(answer("{'source':'tools'}")).contains("Create:"),"mod tools");
         places.command(b,"unmark stock");
         h.assertTrue(places.context(b,"stock").isEmpty(),"forgotten landmark still visible");
         cleanup(h,b,owner);

@@ -142,7 +142,7 @@ public final class Planner {
             b.make(goal,q.count,0);
             if (b.tooBig) return normal;
             if (b.again) continue;
-            if (b.missing.isEmpty() || b.blocked.isEmpty() && b.missing().stream().allMatch(m->m.why()==Plan.Why.NOT_NEARBY))
+            if (b.missing.isEmpty() || b.blocked.isEmpty())
                 return normal;
             if (b.steps.isEmpty() && b.materials.isEmpty()) return normal;
             var materials=b.materials.entrySet().stream().map(e->new Plan.Material(book.items[e.getKey()],e.getValue())).toList();

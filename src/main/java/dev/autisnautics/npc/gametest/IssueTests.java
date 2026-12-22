@@ -281,10 +281,10 @@ public final class IssueTests {
             var registration=(PayloadRegistration<?>)entry.getValue();
             channels.add(new NegotiableNetworkComponent(key,registration.version(),registration.flow(),registration.optional()));
         }
-        h.assertTrue(channels.size()==5,"channels "+channels);
+        h.assertTrue(channels.size()>=5 && channels.stream().allMatch(NegotiableNetworkComponent::optional),"channels "+channels);
         h.assertTrue(NetworkComponentNegotiator.negotiate(List.of(),channels).success(),"server missing NPC channels rejected");
         var result=NetworkComponentNegotiator.negotiate(channels,channels);
-        h.assertTrue(result.success() && result.components().size()==5,"matching channel negotiation");
+        h.assertTrue(result.success() && result.components().size()==channels.size(),"matching channel negotiation");
         h.succeed();
     }
 

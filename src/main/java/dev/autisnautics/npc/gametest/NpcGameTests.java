@@ -1536,38 +1536,46 @@ public final class NpcGameTests {
         var nonOp = owner.createCommandSourceStack().withPermission(0);
         var op = owner.createCommandSourceStack().withPermission(2);
 
-        int before = manager.maxBotsFor(owner.getUUID());
-        commands.performPrefixedCommand(nonOp, "npc limit all 1");
-        h.assertTrue(manager.maxBotsFor(owner.getUUID()) == before, "non-op changed global limit");
+        Integer priorGlobal = manager.limits.getGlobalLimit();
+        Integer priorPlayer = manager.limits.getPlayerLimit(owner.getUUID());
+        try {
+            int before = manager.maxBotsFor(owner.getUUID());
+            commands.performPrefixedCommand(nonOp, "npc limit all 1");
+            h.assertTrue(manager.maxBotsFor(owner.getUUID()) == before, "non-op changed global limit");
 
-        commands.performPrefixedCommand(op, "npc limit all 1");
-        h.assertTrue(manager.maxBotsFor(owner.getUUID()) == 1, "op failed to set global limit");
+            commands.performPrefixedCommand(op, "npc limit all 1");
+            h.assertTrue(manager.maxBotsFor(owner.getUUID()) == 1, "op failed to set global limit");
 
-        commands.performPrefixedCommand(op, "npc limit " + owner.getGameProfile().getName() + " 2");
-        h.assertTrue(manager.maxBotsFor(owner.getUUID()) == 2, "op failed to set player limit");
+            commands.performPrefixedCommand(op, "npc limit " + owner.getGameProfile().getName() + " 2");
+            h.assertTrue(manager.maxBotsFor(owner.getUUID()) == 2, "op failed to set player limit");
 
-        commands.performPrefixedCommand(op, "npc limit get");
-        commands.performPrefixedCommand(op, "npc limit get " + owner.getGameProfile().getName());
+            commands.performPrefixedCommand(op, "npc limit get");
+            commands.performPrefixedCommand(op, "npc limit get " + owner.getGameProfile().getName());
 
-        net.minecraft.nbt.CompoundTag saved = manager.limits.save(new net.minecraft.nbt.CompoundTag(), owner.server.registryAccess());
-        dev.autisnautics.npc.bot.NpcLimits reloaded = dev.autisnautics.npc.bot.NpcLimits.load(saved, owner.server.registryAccess());
-        h.assertTrue(reloaded.getEffectiveLimit(owner.getUUID(), 4) == 2, "reloaded player limit mismatch");
-        h.assertTrue(reloaded.getEffectiveGlobalLimit(4) == 1, "reloaded global limit mismatch");
+            net.minecraft.nbt.CompoundTag saved = manager.limits.save(new net.minecraft.nbt.CompoundTag(), owner.server.registryAccess());
+            dev.autisnautics.npc.bot.NpcLimits reloaded = dev.autisnautics.npc.bot.NpcLimits.load(saved, owner.server.registryAccess());
+            h.assertTrue(reloaded.getEffectiveLimit(owner.getUUID(), 4) == 2, "reloaded player limit mismatch");
+            h.assertTrue(reloaded.getEffectiveGlobalLimit(4) == 1, "reloaded global limit mismatch");
 
-        commands.performPrefixedCommand(op, "npc hire LimitBot1");
-        commands.performPrefixedCommand(op, "npc hire LimitBot2");
-        commands.performPrefixedCommand(op, "npc hire LimitBot3");
-        h.assertTrue(manager.botsOf(owner.getUUID()).size() == 2, "hired past player limit");
+            commands.performPrefixedCommand(op, "npc hire LimitBot1");
+            commands.performPrefixedCommand(op, "npc hire LimitBot2");
+            commands.performPrefixedCommand(op, "npc hire LimitBot3");
+            h.assertTrue(manager.botsOf(owner.getUUID()).size() == 2, "hired past player limit");
 
-        commands.performPrefixedCommand(op, "npc limit " + owner.getGameProfile().getName() + " 1");
-        commands.performPrefixedCommand(nonOp, "npc group all 1");
-        long inGroup1 = manager.botsOf(owner.getUUID()).stream().filter(r -> r.group == 1).count();
-        h.assertTrue(inGroup1 == 0, "grouped past lowered limit");
-
-        for (BotRecord r : new java.util.ArrayList<>(manager.botsOf(owner.getUUID()))) {
-            manager.dismiss(r);
+            commands.performPrefixedCommand(op, "npc limit " + owner.getGameProfile().getName() + " 1");
+            commands.performPrefixedCommand(nonOp, "npc group all 1");
+            long inGroup1 = manager.botsOf(owner.getUUID()).stream().filter(r -> r.group == 1).count();
+            h.assertTrue(inGroup1 == 0, "grouped past lowered limit");
+        } finally {
+            if (priorGlobal == null) manager.limits.clearGlobalLimit();
+            else manager.limits.setGlobalLimit(priorGlobal);
+            if (priorPlayer == null) manager.limits.clearPlayerLimit(owner.getUUID());
+            else manager.limits.setPlayerLimit(owner.getUUID(), priorPlayer);
+            for (BotRecord r : new java.util.ArrayList<>(manager.botsOf(owner.getUUID()))) {
+                manager.dismiss(r);
+            }
+            owner.server.getPlayerList().remove(owner);
         }
-        owner.server.getPlayerList().remove(owner);
         h.succeed();
     }
 
@@ -1730,7 +1738,8 @@ public final class NpcGameTests {
         });
         h.runAfterDelay(28, () -> {
             h.assertTrue(old.isRemoved() && h.getLevel().getEntity(r.id) == null, "corpse still in level");
-            h.assertTrue(viewer.server.getPlayerList().getPlayer(r.id) == null, "ghost in player list");
+            // Awake bots stay in the player list until respawn so death does not look like a disconnect (#22).
+            h.assertTrue(viewer.server.getPlayerList().getPlayer(r.id) == old, "bot dropped from player list before respawn");
             int drops = h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
                 old.getBoundingBox().inflate(5), e -> e.getItem().is(Items.DIAMOND)).stream()
                 .mapToInt(e -> e.getItem().getCount()).sum();
@@ -2023,7 +2032,8 @@ public final class NpcGameTests {
         // exhausted search case without changing the pack's recipes or global config.
         Order missing = craft(h, "beacon", 1, Order.stay(bot.blockPosition()));
         var exhausted = missing.save();
-        exhausted.putInt("scoutStops", 64);
+        // Order.load clamps scoutStops to ResourceSearch.MAX_POINTS.
+        exhausted.putInt("scoutStops", Integer.MAX_VALUE);
         bot.brain.accept(Order.load(exhausted));
         h.succeedWhen(() -> {
             h.assertTrue(bot.record.order.type == Order.Type.STAY, "still at it");
