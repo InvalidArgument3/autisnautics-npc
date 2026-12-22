@@ -201,6 +201,7 @@ public final class NpcMod {
         e.register(dev.autisnautics.npc.gametest.CreativeTabTests.class);
         e.register(dev.autisnautics.npc.gametest.LegacyStateTests.class);
         e.register(dev.autisnautics.npc.gametest.ContractTests.class);
+        e.register(dev.autisnautics.npc.gametest.ArmorSlotTests.class);
         e.register(dev.autisnautics.npc.gametest.BuildPlanTests.class);
         e.register(dev.autisnautics.npc.gametest.BuildTests.class);
         e.register(dev.autisnautics.npc.gametest.OrderReaderTests.class);

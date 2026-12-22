@@ -307,6 +307,12 @@ public final class BotPlayer extends ServerPlayer {
     if (!(player instanceof ServerPlayer sp) || hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
     if (isRemoved() || record.entity != this || BotManager.get().byId(record.id) != record) return InteractionResult.PASS; // already gone (e.g. packed twice in one tick)
     if (sp.getMainHandItem().getItem() instanceof CommandStaffItem) return InteractionResult.PASS; // staff handles it
+        // The client sees only a remote player here, so the same click also sends "use item". That would
+        // place the NPC just packed, or hire another from the stack: rest the contracts for a second.
+        if (sp.getMainHandItem().getItem() instanceof HireContractItem contract
+                && !HireContractItem.isFilled(sp.getMainHandItem())) {
+            sp.getCooldowns().addCooldown(contract, 20);
+        }
         if (!record.isOwner(sp)) {
             sp.displayClientMessage(Component.translatable("autisnautics_npc.msg.not_yours", getName(), record.ownerName), true);
             return InteractionResult.SUCCESS;
