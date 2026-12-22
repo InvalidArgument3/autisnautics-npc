@@ -184,6 +184,7 @@
   "autisnautics_npc.cmd.no_bot": "No such bot of yours (or it is asleep).",
   "autisnautics_npc.cmd.not_living": "That is not a creature.",
   "autisnautics_npc.cmd.bad_block": "Unknown block or tag.",
+  "autisnautics_npc.cmd.broad_pattern": "That pattern names more than %s kinds of block. Use a narrower one.",
   "autisnautics_npc.cmd.bad_item": "Unknown item.",
   "autisnautics_npc.cmd.equipped": "%s put on: %s",
   "autisnautics_npc.cmd.equip_none": "%s has nothing to put on that there is a free slot for.",

@@ -1,6 +1,8 @@
 package dev.autisnautics.npc.gametest;
 
 import dev.autisnautics.npc.NpcMod;
+import dev.autisnautics.npc.ai.Gatherer;
+import dev.autisnautics.npc.llm.OrderReader;
 import dev.autisnautics.npc.ai.Order;
 import dev.autisnautics.npc.bot.*;
 import dev.autisnautics.npc.compat.Protection;
@@ -85,6 +87,47 @@ public final class IssueTests {
             if(value!=null) field.set(bot.brain.crafter,value);
             return field.get(bot.brain.crafter);
         } catch(ReflectiveOperationException e) { throw new IllegalStateException(e); }
+    }
+
+    // #16: tag and id patterns as in the sorting rules, bounded, and kept off machines and building blocks.
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_pattern",timeoutTicks=900)
+    public static void tagWildcardGather(GameTestHelper h) throws Exception {
+        floor(h);
+        var owner=ChunkAndPlanningGameTests.mockOwner(h,3,1,5);
+        var bot=BotManager.get().hire(owner.getUUID(),"Owner","PatternWorker",h.getLevel(),h.absoluteVec(new Vec3(3.5,1,3.5)),null,true).entity;
+        bot.getInventory().add(new ItemStack(Items.IRON_PICKAXE));
+        h.setBlock(6,1,3,Blocks.IRON_ORE);
+        h.setBlock(6,1,6,Blocks.GOLD_ORE);
+        h.setBlock(4,1,6,Blocks.COBBLESTONE);
+
+        var ores=Gatherer.parse("#c:ores/*");
+        h.assertTrue(ores.test(Blocks.IRON_ORE.defaultBlockState()) && ores.test(Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState())
+            && !ores.test(Blocks.COBBLESTONE.defaultBlockState()),"tag pattern");
+        h.assertTrue(Gatherer.matching("*chest*").contains(Blocks.CHEST) && !Gatherer.parse("*chest*").test(Blocks.CHEST.defaultBlockState())
+            && !Gatherer.parse("*glass").test(Blocks.GLASS.defaultBlockState()),"a pattern reached a chest or glass");
+        h.assertTrue(Gatherer.parse("minecraft:*")==null && Gatherer.parse("*")==null && Gatherer.parse("!*_ore")==null,"unbounded pattern");
+
+        var broad=OrderReader.read(com.google.gson.JsonParser.parseString("{\"action\":\"gather\",\"block\":\"minecraft:*\"}").getAsJsonObject(),bot,owner);
+        h.assertTrue(broad.order()==null && broad.error().contains("too many"),"reader "+broad);
+        var read=OrderReader.read(com.google.gson.JsonParser.parseString("{\"action\":\"gather\",\"block\":\"#c:ores/*\"}").getAsJsonObject(),bot,owner);
+        h.assertTrue(read.order()!=null && read.order().blocks.equals("#c:ores/*"),"reader "+read);
+
+        var dispatcher=h.getLevel().getServer().getCommands().getDispatcher();
+        var source=owner.createCommandSourceStack();
+        boolean refused=false;
+        try { dispatcher.execute("npc gather PatternWorker wildcard minecraft:* 8 2",source); }
+        catch(com.mojang.brigadier.exceptions.CommandSyntaxException e) { refused=e.getMessage().contains("narrower"); }
+        h.assertTrue(refused,"broad command accepted");
+        var typed="npc gather PatternWorker wildcard ";
+        var offered=dispatcher.getCompletionSuggestions(dispatcher.parse(typed,source)).join().getList().stream().map(x->x.getText()).toList();
+        h.assertTrue(offered.contains("*_log") && offered.contains("#c:ores/*"),"suggestions "+offered);
+        dispatcher.execute(typed+"#c:ores/* 8 2",source);
+        h.succeedWhen(()->{
+            h.assertTrue(bot.getInventory().countItem(Items.RAW_IRON)==1 && bot.getInventory().countItem(Items.RAW_GOLD)==1,
+                "pattern "+bot.brain.debugAction());
+            h.assertTrue(h.getBlockState(new BlockPos(4,1,6)).is(Blocks.COBBLESTONE),"cobblestone taken");
+            ChunkAndPlanningGameTests.releaseOwners(owner);
+        });
     }
 
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_network")

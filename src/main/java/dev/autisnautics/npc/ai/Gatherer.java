@@ -10,6 +10,7 @@ import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.craft.CraftPlanning;
 import dev.autisnautics.npc.craft.RecipeBook;
+import dev.autisnautics.npc.sort.SortFilter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -31,6 +32,7 @@ import net.neoforged.neoforge.common.Tags;
 
 import javax.annotation.Nullable;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -206,9 +208,33 @@ public final class Gatherer {
     }
 
     private Component miningName(BlockState sample) {
-        if(spec!=null && spec.startsWith("#c:ores/") && !spec.contains(";"))
+        if(spec!=null && spec.startsWith("#c:ores/") && !spec.contains(";") && !spec.contains("*"))
             return Component.literal(spec.substring("#c:ores/".length()).replace('_',' ')+" ore");
         return sample.getBlock().getName();
+    }
+
+    /** The most kinds of block one pattern may name: enough for a large mod, not for the whole game. */
+    public static final int MAX_PATTERN_BLOCKS = 1024;
+
+    /**
+     * The blocks a pattern such as "*_log", "create:*" or "#c:ores/*" names, written as in a sorting rule.
+     * A pattern without a namespace is matched against the path alone. Null if it is not such a pattern.
+     */
+    @Nullable
+    public static Set<Block> matching(String spec) {
+        var rule = SortFilter.parseRule(spec);
+        if (rule == null || rule.negated() || !rule.wildcard() || !rule.pattern().matches(".*[a-z0-9].*")) return null;
+        String pattern = rule.pattern();
+        Predicate<ResourceLocation> named = id -> SortFilter.globMatches(pattern, pattern.contains(":") ? id.toString() : id.getPath());
+        var matches = new java.util.HashSet<Block>();
+        if (rule.explicitTag()) {
+            BuiltInRegistries.BLOCK.getTags().filter(tag -> named.test(tag.getFirst().location()))
+                .forEach(tag -> tag.getSecond().forEach(block -> matches.add(block.value())));
+        } else {
+            for (var block : BuiltInRegistries.BLOCK) if (named.test(BuiltInRegistries.BLOCK.getKey(block))) matches.add(block);
+        }
+        matches.removeIf(block -> block.defaultBlockState().isAir());
+        return matches;
     }
 
     /** Parses "minecraft:oak_log", "oak_log", "#minecraft:logs", "minecraft:wheat[age=7]", or several with ';' between. */
@@ -222,17 +248,11 @@ public final class Gatherer {
             }
             return any;
         }
-        if(spec.contains("*")) {
-            if(!spec.matches("[a-z0-9_./:*-]{2,100}") || !spec.matches(".*[a-z0-9].*")) return null;
-            String[] pieces=spec.split("\\*",-1);
-            var glob=java.util.regex.Pattern.compile(java.util.Arrays.stream(pieces).map(java.util.regex.Pattern::quote)
-                .collect(java.util.stream.Collectors.joining(".*")));
-            var matches=new java.util.HashSet<Block>();
-            for(var block:BuiltInRegistries.BLOCK) {
-                var key=BuiltInRegistries.BLOCK.getKey(block);
-                if(!block.defaultBlockState().isAir() && glob.matcher(spec.contains(":")?key.toString():key.getPath()).matches()) matches.add(block);
-            }
-            return matches.isEmpty()?null:s->matches.contains(s.getBlock());
+        if (spec.contains("*")) {
+            var matches = matching(spec);
+            if (matches == null || matches.isEmpty() || matches.size() > MAX_PATTERN_BLOCKS) return null;
+            // A broad pattern must not reach machines, storage or what people build with.
+            return s -> matches.contains(s.getBlock()) && !s.is(dev.autisnautics.npc.NpcTags.NEVER_BREAK) && !s.hasBlockEntity();
         }
         boolean tag = spec.startsWith("#");
         ResourceLocation id = ResourceLocation.tryParse(tag ? spec.substring(1) : RecipeBook.blockId(spec));
