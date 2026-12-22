@@ -3,6 +3,7 @@ package dev.autisnautics.npc.client;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WheelSelectionTest {
     @Test
@@ -11,6 +12,18 @@ class WheelSelectionTest {
         assertEquals(-1, WheelSelection.pick(15, 20, 12));
         assertEquals(-1, WheelSelection.pick(0, 0, 12));
         assertEquals(0, WheelSelection.pick(0, -26, 12));
+    }
+
+    @Test
+    void neighbouringLabelsDoNotCoverEachOther() {
+        for (int count = 12; count <= 19; count++)
+            for (int i = 0; i < count; i++) {
+                int j = (i + 1) % count;
+                double a = Math.toRadians((i + 0.5) * 360 / count), b = Math.toRadians((j + 0.5) * 360 / count);
+                double ri = WheelSelection.radius(i, count), rj = WheelSelection.radius(j, count);
+                double gap = Math.hypot(ri * Math.sin(a) - rj * Math.sin(b), ri * Math.cos(a) - rj * Math.cos(b));
+                assertTrue(gap >= 34, count + " modes: " + i + " and " + j + " are " + gap + " apart");
+            }
     }
 
     @Test

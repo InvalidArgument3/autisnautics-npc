@@ -390,7 +390,8 @@ public final class SortTests {
             bot.record.order = Order.load(bot.record.order.save());
             BotManager.get().sleep(bot.record);
             h.assertTrue(bot.record.entity == null, "did not sleep");
-        }, (w, bot) -> {
+            BotManager.get().wake(bot.record, null, null); // its inventory can only be counted once it is back
+        },(w, bot) -> {
             h.assertTrue(bot.record.entity != null && bot.record.order.type != Order.Type.SORT, "still sorting");
             BlockPos overflow = new BlockPos(20, 1, 20);
             h.assertTrue(w.in(overflow, Items.APPLE) == 10 && w.in(overflow, Items.STICK) == 11

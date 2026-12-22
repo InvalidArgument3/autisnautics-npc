@@ -60,7 +60,7 @@ final class WheelScreen extends Screen {
         int cx = width / 2, cy = height / 2;
         double step = 360.0 / modes.length;
         for (int i = 0; i < modes.length; i++) {
-            int radius=Math.min(height/2-10,(i&1)==0?68:105);
+            int radius=Math.min(height/2-10,WheelSelection.radius(i,modes.length));
             double mid = Math.toRadians(-90 + i * step + step / 2.0);
             int lx = cx + (int) (Math.cos(mid) * radius);
             int ly = cy + (int) (Math.sin(mid) * radius);

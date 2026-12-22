@@ -3,6 +3,7 @@ package dev.autisnautics.npc.client;
 import dev.autisnautics.npc.network.SortOpenPayload;
 import dev.autisnautics.npc.network.SortRulePayload;
 import dev.autisnautics.npc.sort.SortFilter;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -62,7 +63,7 @@ public final class SortFilterScreen extends Screen {
 
         ruleInput = new EditBox(font, left + 10, top + 48, 168, 18, Component.literal("Rule"));
         ruleInput.setMaxLength(SortFilter.MAX_RULE_LENGTH);
-        ruleInput.setHint(Component.literal("c:gems, create:*, !#c:trash"));
+        ruleInput.setHint(Component.literal("c:gems, create:*, !#c:trash").withStyle(ChatFormatting.DARK_GRAY));
         ruleInput.setResponder(text -> {
             if (text.isBlank()) {
                 validationMsg = "";
