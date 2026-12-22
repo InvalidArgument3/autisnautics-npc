@@ -228,10 +228,10 @@ public final class Gatherer {
      */
     @Nullable
     public static Set<Block> matching(String spec) {
-        var rule = SortFilter.parseRule(spec);
+        var rule = SortFilter.parsePattern(spec);
         if (rule == null || rule.negated() || !rule.wildcard() || !rule.pattern().matches(".*[a-z0-9].*")) return null;
         String pattern = rule.pattern();
-        Predicate<ResourceLocation> named = id -> SortFilter.globMatches(pattern, pattern.contains(":") ? id.toString() : id.getPath());
+        Predicate<ResourceLocation> named = id -> SortFilter.patternNames(pattern, id.toString());
         var matches = new java.util.HashSet<Block>();
         if (rule.explicitTag()) {
             BuiltInRegistries.BLOCK.getTags().filter(tag -> named.test(tag.getFirst().location()))

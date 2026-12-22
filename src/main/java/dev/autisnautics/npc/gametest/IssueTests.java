@@ -167,6 +167,8 @@ public final class IssueTests {
         var ores=Gatherer.parse("#c:ores/*");
         h.assertTrue(ores.test(Blocks.IRON_ORE.defaultBlockState()) && ores.test(Blocks.DEEPSLATE_GOLD_ORE.defaultBlockState())
             && !ores.test(Blocks.COBBLESTONE.defaultBlockState()),"tag pattern");
+        // In a sorting rule no namespace means "minecraft:"; in a gather pattern it still means every namespace.
+        h.assertTrue(Gatherer.matching("#ores/*").contains(Blocks.IRON_ORE),"tag pattern without a namespace");
         h.assertTrue(Gatherer.matching("*chest*").contains(Blocks.CHEST) && !Gatherer.parse("*chest*").test(Blocks.CHEST.defaultBlockState())
             && !Gatherer.parse("*glass").test(Blocks.GLASS.defaultBlockState()),"a pattern reached a chest or glass");
         h.assertTrue(Gatherer.parse("minecraft:*")==null && Gatherer.parse("*")==null && Gatherer.parse("!*_ore")==null,"unbounded pattern");
