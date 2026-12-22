@@ -63,7 +63,7 @@ Which containers a bot takes from on its own:
 
 1. It never takes from a container that your claim rights do not let you use.
 2. It takes from the containers marked for it.
-3. It also takes from other nearby containers, as before. This stops if you run `/npc storage marked-only on` (your bots only; `off` restores it) or the server sets `autoPullNearby = false`. A bot with the sorter role takes from its Inbox containers.
+3. It also takes from other nearby containers, as before. This stops if you run `/npc storage marked-only on` (your bots only; `off` restores it) or the server sets `autoPullNearby = false`. [Sorting](#sorting-containers) is an order of its own: it takes only from containers you set as Inbox, whether or not they are marked.
 
 An explicit order such as `/npc withdraw` still works on any container you may use. A mark belongs to the bots that were selected, so mark again for a new hire.
 
