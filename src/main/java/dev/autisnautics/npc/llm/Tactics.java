@@ -11,7 +11,12 @@ public final class Tactics {
             return this==QUICK?quick:this==CAUTIOUS?cautious:normal;
         }
     }
-    private Style best=Style.BALANCED, trial;
+    private Style best=Style.BALANCED, trial, queued;
+    boolean request(Style style) {
+        if(style==best || trial!=null) return false;
+        queued=style;
+        return true;
+    }
     private int samples, round, wins, trials, changes;
     private double baseline, score;
     public Style active() { return trial==null?best:trial; }
@@ -30,6 +35,11 @@ public final class Tactics {
         if(trial==null) {
             baseline+=cost+(success?0:10000);
             if(++wins<2) return false;
+            if(queued!=null) {
+                trial=queued;
+                queued=null;
+                return false; // Owner already chose the challenger. Skip automatic coaching.
+            }
             trial=Style.values()[(best.ordinal()+1+(round++ & 1))%3];
             return true;
         }
@@ -55,6 +65,7 @@ public final class Tactics {
     JsonObject save() {
         var j=new JsonObject();
         j.addProperty("best",best.name());
+        if(queued!=null) j.addProperty("queued",queued.name());
         if(trial!=null) j.addProperty("trial",trial.name());
         j.addProperty("samples",samples);
         j.addProperty("changes",changes);
@@ -68,6 +79,7 @@ public final class Tactics {
     static Tactics load(JsonObject j) {
         var t=new Tactics();
         t.best=Style.valueOf(j.get("best").getAsString());
+        if(j.has("queued")) t.queued=Style.valueOf(j.get("queued").getAsString());
         if(j.has("trial")) t.trial=Style.valueOf(j.get("trial").getAsString());
         t.samples=j.get("samples").getAsInt();
         t.changes=j.get("changes").getAsInt();

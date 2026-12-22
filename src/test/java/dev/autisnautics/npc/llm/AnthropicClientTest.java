@@ -221,4 +221,15 @@ public class AnthropicClientTest {
         assertTrue(json.contains("give_order"));
         assertTrue(json.contains("Testy"));
     }
+
+    @Test void routesOnlyEstablishedWork(){
+        var client=new AnthropicClient("http://127.0.0.1:19128/v1/chat/completions","planner","",
+            new LlmBudget(999,10,10),java.time.Duration.ofSeconds(5),"routine");
+        var q=request();
+        assertEquals("planner",client.select(q));
+        var step=new Request(q.botId(),q.askerId(),q.botName(),"WORK LOOP | routine | craft",1,2,3,20,
+            Map.of(),List.of(),List.of("make sticks"),List.of(),null);
+        assertEquals("routine",client.select(step));
+        assertEquals("planner",client.select(Request.conversation(q.askerId(),List.of("WORK LOOP | routine | "))));
+    }
 }

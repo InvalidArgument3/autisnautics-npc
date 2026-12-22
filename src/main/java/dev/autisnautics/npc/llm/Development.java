@@ -42,6 +42,9 @@ final class Development {
     private String world() { return bot.level().dimension().location().toString(); }
 
     String start(ServerPlayer player,String key,String text,boolean improve,boolean extension) {
+        return start(player,key,text,improve,extension,null);
+    }
+    String start(ServerPlayer player,String key,String text,boolean improve,boolean extension,JsonObject field){
         live=bot.record.skills.live();
         if(bot.record.personal && !live) return "Enable live learning for personal development.";
         if(live && extension) return "Disable live learning before using an isolated extension.";
@@ -57,6 +60,10 @@ final class Development {
                 if(live && !incumbent.has("liveAverage") && !incumbent.has("liveFailure")) return "Run this skill in live mode to establish a baseline first.";
                 goal=incumbent.getAsJsonObject("plan").getAsJsonObject("goal").deepCopy();
                 instruction=SkillBook.options(incumbent)+text;
+            } else if(field!=null) {
+                if(incumbent!=null)return "Use improve for an existing skill.";
+                goal=field.deepCopy();
+                instruction=text;
             } else {
                 if(incumbent!=null) return "Use improve for an existing skill.";
                 String[] args=text.split(" +",3);
@@ -67,6 +74,7 @@ final class Development {
                 Program.integer(goal,"count",1,2304);
                 instruction=args.length==3?args[2]:"Use available inventory.";
             }
+            if(goal.has("source") && !live)return "Enable live learning for world outcomes.";
             required=Set.of();
             scene=TrialScene.BENCH;
             while(instruction.startsWith("require=") || instruction.startsWith("scene=")) {
@@ -116,14 +124,14 @@ final class Development {
         attempts++;
         testing=false;
         String prompt="Develop a reusable program, return action plan ONLY. Required skill "+name+
-            " and exact additional inventory goal "+goal+". "+
-            (live?"Use the actual nearby blocks and recent job outcomes. Relative offsets only. Use sensors, control flow and only craft or gather for the exact goal item, count capped at the goal. Preserve the existing production action. No persistent writes. ":
+            (goal.has("source")?" and exact world change goal ":" and exact additional inventory goal ")+goal+". "+
+            (live?"Use the actual nearby blocks and recent job outcomes. Relative offsets only. Prefer a direct craft or gather for the goal. When needed use prerequisite production, goto, equip, place, use, fishing or storage and machine transfers. Those trials require owner review. No attacks or persistent writes. Cap goal production at the requested count. ":
             "An isolated arena has your plain inventory, crafting table at 2,0,0, barrel at 2,0,1, furnace at 2,0,2. Use relative offsets only. "+scene.description)+
             " Execute these actions in both trials: "+required+". "+(incumbent==null?"":"Lower the measured cost. ")+
             "Owner instruction: "+instruction+" Existing version: "+incumbent+" Previous candidate: "+candidate+
             " Trial feedback: "+feedback;
         var request=new Request(bot.record.id,owner,bot.record.name,
-            new Primitives(bot).describe(goal.get("item").getAsString())+" "+bot.record.skills.context(),
+            (goal.has("source")?new Primitives(bot).fieldContext(goal):new Primitives(bot).describe(goal.get("item").getAsString()))+" "+bot.record.skills.context(),
             bot.getX(),bot.getY(),bot.getZ(),bot.getHealth(),stock(),List.of(),List.of(prompt),List.of(),null,true);
         future=LlmService.forBot(bot).ask(request).orTimeout(100,TimeUnit.SECONDS);
         status=live?"Designing "+name+" for the next live job":"Designing "+name+" attempt "+attempts+"/3";
@@ -157,9 +165,10 @@ final class Development {
         collect(spec.getAsJsonArray("steps"),spec.getAsJsonObject("functions"),found);
         if(!found.containsAll(required)) throw new IllegalArgumentException("Include all required actions "+required);
         if(live) {
-            Program.validateLive(spec,incumbent);
+            boolean review=Program.needsReview(spec,incumbent);
             bot.record.skills.stage(spec,dimension,required,owner);
-            report("Live candidate ready. Inspect with show "+name+" or use run "+name+" for a real job.");
+            if(review)report("Field experiment staged. Ask to run "+name+" for a preview and one-run approval.");
+            else report("Live candidate ready. Inspect with show "+name+" or use run "+name+" for a real job.");
             return;
         }
         candidate=spec.deepCopy();

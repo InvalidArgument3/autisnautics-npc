@@ -4,6 +4,8 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
 import dev.autisnautics.npc.ai.Formation;
 import dev.autisnautics.npc.ai.Order;
+import dev.autisnautics.npc.llm.WorkGoal;
+import dev.autisnautics.npc.llm.Reminders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -47,6 +49,17 @@ public final class BotRecord {
     public boolean autoWaystones;
     public final dev.autisnautics.npc.llm.SkillBook skills=new dev.autisnautics.npc.llm.SkillBook();
     public boolean personal;
+    public final dev.autisnautics.npc.llm.Assignment assignment=new dev.autisnautics.npc.llm.Assignment();
+    public final dev.autisnautics.npc.llm.Landmarks places=new dev.autisnautics.npc.llm.Landmarks();
+    public final dev.autisnautics.npc.llm.Projects projects=new dev.autisnautics.npc.llm.Projects();
+    public int reviewAbove=64;
+    public final java.util.Set<String> reviewActions=new java.util.TreeSet<>();
+    public WorkGoal work=new WorkGoal();
+    public final dev.autisnautics.npc.llm.WorkJournal journal=new dev.autisnautics.npc.llm.WorkJournal();
+    public WorkGoal chatWork=new WorkGoal();
+    public WorkGoal currentWork(){return chatWork.active()?chatWork:work;}
+    public final dev.autisnautics.npc.llm.MachineWatches watches=new dev.autisnautics.npc.llm.MachineWatches();
+    public final Reminders reminders=new Reminders();
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
     /** Never put to sleep (tests and admin-spawned bots). */
     public boolean alwaysActive;
@@ -106,7 +119,10 @@ public final class BotRecord {
         t.putBoolean("autoWaystones", autoWaystones);
         t.put("routes", routes.save());
         t.put("supplies", supplies.save());
+        t.put("assignment",assignment.save());
         t.put("order", order.save());
+        t.put("watches",watches.save());
+        t.put("reminders",reminders.save());
         t.putString("dim", dimension.location().toString());
         t.putLong("pos", lastPos.asLong());
         if (formation != null) {
@@ -119,6 +135,19 @@ public final class BotRecord {
         var memory=new CompoundTag();
         skills.save().forEach(memory::putString);
         t.put("skills",memory);
+        var memoryLog=new CompoundTag();
+        journal.save().forEach((key,lines)->{
+            var list=new net.minecraft.nbt.ListTag();
+            lines.forEach(line->list.add(net.minecraft.nbt.StringTag.valueOf(line)));
+            memoryLog.put(key,list);
+        });
+        t.put("journal",memoryLog);
+        t.put("chatWork",chatWork.save());
+        t.putInt("reviewAbove",reviewAbove);
+        t.putString("reviewActions",String.join(",",reviewActions));
+        t.put("places",places.save());
+        t.put("projects",projects.save());
+        t.put("workGoal",work.save());
         if(personal) t.putBoolean("personal",true);
         if (llmMode) t.putBoolean("llmMode", true);
         if (alwaysActive) t.putBoolean("alwaysActive", true);
@@ -145,6 +174,7 @@ public final class BotRecord {
         r.routes.load(t);
         r.supplies.load(t.getList("supplies", net.minecraft.nbt.Tag.TAG_COMPOUND));
         r.order = Order.load(t.getCompound("order"));
+        r.assignment.load(t.getCompound("assignment"),r.order);
         ResourceLocation dim = ResourceLocation.tryParse(t.getString("dim"));
         if (dim != null) r.dimension = ResourceKey.create(Registries.DIMENSION, dim);
         r.lastPos = BlockPos.of(t.getLong("pos"));
@@ -161,6 +191,20 @@ public final class BotRecord {
         var memory=t.getCompound("skills");
         for(String key:memory.getAllKeys()) r.skills.load(key,memory.getString(key));
         r.personal=t.getBoolean("personal");
+        r.watches.load(t.getList("watches",10),r.order);
+        r.reminders.load(t.getList("reminders",10));
+        var memoryLog=t.getCompound("journal");
+        var history=new java.util.HashMap<String,java.util.List<String>>();
+        for(String key:memoryLog.getAllKeys())
+            history.put(key,memoryLog.getList(key,8).stream().map(net.minecraft.nbt.Tag::getAsString).toList());
+        r.journal.load(history);
+        r.chatWork.load(t.getCompound("chatWork"));
+        if(t.contains("reviewAbove"))r.reviewAbove=t.getInt("reviewAbove");
+        for(String name:t.getString("reviewActions").split(","))
+            if(dev.autisnautics.npc.llm.OrderReview.OPTIONS.contains(name))r.reviewActions.add(name);
+        r.places.load(t.getCompound("places"));
+        r.projects.load(t.getCompound("projects"));
+        r.work.load(t.getCompound("workGoal"));
         r.llmMode = t.getBoolean("llmMode");
         r.alwaysActive = t.getBoolean("alwaysActive");
         r.pendingRespawn = t.getBoolean("pendingRespawn");

@@ -14,7 +14,8 @@ import net.minecraft.world.phys.Vec3;
 public final class HarnessClimb {
     private static Constructor<?> create;
     private static Method wearing, session, on, toggle, paused, report, count, update, origin, reach, feet;
-    private static Supplier<?> speed, climbingCost;
+    private static Supplier<?> speed;
+    private static Object climbingCost, climbEnabled;
     private Object legs;
     private Vec3 goal;
     private int remaining;
@@ -37,8 +38,10 @@ public final class HarnessClimb {
         update = solver.getMethod("update", Level.class, Entity.class, Vec3.class, Vec3.class, int.class, double.class);
         origin = solver.getMethod("origin", Entity.class, Vec3.class);
         feet = solver.getMethod("feet");
-        climbingCost = (Supplier<?>)Class.forName(root + "config.HarnessConfig").getField("COST_CLIMBING").get(null);
-        speed = (Supplier<?>)Class.forName(root + "config.HarnessConfig").getField("CLIMB_SPEED").get(null);
+        var config = Class.forName(root + "config.HarnessConfig");
+        climbingCost = HarnessFuel.costField(config, "CLIMBING_COST", "COST_CLIMBING");
+        try { climbEnabled = HarnessFuel.flagField(config, "CLIMB_ENABLED"); } catch (NoSuchFieldException ignored) {}
+        speed = (Supplier<?>)config.getField("CLIMB_SPEED").get(null);
         create = solver.getConstructor();
     }
 
@@ -48,7 +51,7 @@ public final class HarnessClimb {
 
     public static boolean available(BotPlayer bot) {
         return equipped(bot) && create!=null && Compat.attempt("Harness climb fuel",false,
-                () -> HarnessFuel.prepare(bot,(int)climbingCost.get(),false));
+                () -> HarnessFuel.allowed(bot,climbEnabled) && HarnessFuel.prepare(bot,HarnessFuel.cost(bot,climbingCost),false));
     }
 
     public static boolean engaged(BotPlayer bot) {
@@ -63,13 +66,13 @@ public final class HarnessClimb {
     public boolean reserveTrip(BotPlayer bot, double height) {
         return Compat.attempt("Cliff fuel",false,() -> {
             int ticks=travelTicks(height);
-            return ticks<240 && HarnessFuel.prepare(bot,(2*ticks+140)*(int)climbingCost.get()+100,true);
+            return ticks<240 && HarnessFuel.prepare(bot,(2*ticks+140)*HarnessFuel.cost(bot,climbingCost)+100,true);
         });
     }
 
     public boolean returnFunded(BotPlayer bot,double height) {
         return Compat.attempt("Cliff fuel",false,() ->
-            HarnessFuel.prepare(bot,(travelTicks(height)+40)*(int)climbingCost.get()+80,true));
+            HarnessFuel.prepare(bot,(travelTicks(height)+40)*HarnessFuel.cost(bot,climbingCost)+80,true));
     }
 
     public void lowerTo(Vec3 home) {
@@ -97,10 +100,10 @@ public final class HarnessClimb {
     public boolean start(BotPlayer bot, Vec3 landing) {
         if (create == null || Math.abs(landing.y-bot.getY())<=1 || Math.abs(landing.y-bot.getY())>24) return false;
         boolean ok = Compat.attempt("Harness climbing", false, () -> {
-            if (!(boolean)wearing.invoke(null, bot) || (boolean)on.invoke(null, session.invoke(null, bot))) return false;
+            if (!(boolean)wearing.invoke(null, bot) || !HarnessFuel.allowed(bot, climbEnabled) || (boolean)on.invoke(null, session.invoke(null, bot))) return false;
             // Budget for the whole traverse before leaving solid ground.
             int ticks = travelTicks(Math.abs(landing.y-bot.getY()));
-            if (ticks>240 || !HarnessFuel.prepare(bot,(int)climbingCost.get()*ticks,true)) return false;
+            if (ticks>240 || !HarnessFuel.prepare(bot,HarnessFuel.cost(bot,climbingCost)*ticks,true)) return false;
             legs = create.newInstance();
             goal = landing;
             descending = landing.y < bot.getY();
@@ -118,7 +121,7 @@ public final class HarnessClimb {
             if (--remaining <= 0 || !(boolean)on.invoke(null, current) || (boolean)paused.invoke(null, bot)
                     || !(boolean)wearing.invoke(null, bot) || bot.position().distanceTo(goal) < 0.35) return false;
             int n = (int)count.invoke(null, current);
-            if (n < 1 || !HarnessFuel.prepare(bot, (int)climbingCost.get(), true)) return false;
+            if (n < 1 || !HarnessFuel.prepare(bot, HarnessFuel.cost(bot, climbingCost), true)) return false;
             Vec3 delta = goal.subtract(bot.position());
             // Clear the lip before moving across it. A diagonal step just below
             // the top collides with the wall and loses its horizontal component.

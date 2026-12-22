@@ -10,7 +10,7 @@ public final class Program {
     public static final String GUIDE = """
         Advanced plan language: up to 96 expanded instructions, depth 6. Each step has action.
         set/add {var,value} use integers; sense {var,source} reads stock with item, health, threats,
-        harness, fuel, recipe with item, or slots,fluid,rpm,block with dx,dy,dz (block also needs block ID).
+        harness, fuel, recipe with item, or slots,fluid,energy,rpm,contents,block with dx,dy,dz (contents needs item, block needs block ID).
         if {var,op,value,then,else} uses eq,ne,gt,ge,lt,le and step arrays; else optional.
         repeat {times,steps} 1-8. call {name} invokes a steps array in top-level functions.
         parallel {lanes} runs 2-4 step arrays with overlapping wait {ticks} (1-200) and serialized orders.
@@ -175,8 +175,35 @@ public final class Program {
     }
     public boolean finished(int now) { return done() && main.wake<=now; }
 
+    /** Broader field experiments require an owner review of the exact body before each run. */
+    static boolean needsReview(JsonObject spec,JsonObject incumbent){
+        try {validateLive(spec,incumbent);return false;}
+        catch(IllegalArgumentException needsReview){
+            var target=spec.getAsJsonObject("goal");
+            if(incumbent!=null && !target.equals(incumbent.getAsJsonObject("plan").get("goal")))
+                throw new IllegalArgumentException("Changed goal");
+            if(target.has("source"))FieldGoal.validate(target);
+            int limit=integer(target,"count",1,2304);
+            var checked=new Program(spec,Map.of(),step->{
+                var action=step.get("action").getAsString();
+                if(step.has("x") || step.has("y") || step.has("z"))throw new IllegalArgumentException("Relative positions only");
+                switch(action){
+                    case "sense","goto","equip","place","use" -> {}
+                    case "craft","gather","fish","withdraw","deposit","me_craft","empty_bucket","fill_bucket" -> {
+                        boolean product=!target.has("source") && (target.get("item").equals(step.get("item")) || target.get("item").equals(step.get("block")));
+                        integer(step,"count",1,product?limit:2304);
+                    }
+                    default -> throw new IllegalArgumentException("Unsupported live experiment action "+action);
+                }
+            });
+            if(checked.stores())throw new IllegalArgumentException("No persistent writes");
+            return true;
+        }
+    }
+
     static void validateLive(JsonObject spec,JsonObject incumbent) {
         var goal=spec.getAsJsonObject("goal");
+        if(goal.has("source"))throw new IllegalArgumentException("Review field goals");
         var allowed=new HashSet<String>();
         if(incumbent!=null)
             new Program(incumbent.getAsJsonObject("plan"),Map.of(),step->allowed.add(step.get("action").getAsString()));
@@ -184,6 +211,7 @@ public final class Program {
             throw new IllegalArgumentException("Changed goal");
         var checked=new Program(spec,Map.of(),step->{
             String action=step.get("action").getAsString();
+            if(action.equals("sense")) return; // Read-only sensors are checked by Primitives at compile time.
             if(!Set.of("craft","gather").contains(action) || (incumbent!=null && !allowed.contains(action))
                 || !goal.get("item").equals(step.get(action.equals("craft")?"item":"block"))
                 || step.has("x") || step.has("y") || step.has("z"))

@@ -6,6 +6,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import static dev.autisnautics.npc.llm.Tactics.Style.*;
 
 class TacticsTest {
+    @Test void ownerChoiceSurvivesReloadAndNeedsEvidence() {
+        var t=new Tactics();
+        assertFalse(t.request(BALANCED));
+        assertTrue(t.request(CAUTIOUS));
+        t=Tactics.load(t.save());
+        assertEquals(BALANCED,t.active());
+        t.record(true,40);
+        assertFalse(t.record(true,40));
+        assertEquals(CAUTIOUS,t.active());
+        assertFalse(t.request(QUICK));
+        t.record(false,5);
+        assertEquals(BALANCED,t.active());
+    }
+
     @Test void twoRealWinsRequiredAndRegressionFallsBack() {
         var t=new Tactics();
         assertFalse(t.record(true,40));

@@ -33,7 +33,7 @@ public final class AnthropicClient implements LlmClient {
 
     private final HttpClient http;
     private final ExecutorService io;
-    private final String url, model, key;
+    private final String url, model, key, routine;
     private final boolean chat;
     private final LlmBudget budget;
     private final Duration timeout;
@@ -46,6 +46,11 @@ public final class AnthropicClient implements LlmClient {
     }
 
     AnthropicClient(String url, String model, String key, LlmBudget budget, Duration timeout) {
+        this(url,model,key,budget,timeout,"");
+    }
+
+    AnthropicClient(String url,String model,String key,LlmBudget budget,Duration timeout,String routine){
+        this.routine=routine.strip();
         this.url = url;
         chat=URI.create(url).getPath().endsWith("/chat/completions");
         this.model = model;
@@ -60,6 +65,12 @@ public final class AnthropicClient implements LlmClient {
         });
     }
 
+    String select(Request request){
+        if(!routine.isEmpty() && !request.development() && request.workers().isEmpty()
+                && request.orderText().startsWith("WORK LOOP | routine | "))return routine;
+        return model;
+    }
+
     @Override
     public CompletableFuture<JsonObject> ask(Request request) {
         if (off) return failed("llm is off");
@@ -68,7 +79,8 @@ public final class AnthropicClient implements LlmClient {
             inFlight.remove(request.botId());
             return failed("llm budget used up");
         }
-        var payload=chat?request.toChatJson(model):request.toApiJson(model);
+        var selected=select(request);
+        var payload=chat?request.toChatJson(selected):request.toApiJson(selected);
         if(Providers.OPENAI.endpoint.equals(url)){
             payload.remove("temperature");
             payload.remove("max_tokens");

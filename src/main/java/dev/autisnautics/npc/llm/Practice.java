@@ -28,6 +28,8 @@ public final class Practice {
     private int generation;
     private long route;
     private double distance;
+    private String lastTrip="No completed route observed.";
+    public String navigation() { return lastTrip+" Comparison "+book().tactics("navigation"); }
 
     public Practice(BotPlayer bot) { this.bot=bot; }
     private SkillBook book() { return bot.record.skills; }
@@ -180,8 +182,10 @@ public final class Practice {
     }
     public void cancelRoute() { travelTicks=0; travelDamage=0; }
     public void endRoute(boolean success) {
-        if(enabled && travelTicks>0 && distance>1 && enemy==null)
+        if(enabled && travelTicks>0 && distance>1 && enemy==null) {
+            lastTrip="Last route "+travel()+" success="+success+" ticks="+travelTicks+" distance="+Math.round(distance)+" damage="+travelDamage;
             record("NAVIGATION",success,travelTicks/distance,travelDamage);
+        }
         cancelRoute();
     }
     public void training(boolean won,int ticks) {

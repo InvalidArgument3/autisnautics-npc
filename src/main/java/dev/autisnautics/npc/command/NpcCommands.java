@@ -896,7 +896,7 @@ public final class NpcCommands {
             boolean op = c.getSource().hasPermission(2);
             ServerPlayer p = c.getSource().getPlayer();
             if (!op && (p == null || !receiver.owner.equals(giver.owner)))
-                throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.msg.not_yours", receiver.name, p == null ? "" : p.getName().getString())).create();
+                throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.msg.not_yours", receiver.name, receiver.ownerName)).create();
             to = receiver.id;
         } else {
             throw new SimpleCommandExceptionType(Component.translatable("autisnautics_npc.cmd.no_receiver", toName)).create();
@@ -931,7 +931,7 @@ public final class NpcCommands {
             case DOWN -> throw new SimpleCommandExceptionType(
                 Component.translatable("autisnautics_npc.msg.llm_down")).create();
             case NOT_YOURS -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.not_yours", r.name, player.getName().getString())).create();
+                Component.translatable("autisnautics_npc.msg.not_yours", r.name, r.ownerName)).create();
         };
     }
 

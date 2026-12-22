@@ -187,7 +187,8 @@ public final class BotManager {
 
     /** Remove a bot for good. Its inventory drops where it stands. */
     public void dismiss(BotRecord r) {
-        recentChat.remove(r.id);
+        r.assignment.lost(r);
+        r.currentWork().pause(r);
         BotPlayer bot = r.entity;
         Teams.Parties parties = Teams.parties();
         if (bot != null && parties != null && parties.describe(r) != null) parties.leave(bot);
@@ -252,7 +253,9 @@ public final class BotManager {
         }
 
         CompoundTag out = new CompoundTag();
-        out.put("Record", r.save());
+        var packed=r.save();
+        packed.remove("journal");
+        out.put("Record", packed);
         out.put("Player", playerTag);
         out.putUUID("Owner", r.owner);
         out.putString("OwnerName", r.ownerName);
@@ -425,15 +428,16 @@ public final class BotManager {
 
     /** Finished llm questions drained each tick and applied there (L3). */
     public final List<LlmService.Result> llmResults = new ArrayList<>();
-    /** The last few things each bot's owner said to it, for the next llm request. Memory only. */
     public void resetConversation(BotRecord bot){
-        recentChat.remove(bot.id);
+        bot.currentWork().pause(bot);
+        bot.journal.clear();
         if(bot.entity!=null){
+            if(bot.watches.active())bot.watches.stop(bot.entity);
             bot.entity.brain.behavior.stop();
             bot.entity.brain.practice.reset();
         }
     }
-    private final java.util.Map<UUID, java.util.Deque<String>> recentChat = new java.util.HashMap<>();
+
 
     /** What became of an owner's words to a bot in llm mode. */
     public enum AskResult { ASKED, MODE_OFF, DOWN, NOT_YOURS }
@@ -445,13 +449,61 @@ public final class BotManager {
     public AskResult ask(BotPlayer bot, ServerPlayer asker, String text) {
         if (!bot.record.llmMode) return AskResult.MODE_OFF;
         if (!bot.record.owner.equals(asker.getUUID())) return AskResult.NOT_YOURS;
+        var r=bot.record;
+        if(bot.brain.behavior.review.command(bot,text))return AskResult.ASKED;
+        String place=r.places.command(bot,text);
+        if(place!=null){tell(r,Component.literal(place));return AskResult.ASKED;}
+        String project=r.projects.command(bot,text);
+        if(project!=null){tell(r,Component.literal(project));return AskResult.ASKED;}
+        if(text.strip().equalsIgnoreCase("materials")){
+            tell(r,Component.literal(r.currentWork().materials(bot)));return AskResult.ASKED;
+        }
+        String watch=r.watches.command(bot,text);
+        if(watch!=null){tell(r,Component.literal(watch));return AskResult.ASKED;}
+        String memory=r.journal.command(text);
+        if(memory!=null){tell(r,Component.literal(memory));return AskResult.ASKED;}
+        if(r.reminders.command(bot,text) || r.currentWork().queue(bot,text)) return AskResult.ASKED;
+        String key=text.strip().toLowerCase(java.util.Locale.ROOT);
+        if(key.matches("approve skill [a-z0-9_]{1,40}")){
+            tell(r,Component.literal(bot.brain.behavior.command(asker,"approve "+key.substring(14))));
+            return AskResult.ASKED;
+        }
+        if(r.assignment.busy())r.assignment.cancel(bot);
+        if(key.matches("stop[.!]?")){
+            if(r.watches.active())r.watches.stop(bot);
+            r.currentWork().pause(r);
+            bot.brain.behavior.cancel();
+            bot.brain.accept(Order.stay(bot.blockPosition()));
+            tell(r,Component.literal("Stopped."));return AskResult.ASKED;
+        }
+        if(r.chatWork.active() && (key.equals("status") || key.equals("task status") || key.equals("goal status"))){
+            tell(r,Component.literal(r.chatWork.status())); return AskResult.ASKED;
+        }
+        if(r.chatWork.active() && key.startsWith("goal steer ")) {
+            r.chatWork.command(bot,text);return AskResult.ASKED;
+        }
+        if(key.equals("resume task") || key.equals("task resume")){
+            if(!r.work.active())r.chatWork.command(bot,"goal resume");
+            else tell(r,Component.literal("Pause the active goal first."));
+            return AskResult.ASKED;
+        }
+        if(r.currentWork().steer(bot,text))return AskResult.ASKED;
+        r.chatWork.pause(r);
+        if(r.work.command(bot,text)) return AskResult.ASKED;
+        bot.record.currentWork().pause(bot.record);
         if (!bot.record.personal && (!NpcConfig.SERVER_FOR_HIRES.get() || !LlmService.active())) {
             bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
             return AskResult.DOWN;
         }
-        java.util.Deque<String> recent = recentChat.computeIfAbsent(bot.record.id, id -> new java.util.ArrayDeque<>());
-        recent.addLast(text);
-        while (recent.size() > 6) recent.pollFirst();
+        submit(bot,asker,"",r.journal.owner(text));
+        return AskResult.ASKED;
+    }
+
+    public Request workRequest(BotPlayer bot,ServerPlayer player,String context,String task){
+        return submit(bot,player,context+" | ",List.of(task));
+    }
+
+    private Request submit(BotPlayer bot,ServerPlayer asker,String context,List<String> messages){
         java.util.Map<String, Integer> inventory = new java.util.LinkedHashMap<>();
         for (int i = 0; i < bot.getInventory().getContainerSize(); i++) {
             var stack = bot.getInventory().getItem(i);
@@ -470,11 +522,11 @@ public final class BotManager {
                     }
                 }
         Request request = new Request(bot.record.id, asker.getUUID(), bot.record.name,
-            bot.record.order.describe().getString()+" | "+bot.record.skills.context(), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
-            inventory, List.copyOf(nearby), List.copyOf(recent), List.of(), null);
+            context+bot.record.order.describe().getString()+(context.isEmpty()?" | Helpers "+dev.autisnautics.npc.llm.Assignment.roster(bot):"")+" | "+bot.record.skills.context()+" | "+bot.brain.behavior.learningContext()+bot.record.journal.context(messages.getLast())+" | "+bot.record.watches.summary()+bot.record.places.context(bot,messages.getLast()), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
+            inventory, List.copyOf(nearby), messages, List.of(), null);
         bot.brain.behavior.sent(request);
-        LlmService.ask(request,bot.record.personal?personal:LlmService.directorClient());
-        return AskResult.ASKED;
+        LlmService.ask(request,bot.record.personal?personal:NpcConfig.SERVER_FOR_HIRES.get()?LlmService.directorClient():null);
+        return request;
     }
 
     /** Capture the exact selection. Only one provider request is made for the whole team. */
@@ -570,7 +622,11 @@ public final class BotManager {
         BotPlayer bot = r.entity;
         var behavior=bot.brain.behavior;
         if(!behavior.receive(result.request())) return;
+        if(r.currentWork().receive(bot,onlineOwner(r),result)) return;
         if (result.error() != null || result.answer() == null) {
+            Throwable err = result.error();
+            Throwable cause = err instanceof java.util.concurrent.CompletionException && err.getCause() != null ? err.getCause() : err;
+            LOG.warn("[autisnautics_npc] {} llm request failed: {}", r.name, cause == null ? "null answer" : cause.toString());
             if(behavior.revising()) { behavior.rejected("No revision available."); return; }
             bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
             return;
@@ -585,8 +641,31 @@ public final class BotManager {
             return;
         }
         if(!behavior.revising() && action!=null && action.isJsonPrimitive()){
+            if("maintain".equals(action.getAsString())){
+                r.watches.propose(bot,result.answer());return;
+            }
+            if("inspect".equals(action.getAsString())){
+                String value=behavior.inspect(result.answer());
+                r.journal.event(value);
+                tell(r,Component.literal(value));return;
+            }
+            if("objective".equals(action.getAsString())){
+                r.chatWork=new dev.autisnautics.npc.llm.WorkGoal();
+                r.chatWork.startChat(bot,asker,result.request().recentMessages().getLast(),result.answer());
+                return;
+            }
+            if("remind".equals(action.getAsString())){
+                try {
+                    r.reminders.add(bot,dev.autisnautics.npc.llm.Wake.parse(bot,result.answer().getAsJsonObject("wake")),
+                        result.answer().get("text").getAsString());
+                } catch(RuntimeException invalid){tell(r,Component.literal("Please specify a valid reminder time or event."));}
+                return;
+            }
+            String response=behavior.learningAction(asker,result.answer(),result.request().recentMessages().getLast());
+            if(response!=null) { tell(r,Component.literal(response)); return; }
             if("say".equals(action.getAsString())){
                 var read=OrderReader.read(result.answer(),bot,asker);
+                if(read.error()==null)r.journal.event("Reply: "+read.order().blocks);
                 tell(r,Component.literal(read.error()!=null?read.error():read.order().blocks));
                 return;
             }
@@ -605,8 +684,10 @@ public final class BotManager {
             bot.brain.say(Component.literal(read.error()));
             return;
         }
-        bot.brain.say(read.order().describe());
-        bot.brain.accept(read.order());
+        behavior.review.dispatch(bot,read.order(),()->{
+            bot.brain.say(read.order().describe());
+            bot.brain.accept(read.order());
+        });
     }
 
     public void tick() {
@@ -637,6 +718,7 @@ public final class BotManager {
             }
             if (bot != null) {
                 if (bot.isDeadOrDying()) {
+                    r.assignment.lost(r);
                     areas.release(r);
                     if (!bot.isRemoved() && !bot.serverLevel().isPositionEntityTicking(bot.blockPosition())) {
                         bot.tickDeadAnimation();
@@ -664,6 +746,12 @@ public final class BotManager {
                 }
                 r.dimension = bot.level().dimension();
                 r.lastPos = bot.blockPosition();
+                if(slow){
+                    var owner=onlineOwner(r);
+                    if(owner!=null){r.reminders.tick(bot);if(r.llmMode)r.watches.tick(bot);}
+                    r.assignment.tick(bot);
+                    r.currentWork().tick(bot,owner);
+                }
                 boolean active = registry.director.awake(r) || hasWork(r) || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
                 int dormancy = NpcConfig.IDLE_DORMANCY_TICKS.get();
                 if (active || !shouldSleep(r, bot)) r.idleTicks = 0;
@@ -724,6 +812,7 @@ public final class BotManager {
     }
 
     private boolean hasWork(BotRecord r) {
+        if(r.reminders.pending() || ((r.watches.active() || r.currentWork().active()) && r.llmMode)) return true;
         if (r.entity!=null && !r.entity.brain.behavior.idle()) return true;
         if (r.team != null && !r.team.finished()) return true;
         if(!r.trainingPlan.isEmpty() && dev.autisnautics.npc.compat.Cobble.ready()) return true;
@@ -740,6 +829,8 @@ public final class BotManager {
      * currently dormant/unloaded so execution begins as soon as its chunk is ready.
      */
     public void issueOrder(BotRecord r, Order order) {
+        if(r.entity!=null)r.assignment.cancel(r.entity);
+        r.currentWork().pause(r);
         r.trainingPlan=""; r.trainingHome=null; r.trainingMember=null;
         r.idleTicks = 0;
         if (r.entity != null && r.entity.isAlive()) {

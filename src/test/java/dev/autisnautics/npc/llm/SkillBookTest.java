@@ -122,6 +122,7 @@ class SkillBookTest {
             """));
         assertThrows(IllegalArgumentException.class,()->Program.validateLive(spec,null));
         spec.getAsJsonArray("steps").remove(1);
+        spec.getAsJsonArray("steps").add(com.google.gson.JsonParser.parseString("{'action':'sense','source':'recipe','item':'minecraft:crafting_table','var':'ready'}"));
         Program.validateLive(spec,null);
         spec.getAsJsonArray("steps").get(0).getAsJsonObject().addProperty("count",2);
         assertThrows(IllegalArgumentException.class,()->Program.validateLive(spec,null));

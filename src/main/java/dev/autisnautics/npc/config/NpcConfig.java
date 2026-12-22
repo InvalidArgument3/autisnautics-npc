@@ -41,7 +41,7 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue CRAFT_MAX_PLAN_MILLIS;
     public static final ModConfigSpec.BooleanValue LLM_ENABLED, SERVER_FOR_HIRES;
     public static final ModConfigSpec.ConfigValue<String> LLM_URL;
-    public static final ModConfigSpec.ConfigValue<String> LLM_MODEL;
+    public static final ModConfigSpec.ConfigValue<String> LLM_MODEL, LLM_ROUTINE_MODEL;
     public static final ModConfigSpec.IntValue LLM_MAX_TOKENS_PER_DAY;
     public static final ModConfigSpec.IntValue LLM_MAX_REQUESTS_PER_MINUTE;
     public static final ModConfigSpec.IntValue LLM_PER_PLAYER_PER_MINUTE;
@@ -123,6 +123,8 @@ public final class NpcConfig {
             .define("enabled", false);
         LLM_URL = b.comment("Messages API or chat completions endpoint. For keyless local inference use http://127.0.0.1:PORT/v1/chat/completions.").define("url", "https://api.anthropic.com/v1/messages");
         LLM_MODEL = b.comment("Model to ask.").define("model", "claude-haiku-5-5");
+        LLM_ROUTINE_MODEL=b.comment("Optional second model on the same endpoint for routine steps after a plan is established. Empty uses model.")
+            .define("routineModel","");
         LLM_MAX_TOKENS_PER_DAY = b.comment("Token budget per day for llm requests.").defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
         LLM_MAX_REQUESTS_PER_MINUTE = b.comment("llm requests per minute, all players together.").defineInRange("maxRequestsPerMinute", 20, 0, 10000);
         LLM_PER_PLAYER_PER_MINUTE = b.comment("llm requests per minute, per player.").defineInRange("perPlayerPerMinute", 4, 0, 10000);

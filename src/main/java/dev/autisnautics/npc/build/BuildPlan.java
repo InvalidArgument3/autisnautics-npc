@@ -83,7 +83,7 @@ public final class BuildPlan extends ArrayList<BuildPlan.Cell> {
       return plan;
    }
 
-   static BuildPlan targets(Map<BlockPos,BlockState> targets) {
+   public static BuildPlan targets(Map<BlockPos,BlockState> targets) {
       BuildPlan result=new BuildPlan();
       targets.forEach((p,state)->result.add(new Cell(p,state)));
       result.sort(Comparator.comparingInt((Cell c)->holdsItself(c.state())?0:1)

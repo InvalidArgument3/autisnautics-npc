@@ -1000,6 +1000,7 @@ public final class Crafter {
                 }
             }
             int amount=fanWork.tick(bot,nav);
+            if(amount>0 && fanWork.usesHandler() && c.item().equals(o.blocks))o.machineOutput+=amount;
             if(amount==0) return false;
             fanWork=null;
             if(amount==-1) {
@@ -1018,6 +1019,7 @@ public final class Crafter {
             if (--wait > 0) return false;
             wait = 4;
             int amount = processing.collect(bot);
+            if(amount>0 && c.item().equals(o.blocks))o.machineOutput+=amount;
             if (amount < 0) conclude(Component.literal("Check the " + processing.station().item + ". I couldn't collect my output."));
             else if (amount > 0) {
                 if (combined) {

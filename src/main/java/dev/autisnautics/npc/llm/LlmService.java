@@ -67,7 +67,8 @@ public final class LlmService {
         }
         LlmBudget budget = new LlmBudget(NpcConfig.LLM_MAX_TOKENS_PER_DAY.get(),
             NpcConfig.LLM_MAX_REQUESTS_PER_MINUTE.get(), NpcConfig.LLM_PER_PLAYER_PER_MINUTE.get());
-        client = new AnthropicClient(NpcConfig.LLM_URL.get(), NpcConfig.LLM_MODEL.get(), key, budget);
+        client = new AnthropicClient(url, NpcConfig.LLM_MODEL.get(), key, budget,
+            java.time.Duration.ofSeconds(url.endsWith("/chat/completions")?90:15),NpcConfig.LLM_ROUTINE_MODEL.get());
         LOG.info("[autisnautics_npc] llm on (model {})", NpcConfig.LLM_MODEL.get());
         return true;
     }

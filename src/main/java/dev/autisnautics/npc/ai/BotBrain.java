@@ -96,7 +96,7 @@ public final class BotBrain {
     private Order batch, standing;
 
     public boolean availableForTeam() {
-        return team == null && behavior.idle() && rec().order.standing() == rec().order && !stuckPending;
+        return team == null && !rec().currentWork().active() && behavior.idle() && rec().order.standing() == rec().order && !stuckPending;
     }
 
     public void joinTeam(TeamGoal goal, int index) {
@@ -190,6 +190,7 @@ public final class BotBrain {
 
     /** Give the bot a new order. Commands, the staff and (later) LLM mode all come through here. */
     public void accept(Order order) {
+        rec().watches.changing(order);
         behavior.changed(order);
         if (team != null && order != standing && !inBatch(order)) {
             team.release(slot, batchProgress());

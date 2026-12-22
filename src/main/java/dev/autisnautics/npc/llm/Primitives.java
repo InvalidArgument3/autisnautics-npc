@@ -39,7 +39,7 @@ final class Primitives {
         if(!Protection.canUse(bot,p) || Protection.protectedTerrain(bot,p))
             throw new IllegalArgumentException("Protected target");
     }
-    private static int rpm(Object entity) {
+    static int rpm(Object entity) {
         if(entity==null || !entity.getClass().getName().startsWith("com.simibubi.create.")) return 0;
         try { return Math.round(((Number)entity.getClass().getMethod("getSpeed").invoke(entity)).floatValue()); }
         catch(ReflectiveOperationException | ClassCastException ignored) { return 0; }
@@ -57,16 +57,115 @@ final class Primitives {
         result.addProperty("fluid",fluid==null || fluid.getTanks()==0?0:fluid.getFluidInTank(0).getAmount());
         return result;
     }
+    JsonObject machine(BlockPos p){
+        if(!bot.blockPosition().closerThan(p,129) || !bot.level().hasChunkAt(p) || !bot.level().isInWorldBounds(p))
+            throw new IllegalArgumentException("Outside loaded range");
+        var result=inspect(p);
+        var level=bot.level();
+        var energy=level.getCapability(Capabilities.EnergyStorage.BLOCK,p,Direction.UP);
+        if(energy!=null){
+            result.addProperty("energy",energy.getEnergyStored());
+            result.addProperty("capacity",energy.getMaxEnergyStored());
+        }
+        var inv=level.getCapability(Capabilities.ItemHandler.BLOCK,p,Direction.UP);
+        if(inv!=null){
+            var counts=new LinkedHashMap<String,Long>();
+            for(int i=0;i<Math.min(inv.getSlots(),128);i++){
+                var stack=inv.getStackInSlot(i);
+                if(!stack.isEmpty())counts.merge(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),(long)stack.getCount(),Long::sum);
+            }
+            result.add("contents",new Gson().toJsonTree(counts));
+            result.addProperty("partial",inv.getSlots()>128);
+        }
+        result.addProperty("at",p.toShortString());
+        return result;
+    }
+    public String observe(JsonObject s){
+        String source=s.get("source").getAsString();
+        String answer=switch(source){
+            case "machine" -> machine(position(s)).toString();
+            case "catalog" -> {
+                String term=s.get("text").getAsString().strip().toLowerCase(Locale.ROOT).replace(' ','_');
+                if(!term.matches("[a-z0-9_:/.-]{2,70}"))throw new IllegalArgumentException();
+                var results=new ArrayList<String>();
+                for(var key:BuiltInRegistries.ITEM.keySet()){
+                    if(key.toString().contains(term))results.add(key.toString());
+                    if(results.size()==24)break;
+                }
+                yield "Registered item IDs "+results;
+            }
+            case "tools" -> {
+                var tools=new ArrayList<String>();
+                tools.add("inspect recipe(item), machine(x,y,z), surroundings, catalog(text)");
+                tools.add("craft(item,count), gather(block,count,radius), goto(x,y,z), delegate(worker,item,count)");
+                tools.add("reviewed skill actions: fish(dx,dy,dz,count), equip(item), place/use(item,dx,dy,dz)");
+                if(net.neoforged.fml.ModList.get().isLoaded("ae2"))
+                    tools.add("AE2 reviewed skill me_craft/empty_bucket/fill_bucket(item,count,dx,dy,dz) at a suitable terminal");
+                if(net.neoforged.fml.ModList.get().isLoaded("create"))
+                    tools.add("Create: inspect machine(x,y,z) for rpm, inspect recipe(item) for supported processing stations");
+                if(s.has("x")){
+                    var target=machine(position(s));
+                    if(target.get("slots").getAsInt()>0)tools.add("deposit/withdraw(x,y,z,item,count) with "+target.get("slots")+" slots on top");
+                    if(target.has("energy"))tools.add("watch energy X Y Z minimum");
+                    if(target.get("fluid").getAsInt()>0)tools.add("watch fluid X Y Z minimum");
+                }
+                yield String.join(" | ",tools);
+            }
+            case "recipe" -> {
+                var key=BuiltInRegistries.ITEM.getKey(item(s.get("item").getAsString()));
+                yield dev.autisnautics.npc.bot.BotManager.get().crafting.describeOutput(bot.serverLevel().getServer(),key.toString());
+            }
+            case "surroundings" -> {
+                var found=new ArrayList<String>();
+                for(var pos:BlockPos.betweenClosed(anchor.offset(-4,-2,-4),anchor.offset(4,2,4))){
+                    if(found.size()>=16)break;
+                    if(!bot.level().hasChunkAt(pos))continue;
+                    var state=bot.level().getBlockState(pos);
+                    var id=BuiltInRegistries.BLOCK.getKey(state.getBlock());
+                    if(!state.hasBlockEntity() && !id.getPath().endsWith("_ore") && state.getFluidState().isEmpty())continue;
+                    try{access(pos);}catch(IllegalArgumentException denied){continue;}
+                    found.add(id+" at "+pos.toShortString());
+                }
+                yield bot.level().dimension().location()+" "+found+" hostiles="+readThreats();
+            }
+            default -> source+"="+read(s);
+        };
+        return answer.substring(0,Math.min(1500,answer.length()));
+    }
+    private int readThreats(){
+        return bot.level().getEntities(bot,bot.getBoundingBox().inflate(12),e->e instanceof Enemy && e.isAlive()).size();
+    }
+    int measure(JsonObject goal){
+        int value=read(goal);
+        return goal.get("source").getAsString().equals("rpm")?Math.absExact(value):value;
+    }
+    String fieldContext(JsonObject goal){
+        FieldGoal.validate(goal);
+        return "Current reading "+measure(goal)+" at "+machine(position(goal));
+    }
     int read(JsonObject s) {
         String source=s.get("source").getAsString();
         return switch(source) {
             case "stock" -> bot.getInventory().countItem(item(s.get("item").getAsString()));
             case "health" -> (int)bot.getHealth();
-            case "threats" -> bot.level().getEntities(bot,bot.getBoundingBox().inflate(12),e->e instanceof Enemy && e.isAlive()).size();
+            case "threats" -> readThreats();
             case "harness" -> HarnessClimb.equipped(bot)?1:0;
             case "fuel" -> bot.getInventory().countItem(Items.COAL)+bot.getInventory().countItem(Items.CHARCOAL);
             case "recipe" -> bot.serverLevel().getRecipeManager().byKey(ResourceLocation.parse(s.get("item").getAsString())).isPresent()?1:0;
             case "slots","rpm","fluid" -> inspect(position(s)).get(source).getAsInt();
+            case "energy" -> {
+                var reading=machine(position(s));
+                if(!reading.has("energy"))throw new IllegalArgumentException("No energy reading");
+                yield reading.get("energy").getAsInt();
+            }
+            case "contents" -> {
+                var id=BuiltInRegistries.ITEM.getKey(item(s.get("item").getAsString())).toString();
+                var reading=machine(position(s));
+                if(!reading.has("contents") || reading.get("partial").getAsBoolean())
+                    throw new IllegalArgumentException("Storage unavailable or partial");
+                var contents=reading.getAsJsonObject("contents");
+                yield contents.has(id)?Math.toIntExact(contents.get(id).getAsLong()):0;
+            }
             case "block" -> {
                 var p=position(s);
                 access(p);
