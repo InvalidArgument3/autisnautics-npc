@@ -1,5 +1,6 @@
 package dev.autisnautics.npc.bot;
 
+import com.mojang.authlib.GameProfile;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -41,9 +42,19 @@ public final class HiddenBots {
         List<ClientboundPlayerInfoUpdatePacket.Entry> out = new ArrayList<>(entries.size());
         for (ClientboundPlayerInfoUpdatePacket.Entry e : entries) {
             out.add(bots.contains(e.profileId())
-                ? new ClientboundPlayerInfoUpdatePacket.Entry(e.profileId(), e.profile(), false, e.latency(), e.gameMode(), e.displayName(), e.chatSession())
+                ? new ClientboundPlayerInfoUpdatePacket.Entry(e.profileId(), copy(e.profile()), false, e.latency(), e.gameMode(), e.displayName(), e.chatSession())
                 : e);
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * The network thread writes the packet later. A bot's live profile is edited when its skin changes (also just
+     * after it joins), and a list that changes mid-write garbles the packet and disconnects whoever receives it.
+     */
+    private static GameProfile copy(GameProfile live) {
+        GameProfile copy = new GameProfile(live.getId(), live.getName());
+        copy.getProperties().putAll(live.getProperties());
+        return copy;
     }
 }
