@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -73,10 +74,25 @@ public final class AnthropicClient implements LlmClient {
 
     @Override
     public CompletableFuture<JsonObject> ask(Request request) {
+        return submit(request.botId(), request.askerId(), request.toApiJson(model));
+    }
+
+    @Override
+    public CompletableFuture<String> order(UUID bot, UUID owner, String text) {
+        JsonObject body = new Request(bot, owner, "", "", 0, 0, 0, 0,
+            java.util.Map.of(), java.util.List.of(), java.util.List.of()).toApiJson(model);
+        body.addProperty("system", OrderParser.systemPrompt());
+        body.getAsJsonArray("messages").get(0).getAsJsonObject().addProperty("content", text);
+        body.getAsJsonArray("tools").get(0).getAsJsonObject().add("input_schema",
+            OrderParser.responseFormat().getAsJsonObject("json_schema").get("schema"));
+        return submit(bot, owner, body).thenApply(JsonObject::toString);
+    }
+
+    private CompletableFuture<JsonObject> submit(UUID bot, UUID owner, JsonObject payload) {
         if (off) return failed("llm is off");
-        if (!inFlight.add(request.botId())) return failed("already waiting for an answer for that bot");
-        if (!budget.tryAcquire(request.askerId())) {
-            inFlight.remove(request.botId());
+        if (!inFlight.add(bot)) return failed("already waiting for an answer for that bot");
+        if (!budget.tryAcquire(owner)) {
+            inFlight.remove(bot);
             return failed("llm budget used up");
         }
         var selected=select(request);
@@ -88,7 +104,7 @@ public final class AnthropicClient implements LlmClient {
         }
         String body=payload.toString();
         CompletableFuture<JsonObject> out = CompletableFuture.supplyAsync(() -> send(body, 0, body.length()), io);
-        out.whenComplete((answer, err) -> inFlight.remove(request.botId()));
+        out.whenComplete((answer, err) -> inFlight.remove(bot));
         return out;
     }
 
