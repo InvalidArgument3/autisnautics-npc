@@ -20,6 +20,8 @@ public final class Costs {
     public static final int MAX_JUMP = 4;
     public static final int MAX_FALL = 3;
     public static final int MAX_FALL_INTO_WATER = 16;
+    /** Drop a body that catches itself (harness climbing) may plan. Such a drop costs its length, not its damage. */
+    public static final int CAUGHT_FALL = 16;
 
     private Costs() {}
 

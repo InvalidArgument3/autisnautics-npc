@@ -5,6 +5,7 @@ import dev.autisnautics.npc.bot.BotPlayer;
 import dev.autisnautics.npc.compat.Protection;
 import dev.autisnautics.npc.compat.Ships;
 import dev.autisnautics.npc.config.NpcConfig;
+import dev.autisnautics.npc.path.Costs;
 import dev.autisnautics.npc.path.Goal;
 import dev.autisnautics.npc.path.Move;
 import dev.autisnautics.npc.path.Path;
@@ -609,6 +610,17 @@ public final class Navigator {
         int tx = p.x[idx], ty = p.y[idx], tz = p.z[idx];
         int px = p.x[idx - 1], py = p.y[idx - 1], pz = p.z[idx - 1];
         Move m = p.move(idx);
+        if (m == Move.FALL && py - ty > Costs.MAX_FALL && bot.onGround() && frame == null && hasHarness()) {
+            if (grapple.traverse(Vec3.atBottomCenterOf(new BlockPos(tx, ty, tz)))) {
+                path = null;
+                state = State.GRAPPLING;
+                return;
+            }
+            if (py - ty > PathService.unaidedFall(bot)) { // the harness gave out since the path was planned
+                fail();
+                return;
+            }
+        }
         ChunkPos curChunk = bot.chunkPosition();
         boolean crossesChunk = frame == null && ((tx >> 4) != curChunk.x || (tz >> 4) != curChunk.z);
         if (frame == null && (!bot.serverLevel().isLoaded(mpos.set(tx, ty, tz)) || (crossesChunk && bot.record.lookaheadBlocked))) {

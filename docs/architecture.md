@@ -174,7 +174,7 @@ Baritone is LGPL-3.0 and client-side; we wrote our own.
 
 - Doors and gates: opened by hand on the way and closed behind the bot; iron doors count as walls.
 - Parkour: sprint jumps over gaps, only where the landing and the flight path are clear.
-- Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. The bot digs or drops down to a target below it instead of bridging in the air.
+- Descents: falls up to 3 blocks (16 into water) are ordinary moves; further ones cost their damage, so stairs, digging down or a ladder win when there are any. With a usable harness (`HarnessClimb.canCatch`: worn, climbing enabled, fuel for the whole drop) and a goal below the bot, `maxFall` is `Costs.CAUGHT_FALL` (16), such a drop costs its length only, and the navigator takes any drop over 3 blocks in climb mode. The bot digs or drops down to a target below it instead of bridging in the air.
 
 - Water: the bot climbs out onto banks up to 2 above the surface, by jumping, digging a step or placing a block. It dives for what lies at the bottom, one breath at a time, and gives a block up after two dives without success.
 - Failed steps: a step that keeps failing (a jump once, most others twice) is left out of that bot's searches for 30 seconds, so it finds another way instead of repeating it.

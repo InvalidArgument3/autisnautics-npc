@@ -41,6 +41,48 @@ public final class IssueTests {
             new BlockHitResult(Vec3.atCenterOf(pos),Direction.UP,pos,false)));
     }
 
+    // #10: a worn, fuelled harness lets the pathfinder plan a deep drop, with climb mode catching the body.
+    // Without fuel there is no safe way off the ledge, so the NPC stays on it.
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_harness_drop",timeoutTicks=600)
+    public static void harnessDrop(GameTestHelper h) throws Exception { ledge(h,true); }
+
+    @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_dry_drop",timeoutTicks=600)
+    public static void emptyHarnessStaysOnLedge(GameTestHelper h) throws Exception { ledge(h,false); }
+
+    private static void ledge(GameTestHelper h,boolean fuel) throws Exception {
+        floor(h);
+        var harness=BuiltInRegistries.ITEM.get(ResourceLocation.parse("adventurers_harness:diamond_harness")).getDefaultInstance();
+        if(harness.isEmpty()) { h.succeed(); return; }
+        for(int x=2;x<=4;x++) for(int z=4;z<=6;z++) h.setBlock(x,8,z,Blocks.STONE);
+        var bot=NpcGameTests.spawn(h,3,9,5);
+        if(fuel) Class.forName("com.kompot.adventurersharness.harness.HarnessData")
+            .getMethod("setCharge",ItemStack.class,int.class,int.class).invoke(null,harness,5000,5000);
+        bot.getInventory().add(harness.copy());
+        h.assertTrue(!dev.autisnautics.npc.compat.Wearables.equip(bot,s->s.is(harness.getItem())).isEmpty(),"harness not worn");
+        bot.brain.accept(Order.stay(bot.blockPosition()));
+        BlockPos end=h.absolutePos(new BlockPos(14,1,5));
+        h.runAfterDelay(8,()->bot.brain.accept(Order.goTo(end)));
+        double top=bot.getY();
+        var caught=new boolean[1];
+        h.onEachTick(()->caught[0]|=dev.autisnautics.npc.compat.HarnessClimb.engaged(bot) && bot.getY()<top-3);
+        if(!fuel) {
+            h.runAfterDelay(300,()->{
+                h.assertTrue(bot.getY()>top-1,"left the ledge without fuel, fell "+(top-bot.getY()));
+                NpcGameTests.done(bot);
+                h.succeed();
+            });
+            return;
+        }
+        h.succeedWhen(()->{
+            h.assertTrue(bot.onGround() && bot.position().distanceTo(Vec3.atBottomCenterOf(end))<1.5,
+                "not down: fell "+(top-bot.getY())+", "+bot.position().distanceTo(Vec3.atBottomCenterOf(end))+" to go");
+            h.assertTrue(caught[0],"climb mode was not on during the drop");
+            h.assertTrue(bot.getHealth()==bot.getMaxHealth() && !dev.autisnautics.npc.compat.HarnessClimb.engaged(bot),
+                "hurt or still climbing");
+            NpcGameTests.done(bot);
+        });
+    }
+
     // #5: a large order outlives the per-step limit; only a stalled step ends it, and says which.
     @GameTest(templateNamespace=NpcMod.MODID,template="arena",batch="npc_issues_long_step",timeoutTicks=2600)
     public static void longCraftStep(GameTestHelper h) { campfireStep(h,false); }
