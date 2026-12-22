@@ -34,6 +34,17 @@ public final class BotRespawn {
         return deadTicks >= Math.max(1, respawnDelayTicks);
     }
 
+    /** Whether the bot is allowed to remain awake and active given owner status and config. */
+    public static boolean ownerAllowsAwake(boolean ownerOnline, boolean sleepWhenOwnerOffline,
+                                           boolean alwaysActive, boolean gameTestServer) {
+        return !sleepWhenOwnerOffline || ownerOnline || (alwaysActive && gameTestServer);
+    }
+
+    /** Whether a dead bot should be removed from the player list before its respawn runs. */
+    public static boolean shouldRemoveFromPlayerListOnDeath(boolean ownerAllowsAwake) {
+        return !ownerAllowsAwake;
+    }
+
     /** Whether the bot is eligible to respawn on this tick. */
     public static boolean shouldAttemptRespawn(boolean ownerAllowsAwake, boolean entityDead,
                                                boolean pendingRespawn, int deadTicks, int respawnDelayTicks) {

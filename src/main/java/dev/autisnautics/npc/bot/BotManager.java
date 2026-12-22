@@ -524,12 +524,15 @@ public final class BotManager {
                     if (!bot.isRemoved() && !bot.serverLevel().isPositionEntityTicking(bot.blockPosition())) {
                         bot.tickDeadAnimation();
                     }
-                    // Vanilla removes the body after its animation. Drop the login and player
-                    // info too, retaining the dead record only until the configured respawn.
+                    // Release remote areas and cancel paths once the death animation finishes.
+                    // Keep the bot in the player list until respawn when it stays awake so
+                    // death does not look like a player disconnect/reconnect.
                     if (bot.isRemoved() && server.getPlayerList().getPlayer(r.id) == bot) {
                         areas.release(r);
                         paths.cancel(bot);
-                        server.getPlayerList().remove(bot);
+                        if (BotRespawn.shouldRemoveFromPlayerListOnDeath(ownerAllowsAwake(r))) {
+                            server.getPlayerList().remove(bot);
+                        }
                     }
                     r.deadTicks = BotRespawn.nextDeadTicks(r.deadTicks);
                     if (BotRespawn.shouldAttemptRespawn(true, true, r.pendingRespawn, r.deadTicks, NpcConfig.RESPAWN_DELAY_TICKS.get())) {
@@ -602,7 +605,11 @@ public final class BotManager {
     }
 
     boolean ownerAllowsAwake(BotRecord r) {
-        return onlineOwner(r) != null || (r.alwaysActive && server instanceof net.minecraft.gametest.framework.GameTestServer);
+        return BotRespawn.ownerAllowsAwake(
+            onlineOwner(r) != null,
+            NpcConfig.SLEEP_WHEN_OWNER_OFFLINE.get(),
+            r.alwaysActive,
+            server instanceof net.minecraft.gametest.framework.GameTestServer);
     }
 
     private boolean hasWork(BotRecord r) {

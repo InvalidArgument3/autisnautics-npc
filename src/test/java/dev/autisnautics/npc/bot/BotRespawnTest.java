@@ -40,6 +40,25 @@ class BotRespawnTest {
     }
 
     @Test
+    void ownerLogoutConfigPolicy() {
+        // Default: sleepWhenOwnerOffline = false -> bots stay online when owner is offline
+        assertTrue(BotRespawn.ownerAllowsAwake(false, false, false, false));
+        assertTrue(BotRespawn.ownerAllowsAwake(true, false, false, false));
+
+        // Opt-in legacy behavior: sleepWhenOwnerOffline = true -> bots sleep when owner is offline
+        assertFalse(BotRespawn.ownerAllowsAwake(false, true, false, false));
+        assertTrue(BotRespawn.ownerAllowsAwake(true, true, false, false));
+        assertTrue(BotRespawn.ownerAllowsAwake(false, true, true, true));
+        assertFalse(BotRespawn.ownerAllowsAwake(false, true, true, false));
+    }
+
+    @Test
+    void deadBotStaysInPlayerListWhileAwake() {
+        assertFalse(BotRespawn.shouldRemoveFromPlayerListOnDeath(true));
+        assertTrue(BotRespawn.shouldRemoveFromPlayerListOnDeath(false));
+    }
+
+    @Test
     void restoredVitalConstantsMatchFreshPlayer() {
         assertEquals(20, BotRespawn.RESTORED_FOOD);
         assertEquals(5.0f, BotRespawn.RESTORED_SATURATION);
