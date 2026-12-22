@@ -49,6 +49,9 @@ public final class NpcConfig {
     public static final ModConfigSpec.IntValue LLM_MAX_REQUESTS_PER_MINUTE;
     public static final ModConfigSpec.IntValue LLM_PER_PLAYER_PER_MINUTE;
 
+    /** Comment prefix of the entries that are only read for migration; the config screen hides them. */
+    public static final String MOVED = "Moved to autisnautics_npc-llm.toml. Ignored once that file exists.";
+
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
         b.push("bots");
@@ -133,14 +136,13 @@ public final class NpcConfig {
             .define("allowServerModelForHires",true);
         // Old home of the model settings. Read once to carry them into autisnautics_npc-llm.toml (LlmSettings).
         // They stay declared so NeoForge does not delete them from an existing file before that happens.
-        String moved = "Moved to autisnautics_npc-llm.toml. Ignored once that file exists.";
-        LLM_ENABLED = b.comment(moved).define("enabled", false);
-        LLM_URL = b.comment(moved).define("url", "");
-        LLM_MODEL = b.comment(moved).define("model", "");
-        LLM_ROUTINE_MODEL = b.comment(moved).define("routineModel", "");
-        LLM_MAX_TOKENS_PER_DAY = b.comment(moved).defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
-        LLM_MAX_REQUESTS_PER_MINUTE = b.comment(moved).defineInRange("maxRequestsPerMinute", 20, 0, 10000);
-        LLM_PER_PLAYER_PER_MINUTE = b.comment(moved).defineInRange("perPlayerPerMinute", 4, 0, 10000);
+        LLM_ENABLED = b.comment(MOVED).define("enabled", false);
+        LLM_URL = b.comment(MOVED).define("url", "");
+        LLM_MODEL = b.comment(MOVED).define("model", "");
+        LLM_ROUTINE_MODEL = b.comment(MOVED).define("routineModel", "");
+        LLM_MAX_TOKENS_PER_DAY = b.comment(MOVED).defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
+        LLM_MAX_REQUESTS_PER_MINUTE = b.comment(MOVED).defineInRange("maxRequestsPerMinute", 20, 0, 10000);
+        LLM_PER_PLAYER_PER_MINUTE = b.comment(MOVED).defineInRange("perPlayerPerMinute", 4, 0, 10000);
         b.pop();
         SPEC = b.build();
     }

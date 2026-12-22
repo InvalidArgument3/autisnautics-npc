@@ -162,7 +162,7 @@ public final class PersonalScreen extends Screen {
         if(!saved.model().isEmpty()){
             url.setValue(saved.url());
             model.setValue(saved.model());
-            model.setCursorPosition(0);
+            model.moveCursorToStart(false);
             status="Saved settings loaded. Keys are not saved.";
         }
         addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,64,20).build());
