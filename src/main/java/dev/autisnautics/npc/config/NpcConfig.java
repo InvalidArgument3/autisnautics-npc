@@ -141,7 +141,7 @@ public final class NpcConfig {
         LLM_URL = b.comment(MOVED).define("url", "");
         LLM_MODEL = b.comment(MOVED).define("model", "");
         LLM_ROUTINE_MODEL = b.comment(MOVED).define("routineModel", "");
-        LLM_MAX_TOKENS_PER_DAY = b.comment(MOVED).defineInRange("maxTokensPerDay", 200000, 0, 100_000_000);
+        LLM_MAX_TOKENS_PER_DAY = b.comment(MOVED).defineInRange("maxTokensPerDay", 0, 0, 100_000_000);
         LLM_MAX_REQUESTS_PER_MINUTE = b.comment(MOVED).defineInRange("maxRequestsPerMinute", 20, 0, 10000);
         LLM_PER_PLAYER_PER_MINUTE = b.comment(MOVED).defineInRange("perPlayerPerMinute", 4, 0, 10000);
         b.pop();

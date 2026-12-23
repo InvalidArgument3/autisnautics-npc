@@ -159,6 +159,7 @@ class LiveSettingsTest {
         assertEquals(LlmSettings.DEFAULTS, LlmSettings.parse(LlmSettings.DEFAULTS.toToml()));
         assertEquals("", LlmSettings.DEFAULTS.url());
         assertEquals("", LlmSettings.DEFAULTS.model());
+        assertEquals(0, LlmSettings.DEFAULTS.maxTokensPerDay());
         assertFalse(LlmSettings.DEFAULTS.enabled());
 
         Files.writeString(file(), LlmSettings.DEFAULTS.toToml());
