@@ -102,7 +102,14 @@ public final class WorkGoal {
     private void setSteps(BotPlayer b,JsonObject answer){
         if(!answer.has("milestones") || answer.get("milestones").isJsonNull())return;
         var next=Milestones.parse(answer.getAsJsonArray("milestones"));
-        next.materials(id->count(b,id));
+        var dropped=next.dropInvalidItems(WorkGoal::isInstalledItem);
+        if(!dropped.isEmpty()){
+            LOG.warn("[autisnautics_npc] {} dropped milestones with unknown items: {}", b.record.name, dropped);
+        }
+        if(next.isEmpty()){
+            milestones=null;
+            return;
+        }
         milestones=next;
         say(b,"Steps: "+next.status());
     }
@@ -246,7 +253,7 @@ public final class WorkGoal {
         } catch(RuntimeException bad){
             String reason = bad.getMessage() == null || bad.getMessage().isBlank() ? bad.getClass().getSimpleName() : bad.getClass().getSimpleName()+": "+bad.getMessage();
             LOG.warn("[autisnautics_npc] {} objective rejected for '{}': reason={} raw={}", b.record.name, text, reason, spec);
-            say(b,spec.has("washer")?"Washer design unavailable. "+bad.getMessage():ObjectiveTargets.rejectionWhisper(bad));return;
+            say(b,spec.has("washer")?"Washer design unavailable. "+ObjectiveTargets.rejectionWhisper(bad):ObjectiveTargets.rejectionWhisper(bad));return;
         }
         hold(b); state="Active";turns=1;cooldown=100;
     }
@@ -334,9 +341,14 @@ public final class WorkGoal {
         say(b,status());return true;
     }
     private String world(BotPlayer b){return b.level().dimension().location().toString();}
+    private static boolean isInstalledItem(String id){
+        var loc=ResourceLocation.tryParse(id);
+        return loc!=null && BuiltInRegistries.ITEM.containsKey(loc) && BuiltInRegistries.ITEM.get(loc)!=Items.AIR;
+    }
     private int count(BotPlayer b,String id){
-        var item=BuiltInRegistries.ITEM.getOptional(ResourceLocation.parse(id)).orElseThrow();
-        if(item==Items.AIR) throw new IllegalArgumentException();
+        var loc=ResourceLocation.tryParse(id);
+        var item=loc==null?null:BuiltInRegistries.ITEM.getOptional(loc).orElse(null);
+        if(item==null || item==Items.AIR) throw new IllegalArgumentException("Unknown item: "+id);
         return b.getInventory().countItem(item);
     }
     private boolean achieved(BotPlayer b){
@@ -373,7 +385,7 @@ public final class WorkGoal {
             return;
         }
         if(!b.brain.behavior.idle()) return;
-        if((milestones!=null && !milestones.validItems(id->BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(id)))) || stock.keySet().stream().anyMatch(id->!BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(id)))){
+        if((milestones!=null && !milestones.validItems(WorkGoal::isInstalledItem)) || stock.keySet().stream().anyMatch(id->!isInstalledItem(id))){
             pause(r); say(b,"Goal paused. A target item is no longer installed.");return;
         }
         if(construction!=null && Assignment.building(r))return;

@@ -80,6 +80,18 @@ class WorkGoalTargetsTest {
             "I need a valid item, quantity or reachable destination for that task.",
             ObjectiveTargets.rejectionWhisper(new IllegalArgumentException((String) null))
         );
+        assertEquals(
+            "I need a valid item, quantity or reachable destination for that task.",
+            ObjectiveTargets.rejectionWhisper(new java.util.NoSuchElementException("No value present"))
+        );
+        assertEquals(
+            "I need a valid item, quantity or reachable destination for that task.",
+            ObjectiveTargets.formatRejectionReason("NoSuchElementException: No value present")
+        );
+        assertEquals(
+            "Unknown item: create:corundum_wheel",
+            ObjectiveTargets.rejectionWhisper(new IllegalArgumentException("Unknown item: create:corundum_wheel"))
+        );
         String longMsg = "x".repeat(ObjectiveTargets.MAX_REJECTION_LEN + 40);
         String truncated = ObjectiveTargets.formatRejectionReason(longMsg);
         assertEquals(ObjectiveTargets.MAX_REJECTION_LEN, truncated.length());
