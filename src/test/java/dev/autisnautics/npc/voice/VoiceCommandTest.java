@@ -139,4 +139,31 @@ class VoiceCommandTest {
         assertNull(VoiceTarget.matchNamed("mine some iron", bots));
         assertNull(VoiceTarget.matchNamed("adamantite is cool", bots));
     }
+
+    @Test void selectsNearbyConnectedListeners() {
+        var owner = java.util.UUID.randomUUID();
+        var nearby = java.util.UUID.randomUUID();
+        var boundary = java.util.UUID.randomUUID();
+        var tooFar = java.util.UUID.randomUUID();
+        var otherDim = java.util.UUID.randomUUID();
+        var disconnected = java.util.UUID.randomUUID();
+        var busy = java.util.UUID.randomUUID();
+
+        var candidates = List.of(
+            new VoiceTarget.ListenerCandidate(owner, "minecraft:overworld", 4.0, true, false),
+            new VoiceTarget.ListenerCandidate(nearby, "minecraft:overworld", 100.0, true, false),
+            new VoiceTarget.ListenerCandidate(boundary, "minecraft:overworld", 48.0 * 48.0, true, false),
+            new VoiceTarget.ListenerCandidate(tooFar, "minecraft:overworld", 48.0 * 48.0 + 0.01, true, false),
+            new VoiceTarget.ListenerCandidate(otherDim, "minecraft:the_nether", 1.0, true, false),
+            new VoiceTarget.ListenerCandidate(disconnected, "minecraft:overworld", 1.0, false, false),
+            new VoiceTarget.ListenerCandidate(busy, "minecraft:overworld", 1.0, true, true)
+        );
+
+        assertEquals(java.util.Set.of(owner, nearby, boundary),
+            VoiceTarget.selectListeners(candidates, "minecraft:overworld", 48.0, 8));
+        assertEquals(java.util.Set.of(owner, nearby),
+            VoiceTarget.selectListeners(candidates, "minecraft:overworld", 48.0, 2));
+        assertEquals(java.util.Set.of(),
+            VoiceTarget.selectListeners(candidates, "minecraft:overworld", 48.0, 0));
+    }
 }

@@ -26,10 +26,13 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @ForgeVoicechatPlugin
 public final class VoicePlugin implements VoicechatPlugin {
@@ -64,6 +67,9 @@ public final class VoicePlugin implements VoicechatPlugin {
     }
 
     private static final class Session implements Dialogue.Speaker {
+        private static final double DEFAULT_HEARING_RANGE = 48.0;
+        private static final int MAX_CONCURRENT = 8;
+
         private final VoicechatServerApi api;
         private final int port;
         private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
@@ -92,11 +98,31 @@ public final class VoicePlugin implements VoicechatPlugin {
             return false;
         }
 
+        private double hearingRange() {
+            double range = api.getBroadcastRange();
+            return range > 0 ? range : DEFAULT_HEARING_RANGE;
+        }
+
+        private Set<UUID> nearbyListeners(BotPlayer bot, double radius) {
+            String botDim = bot.level().dimension().location().toString();
+            double radiusSqr = radius * radius;
+            List<VoiceTarget.ListenerCandidate> candidates = new ArrayList<>();
+            for (ServerPlayer player : bot.server.getPlayerList().getPlayers()) {
+                if (player.isRemoved()) continue;
+                String dim = player.level().dimension().location().toString();
+                double distSqr = dim.equals(botDim) ? player.distanceToSqr(bot) : Double.POSITIVE_INFINITY;
+                if (dim.equals(botDim) && distSqr <= radiusSqr) {
+                    candidates.add(new VoiceTarget.ListenerCandidate(
+                        player.getUUID(), dim, distSqr, isConnected(player.getUUID()), playing.containsKey(player.getUUID())));
+                }
+            }
+            return VoiceTarget.selectListeners(candidates, botDim, radius, Math.max(0, MAX_CONCURRENT - playing.size()));
+        }
+
         @Override public void speak(BotPlayer bot, ServerPlayer owner, String line) {
             String spoken = Synthesis.sanitize(line);
             if (spoken == null) return;
-            UUID listener = owner.getUUID();
-            if (!isConnected(listener)) return;
+            if (nearbyListeners(bot, hearingRange()).isEmpty()) return;
             var server = owner.server;
             String name = bot.record.name;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -115,26 +141,29 @@ public final class VoicePlugin implements VoicechatPlugin {
         }
 
         private synchronized void play(BotPlayer bot, ServerPlayer owner, short[] pcm) {
-            UUID listener = owner.getUUID();
             if (Dialogue.speaker != this || bot.record.entity != bot || !bot.isAlive()
-                    || owner.isRemoved() || bot.level() != owner.level() || playing.containsKey(listener)
-                    || playing.size() >= 8) return;
+                    || owner.isRemoved() || bot.level() != owner.level() || playing.size() >= MAX_CONCURRENT) return;
             try {
-                if (!isConnected(listener)) return;
+                double range = hearingRange();
+                Set<UUID> targets = nearbyListeners(bot, range);
+                if (targets.isEmpty()) return;
                 var channel = api.createEntityAudioChannel(UUID.randomUUID(), api.fromEntity(bot));
                 if (channel == null) return;
-                channel.setFilter(player -> listener.equals(player.getUuid()));
+                channel.setDistance((float) range);
+                channel.setFilter(player -> targets.contains(player.getUuid()));
                 var encoder = api.createEncoder();
+                var closed = new AtomicBoolean();
                 try {
                     var player = api.createAudioPlayer(channel, encoder, pcm);
                     player.setOnStopped(() -> {
-                        if (playing.remove(listener, player)) encoder.close();
+                        for (UUID id : targets) playing.remove(id, player);
+                        if (closed.compareAndSet(false, true)) encoder.close();
                     });
-                    playing.put(listener, player);
+                    for (UUID id : targets) playing.put(id, player);
                     player.startPlaying();
                 } catch (RuntimeException e) {
-                    playing.remove(listener);
-                    encoder.close();
+                    for (UUID id : targets) playing.remove(id);
+                    if (closed.compareAndSet(false, true)) encoder.close();
                     throw e;
                 }
             } catch (RuntimeException e) {
