@@ -56,7 +56,7 @@ public final class LlmService {
         Path override = server.getWorldPath(new LevelResource("serverconfig")).resolve(LlmSettings.FILE);
         Path file = Files.exists(override) ? override : FMLPaths.CONFIGDIR.get().resolve(LlmSettings.FILE);
         boolean legacy = NpcConfig.LLM_ENABLED.get() || !NpcConfig.LLM_URL.get().isEmpty() || !NpcConfig.LLM_MODEL.get().isEmpty();
-        LlmRuntime next = new LlmRuntime(file, FMLPaths.CONFIGDIR.get().resolve(HOSTS), LlmService::keyFor);
+        LlmRuntime next = new LlmRuntime(file, FMLPaths.CONFIGDIR.get().resolve(HOSTS), LlmService::keyForProfile);
         try {
             if (Files.exists(file)) {
                 if (legacy) LOG.warn("[autisnautics_npc] [llm] enabled, url, model and routineModel in {}-server.toml are ignored, "
@@ -120,6 +120,22 @@ public final class LlmService {
         if (r.set(setting, value)) client = r.client();
     }
 
+    public static void useProfile(String name) throws LlmSettings.Invalid, IOException {
+        LlmRuntime r = running();
+        if (r.useProfile(name)) client = r.client();
+    }
+
+    @Nullable
+    public static LlmClient clientForProfile(@Nullable String name) {
+        LlmRuntime r = runtime;
+        return r == null ? client : r.clientFor(name);
+    }
+
+    public static KeyState keyStateForProfile(String name) {
+        LlmRuntime r = running();
+        return r.keyState(name);
+    }
+
     /** Replaces every setting in one write. False when the file changed since {@code revision}; see {@link #status}. */
     public static boolean save(int revision, LlmSettings next) throws LlmSettings.Invalid, IOException {
         LlmRuntime r = running();
@@ -153,6 +169,16 @@ public final class LlmService {
         LlmRuntime r = runtime;
         if (r == null) throw new IllegalStateException("llm settings are not loaded");
         return r;
+    }
+
+    private static String keyForProfile(String profileName, String url) {
+        if (profileName != null && !profileName.isBlank() && !profileName.equalsIgnoreCase(LlmSettings.DEFAULT_PROFILE)) {
+            String perProfile = profileApiKey(profileName);
+            if (!perProfile.isBlank()) return perProfile;
+            if (url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions")) return "";
+            return "";
+        }
+        return keyFor(url);
     }
 
     private static String keyFor(String url) {
@@ -245,7 +271,8 @@ public final class LlmService {
     @Nullable
     static LlmClient forBot(dev.autisnautics.npc.bot.BotPlayer bot) {
         if(bot.record.personal) return dev.autisnautics.npc.bot.BotManager.get().personal;
-        return NpcConfig.SERVER_FOR_HIRES.get() ? client : null;
+        if (!NpcConfig.SERVER_FOR_HIRES.get()) return null;
+        return clientForProfile(bot.record.llmProfile);
     }
     public static LlmClient directorClient() { return client; }
     public static LlmClient client() {
@@ -323,6 +350,18 @@ public final class LlmService {
             if (Files.isRegularFile(file)) return Files.readString(file).strip();
         } catch (Exception ignored) {}
         return apiKey();
+    }
+
+    /** Per-profile API key from {@code config/autisnautics_npc-llm.<profile>.key}, or empty. Never logged. */
+    static String profileApiKey(String profileName) {
+        if (!LlmSettings.validProfileName(profileName)) return "";
+        try {
+            Path file = FMLPaths.CONFIGDIR.get().resolve(NpcMod.MODID + "-llm." + profileName + ".key");
+            if (Files.isRegularFile(file)) return Files.readString(file).strip();
+        } catch (Exception ignored) {
+            // no readable key file: treated as no key
+        }
+        return "";
     }
 
     /** The configured key, or empty. Never logged. */

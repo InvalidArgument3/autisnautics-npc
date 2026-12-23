@@ -12,11 +12,12 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import java.util.*;
 
 /**
- * Profiles and keys last for one connection; the rest of the form is remembered in {@link PersonalSettings}.
+ * Saved profiles and encrypted API keys persist across sessions in {@link PersonalProfiles} and
+ * {@link PersonalKeyStore}. Enabling a profile for a connection is still explicit (billable safety).
  * No credential, endpoint or provider error goes into a payload or chat.
  */
 public final class PersonalScreen extends Screen {
-    private record Profile(LlmClient client,String persona,String secret) {
+    private record Profile(String profileName,LlmClient client,String persona,String secret) {
         @Override public String toString(){return "Session profile";}
     }
     private static final Map<String,Profile> profiles=new HashMap<>();
@@ -58,7 +59,7 @@ public final class PersonalScreen extends Screen {
         if(profile==null && mc.hasSingleplayerServer()){
             if(local==null){
                 String token=LlmService.bridgeKey();
-                if(!token.isBlank())local=new Profile(new AnthropicClient(LlmService.ASTRA_URL,LlmService.ASTRA,token,new LlmBudget(200000,6,6)),"",token);
+                if(!token.isBlank())local=new Profile("local",new AnthropicClient(LlmService.ASTRA_URL,LlmService.ASTRA,token,new LlmBudget(200000,6,6)),"",token);
             }
             profile=local;
         }
@@ -87,7 +88,10 @@ public final class PersonalScreen extends Screen {
             }));
         return 1;
     }
-    private EditBox npc,url,model,key,persona,limit;
+    private PersonalProfiles store=PersonalProfiles.DEFAULTS;
+    private String selectedName=PersonalProfiles.DEFAULT_NAME;
+    private Button profileButton;
+    private EditBox profileName,npc,url,model,key,persona,limit;
     private String status="";
     public PersonalScreen(){super(Component.literal("Personal NPC provider"));}
     public static void clear(){
@@ -96,8 +100,14 @@ public final class PersonalScreen extends Screen {
         resetChat();
         profiles.clear();
     }
+    private String enabledSummary(){
+        if(profiles.isEmpty())return "None enabled";
+        var parts=new ArrayList<String>();
+        profiles.forEach((target,p)->parts.add(target+"="+p.profileName));
+        return "Enabled: "+String.join(", ",parts);
+    }
     private EditBox field(String label,String value,int row,int length){
-        var box=new EditBox(font,width/2-52,36+row*22,Math.min(193,width/2+40),18,Component.literal(label));
+        var box=new EditBox(font,width/2-52,52+row*20,Math.min(193,width/2+40),17,Component.literal(label));
         box.setMaxLength(length);
         box.setValue(value);
         return addRenderableWidget(box);
@@ -105,27 +115,55 @@ public final class PersonalScreen extends Screen {
     @Override protected void init(){
         int x=width/2-140;
         picking=false;popup.clear();rows.clear();
-        var saved=PersonalSettings.load(settingsFile());
-        provider=saved.provider();
+        store=PersonalProfiles.load(settingsFile());
+        selectedName=store.selected().name();
         login=null;
-        npc=field("NPC",saved.npc(),0,32);
-        url=field("Endpoint",provider.endpoint,1,350);
-        url.setEditable(false);
-        model=field("Model","",2,120);
-        key=field("API key","",3,512);
-        key.setFormatter((s,i)->net.minecraft.util.FormattedCharSequence.forward("*".repeat(s.length()),Style.EMPTY));
-        persona=field("Personality",saved.personality(),4,160);
-        limit=field("Token budget",Integer.toString(saved.tokensPerDay()),5,8);
-        model.setWidth(135);
-        addRenderableWidget(Button.builder(Component.literal("Pick"),b->pick()).bounds(x+226,79,54,20).build());
+        profileButton=addRenderableWidget(Button.builder(Component.literal(selectedName),b->{
+            var list=store.profiles();
+            if(list.isEmpty())return;
+            int idx=0;
+            for(int i=0;i<list.size();i++)if(list.get(i).name().equalsIgnoreCase(selectedName)){idx=i;break;}
+            selectedName=list.get((idx+1)%list.size()).name();
+            store=store.withActive(selectedName);
+            loadSelectedProfile();
+        }).bounds(x,6,112,18).build());
+        addRenderableWidget(Button.builder(Component.literal("New"),b->{
+            String name=nextProfileName("profile");
+            store=store.upsert(new PersonalProfiles.Profile(name,"*",Providers.CUSTOM,"","","",50000));
+            selectedName=name;
+            loadSelectedProfile();
+            saveProfilesOnly();
+            status="Created profile "+name;
+        }).bounds(x+115,6,36,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Copy"),b->{
+            String src=selectedName;
+            String name=nextProfileName(src+"-copy");
+            store=store.duplicate(src,name);
+            selectedName=store.selected().name();
+            try{PersonalKeyStore.copy(configDir(),src,selectedName);}catch(java.io.IOException ignored){}
+            loadSelectedProfile();
+            saveProfilesOnly();
+            status="Copied "+src+" -> "+selectedName;
+        }).bounds(x+153,6,38,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Del"),b->{
+            String doomed=selectedName;
+            store=store.delete(doomed);
+            selectedName=store.selected().name();
+            try{PersonalKeyStore.remove(configDir(),doomed);}catch(java.io.IOException ignored){}
+            loadSelectedProfile();
+            saveProfilesOnly();
+            status="Deleted "+doomed;
+        }).bounds(x+193,6,34,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Save"),b->saveCurrentProfile()).bounds(x+229,6,51,18).build());
+
         providerButton=addRenderableWidget(Button.builder(Component.literal(provider.name()),b->{
             provider=Providers.values()[(provider.ordinal()+1)%Providers.values().length];
-            selectProvider();
-        }).bounds(x,10,120,20).build());
+            selectProvider(false);
+        }).bounds(x,28,120,18).build());
         signIn=addRenderableWidget(Button.builder(Component.literal("Sign in"),b->{
             if(provider==Providers.OPENAI || provider==Providers.CODEX){
                 provider=Providers.CODEX;
-                selectProvider();
+                selectProvider(false);
                 b.active=false;
                 status="Checking ChatGPT login. Follow the browser prompt.";
                 ModelCatalog.signIn().thenAccept(msg->Minecraft.getInstance().execute(()->{
@@ -157,27 +195,94 @@ public final class PersonalScreen extends Screen {
                     status=err==null?"Authorized. Choose a model and enable.":"Authorization failed";
                 }));
             }
-        }).bounds(x+128,10,152,20).build());
-        selectProvider();
-        if(saved.equals(PersonalSettings.DEFAULTS)){
-            status="Not set up. Pick a provider, or enter an endpoint and model.";
-        }else{
-            url.setValue(saved.url());
-            url.moveCursorToStart(false);
-            if(!saved.model().isEmpty())model.setValue(saved.model());
-            model.moveCursorToStart(false);
-            status="Saved settings loaded. Keys are not saved.";
+        }).bounds(x+128,28,152,18).build());
+
+        profileName=field("Profile",selectedName,0,32);
+        npc=field("NPC","*",1,32);
+        url=field("Endpoint",provider.endpoint,2,350);
+        url.setEditable(false);
+        model=field("Model","",3,120);
+        key=field("API key","",4,512);
+        key.setFormatter((s,i)->net.minecraft.util.FormattedCharSequence.forward("*".repeat(s.length()),Style.EMPTY));
+        persona=field("Personality","",5,160);
+        limit=field("Token budget","50000",6,8);
+        model.setWidth(135);
+        addRenderableWidget(Button.builder(Component.literal("Pick"),b->pick()).bounds(x+226,112,54,18).build());
+
+        loadSelectedProfile();
+
+        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,194,48,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+52,194,56,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();status="Disabled. Keys kept encrypted.";}).bounds(x+112,194,60,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Settings"),b->minecraft.setScreen(new SettingsScreen(this))).bounds(x+176,194,60,18).build());
+        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+240,194,40,18).build());
+    }
+    private String nextProfileName(String base){
+        String clean=PersonalProfiles.sanitizeName(base);
+        if(store.find(clean).isEmpty())return clean;
+        for(int i=2;i<1000;i++){
+            String c=clean+"-"+i;
+            if(store.find(c).isEmpty())return c;
         }
-        addRenderableWidget(Button.builder(Component.literal("Test"),b->configure(true)).bounds(x,172,48,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Enable"),b->configure(false)).bounds(x+52,172,56,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Clear all"),b->{clear();key.setValue("");status="Disabled";}).bounds(x+112,172,60,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Settings"),b->minecraft.setScreen(new SettingsScreen(this))).bounds(x+176,172,60,20).build());
-        addRenderableWidget(Button.builder(Component.literal("Done"),b->onClose()).bounds(x+240,172,40,20).build());
+        return clean+"-"+System.currentTimeMillis();
+    }
+    private void loadSelectedProfile(){
+        var saved=store.find(selectedName).orElse(store.selected());
+        selectedName=saved.name();
+        profileButton.setMessage(Component.literal(selectedName));
+        provider=saved.provider();
+        profileName.setValue(selectedName);
+        npc.setValue(saved.npc());
+        persona.setValue(saved.personality());
+        limit.setValue(Integer.toString(saved.tokensPerDay()));
+        selectProvider(true);
+        url.setValue(saved.provider()==Providers.CUSTOM?saved.url():saved.provider().endpoint);
+        url.moveCursorToStart(false);
+        if(!saved.model().isEmpty())model.setValue(saved.model());
+        model.moveCursorToStart(false);
+        String storedKey=PersonalKeyStore.get(configDir(),selectedName);
+        key.setValue(storedKey);
+        key.moveCursorToStart(false);
+        status=enabledSummary();
+    }
+    private void saveProfilesOnly(){
+        try{store.save(settingsFile());}
+        catch(java.io.IOException ignored){status="Could not save profiles";}
+    }
+    private void saveCurrentProfile(){
+        try{
+            String newName=PersonalProfiles.sanitizeName(profileName.getValue());
+            String oldName=selectedName;
+            String target=npc.getValue().trim().toLowerCase(Locale.ROOT);
+            String endpoint=provider==Providers.CUSTOM?url.getValue().trim():provider.endpoint;
+            String id=model.getValue().strip();
+            int tokens=Integer.parseInt(limit.getValue());
+            if(tokens<100 || tokens>1000000)throw new IllegalArgumentException();
+            if(!oldName.equalsIgnoreCase(newName)){
+                store=store.rename(oldName,newName);
+                PersonalKeyStore.rename(configDir(),oldName,newName);
+                selectedName=newName;
+            }
+            var updated=new PersonalProfiles.Profile(selectedName,target,provider,endpoint,id,persona.getValue(),tokens);
+            store=store.upsert(updated);
+            store.save(settingsFile());
+            if(!provider.localAccount() && provider!=Providers.CODEX){
+                PersonalKeyStore.put(configDir(),selectedName,key.getValue().strip());
+            }
+            profileButton.setMessage(Component.literal(selectedName));
+            profileName.setValue(selectedName);
+            status="Saved "+selectedName+" (key encrypted)";
+        }catch(java.io.IOException | RuntimeException e){
+            status="Check name, budget (100-1000000) and fields";
+        }
+    }
+    static java.nio.file.Path configDir(){
+        return net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get();
     }
     static java.nio.file.Path settingsFile(){
-        return net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get().resolve(PersonalSettings.FILE);
+        return configDir().resolve(PersonalSettings.FILE);
     }
-    private void selectProvider(){
+    private void selectProvider(boolean keepKey){
             login=null;
             signIn.visible=provider.router() || provider.localAccount() || provider==Providers.OPENAI || provider==Providers.CODEX;
             signIn.active=true;
@@ -186,7 +291,7 @@ public final class PersonalScreen extends Screen {
             url.setEditable(provider==Providers.CUSTOM);
             providerButton.setMessage(Component.literal(provider.name()));
             url.setValue(provider.endpoint);
-            key.setValue("");
+            if(!keepKey)key.setValue("");
             model.setValue(provider==Providers.CODEX?LlmService.ASTRA:provider.localAccount()?"auto":
                 provider==Providers.CLAUDE_ROUTER?"anthropic/":"");
             status=provider==Providers.CODEX?"Requires local Codex login and NPC bridge":"Enter the provider model ID";
@@ -276,26 +381,39 @@ public final class PersonalScreen extends Screen {
                     .whenComplete((v,e)->Minecraft.getInstance().execute(()->status=e==null && v.has("action")?"Connected":"Test failed"));
                 return;
             }
+            String pName=PersonalProfiles.sanitizeName(profileName.getValue());
+            String oldName=selectedName;
+            if(!oldName.equalsIgnoreCase(pName)){
+                store=store.rename(oldName,pName);
+                try{PersonalKeyStore.rename(configDir(),oldName,pName);}catch(java.io.IOException ignored){}
+                selectedName=pName;
+                profileButton.setMessage(Component.literal(selectedName));
+                profileName.setValue(selectedName);
+            }
             if(name.equals("*"))resetChat();
-            profiles.put(name,new Profile(client,persona.getValue(),secret));
-            key.setValue("");
-            status="Enabled for "+name+" on this connection";
-            try{new PersonalSettings(name,provider,endpoint,id,persona.getValue(),tokens).save(settingsFile());}
-            catch(java.io.IOException unsaved){status="Enabled for "+name+", but settings were not saved";}
+            profiles.put(name,new Profile(selectedName,client,persona.getValue(),secret));
+            try{
+                store=store.upsert(new PersonalProfiles.Profile(selectedName,name,provider,endpoint,id,persona.getValue(),tokens));
+                store.save(settingsFile());
+                if(!provider.localAccount() && provider!=Providers.CODEX){
+                    PersonalKeyStore.put(configDir(),selectedName,secret);
+                }
+                status=enabledSummary();
+            }catch(java.io.IOException unsaved){status="Enabled "+selectedName+" for "+name+", but save failed";}
         }catch(RuntimeException invalid){status=provider.localAccount()?"Check login helper, model and budget":"Check model, endpoint, budget and credentials";}
     }
     @Override public void render(GuiGraphics g,int x,int y,float delta){
         super.render(g,x,y,delta);
         if(picking){
             g.drawCenteredString(font,provider.name()+" models",width/2,15,0xffffff);
-            g.drawString(font,"Filter",width/2-140,41,0xffffff);
+            g.drawString(font,"Filter",width/2-140,56,0xffffff);
             g.drawCenteredString(font,status,width/2,202,0xffffff);
             return;
         }
-        String[] labels={"NPC or *","Endpoint","Model ID","API key","Personality","Tokens/day"};
-        for(int i=0;i<labels.length;i++) g.drawString(font,labels[i],width/2-140,41+i*22,0xffffff);
-        g.drawCenteredString(font,status,width/2,198,0xffffff);
-        g.drawCenteredString(font,"Enable only on trusted servers. Requests can cost money.",width/2,211,0xffcc88);
+        String[] labels={"Profile","NPC or *","Endpoint","Model ID","API key","Personality","Tokens/day"};
+        for(int i=0;i<labels.length;i++) g.drawString(font,labels[i],width/2-140,56+i*20,0xffffff);
+        g.drawCenteredString(font,status,width/2,216,0xffffff);
+        g.drawCenteredString(font,"Enable only on trusted servers. Keys encrypted locally; requests can cost money.",width/2,228,0xffcc88);
     }
     @Override public boolean isPauseScreen(){return false;}
 

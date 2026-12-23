@@ -66,6 +66,7 @@ public final class BotRecord {
     public final dev.autisnautics.npc.llm.MachineWatches watches=new dev.autisnautics.npc.llm.MachineWatches();
     public final Reminders reminders=new Reminders();
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
+    @Nullable public String llmProfile; // optional server LLM profile override (null/empty = active default)
     public boolean ttsEnabled; // opt-in per-bot TTS synthesis (default off)
     /** Never put to sleep (tests and admin-spawned bots). */
     public boolean alwaysActive;
@@ -185,6 +186,7 @@ public final class BotRecord {
         t.put("workGoal",work.save());
         if(personal) t.putBoolean("personal",true);
         if (llmMode) t.putBoolean("llmMode", true);
+        if (llmProfile != null && !llmProfile.isBlank()) t.putString("llmProfile", llmProfile);
         if (ttsEnabled) t.putBoolean("ttsEnabled", true);
         if (alwaysActive) t.putBoolean("alwaysActive", true);
         if (pendingRespawn) t.putBoolean("pendingRespawn", true);
@@ -247,6 +249,8 @@ public final class BotRecord {
         r.projects.load(t.getCompound("projects"));
         r.work.load(t.getCompound("workGoal"));
         r.llmMode = t.getBoolean("llmMode");
+        String lp = t.getString("llmProfile");
+        r.llmProfile = lp.isBlank() ? null : lp;
         r.ttsEnabled = t.getBoolean("ttsEnabled");
         r.alwaysActive = t.getBoolean("alwaysActive");
         r.pendingRespawn = t.getBoolean("pendingRespawn");
