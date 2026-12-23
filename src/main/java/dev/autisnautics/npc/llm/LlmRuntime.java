@@ -14,10 +14,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -32,7 +35,7 @@ final class LlmRuntime {
     private static final Logger LOG = LoggerFactory.getLogger(LlmRuntime.class);
 
     private final Path file, hosts;
-    private final Function<String, String> keys;
+    private final BiFunction<String, String, String> profileKeys;
     private final LlmBudget budget = new LlmBudget(0, 0, 0);
     private LlmSettings settings = LlmSettings.DEFAULTS;
     @Nullable private String seen;
@@ -40,13 +43,24 @@ final class LlmRuntime {
     @Nullable private String offBecause;
     @Nullable private String built;
     @Nullable private LlmClient client;
+    private final Map<String, String> builtProfiles = new HashMap<>();
+    private final Map<String, LlmClient> profileClients = new HashMap<>();
     private int revision;
 
     /** @param keys the key to send to an endpoint, or empty */
     LlmRuntime(Path file, Path hosts, Function<String, String> keys) {
+        this(file, hosts, (profile, url) -> keys.apply(url));
+    }
+
+    /** @param profileKeys (profileName, endpointUrl) -> key to send, or empty */
+    LlmRuntime(Path file, Path hosts, BiFunction<String, String, String> profileKeys) {
         this.file = file;
         this.hosts = hosts;
-        this.keys = keys;
+        this.profileKeys = profileKeys;
+    }
+
+    private String keyFor(String profileName, String url) {
+        return profileKeys.apply(profileName, url);
     }
 
     Path file() { return file; }
@@ -56,6 +70,11 @@ final class LlmRuntime {
     /** Why there is no client, or null when there is one. */
     @Nullable String offBecause() { return offBecause; }
     @Nullable LlmClient client() { return client; }
+    @Nullable LlmClient clientFor(@Nullable String profileName) {
+        if (profileName == null || profileName.isBlank()) return client;
+        LlmClient override = profileClients.get(profileName);
+        return override != null ? override : client;
+    }
     int tokensToday() { return budget.tokensToday(); }
     /** Goes up every time the file is seen to have changed, so a form filled from an older one can be told apart. */
     int revision() { return revision; }
@@ -103,9 +122,22 @@ final class LlmRuntime {
         return refresh(false);
     }
 
+    /** Switches the active default profile and persists to the settings file. */
+    boolean useProfile(String name) throws LlmSettings.Invalid, IOException {
+        read();
+        requireGoodFile();
+        return write(settings.withActiveProfile(name));
+    }
+
     /** Whether there is a key for the current endpoint and whether it is tied to that host. Nothing else about it. */
     KeyState keyState() {
-        String url = settings.url(), key = keys.apply(url);
+        return keyState(settings.activeProfile());
+    }
+
+    KeyState keyState(String profileName) {
+        LlmSettings.Profile p = settings.profile(profileName);
+        if (p == null) return KeyState.NONE;
+        String url = p.url(), key = keyFor(p.name(), url);
         if (key.isBlank()) return KeyState.NONE;
         if (url.isEmpty() || LlmService.ASTRA_URL.equals(url)) return KeyState.UNBOUND;
         try {
@@ -119,11 +151,17 @@ final class LlmRuntime {
     /** Lets the current key go to the current endpoint's host. Returns that host, or null if there is nothing to trust. */
     @Nullable
     String trust() throws IOException {
+        return trust(settings.activeProfile());
+    }
+
+    @Nullable
+    String trust(String profileName) throws IOException {
         read();
-        if (settings.url().isEmpty()) return null;
-        String key = keys.apply(settings.url());
+        LlmSettings.Profile p = settings.profile(profileName);
+        if (p == null || p.url().isEmpty()) return null;
+        String key = keyFor(p.name(), p.url());
         if (key.isBlank()) return null;
-        String host = host(settings.url());
+        String host = host(p.url());
         record(digest(key), host);
         return host;
     }
@@ -131,7 +169,7 @@ final class LlmRuntime {
     /** Ties an unrecorded key to this endpoint now, before anything is sent: used when settings are carried over. */
     void bind(String url) {
         try {
-            String key = keys.apply(Providers.validate(url));
+            String key = keyFor(LlmSettings.DEFAULT_PROFILE, Providers.validate(url));
             if (!key.isBlank() && recorded(digest(key)) == null) record(digest(key), host(url));
         } catch (IOException | IllegalArgumentException e) {
             LOG.warn("[autisnautics_npc] could not record which host the llm key belongs to");
@@ -175,31 +213,69 @@ final class LlmRuntime {
 
     private boolean apply(boolean force) {
         budget.limits(settings.maxTokensPerDay(), settings.maxRequestsPerMinute(), settings.perPlayerPerMinute());
-        String url = settings.url(), model = settings.model();
-        String why = null, key = "";
-        if (!settings.enabled()) {
-            why = "disabled (enabled is false)";
-        } else if (url.isEmpty() || model.isEmpty()) {
-            why = "not configured: set " + (!url.isEmpty() ? "model" : !model.isEmpty() ? "url" : "url and model");
-        } else if (LlmService.ASTRA_URL.equals(url) != LlmService.ASTRA.equals(model)) {
-            why = "use the private Astra endpoint and model together";
+        boolean changed = false;
+        if (force) {
+            builtProfiles.clear();
+            profileClients.clear();
         } else {
-            key = keys.apply(url);
-            boolean local = url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
-            if (key.startsWith("sk-or-") && !LlmService.OPENROUTER.equals(url)) why = "an OpenRouter key needs the OpenRouter endpoint";
-            else if (key.isBlank() && LlmService.ASTRA_URL.equals(url)) why = "no private Astra bridge secret";
-            else if (key.isBlank() && !local) why = "no key: put it in config/autisnautics_npc-llm.key or NPC_LLM_KEY";
-            else if (!key.isBlank() && !LlmService.ASTRA_URL.equals(url)) why = keyElsewhere(url, key);
+            profileClients.keySet().removeIf(name -> settings.profile(name) == null);
+            builtProfiles.keySet().removeIf(name -> settings.profile(name) == null);
         }
-        String id = why == null ? url + '\n' + model + '\n' + settings.routineModel() + '\n' + digest(key) : null;
-        if (why != null && !why.equals(offBecause)) LOG.info("[autisnautics_npc] llm off: {}", why);
-        offBecause = why;
-        if (!force && Objects.equals(id, built)) return false;
-        built = id;
-        client = id == null ? null : new AnthropicClient(url, model, key, budget,
-            Duration.ofSeconds(url.endsWith("/chat/completions") ? 90 : 15), settings.routineModel());
-        if (id != null) LOG.info("[autisnautics_npc] llm on (model {})", model);
-        return true;
+        String activeName = settings.activeProfile();
+        String activeWhy = null;
+        for (String name : settings.profileNames()) {
+            LlmSettings.Profile p = settings.profile(name);
+            if (p == null) continue;
+            String why = validateProfile(p);
+            String key = why == null ? keyFor(p.name(), p.url()) : "";
+            String id = why == null ? p.url() + '\n' + p.model() + '\n' + p.routineModel() + '\n' + digest(key) : null;
+            if (name.equalsIgnoreCase(activeName)) activeWhy = why;
+            String prev = builtProfiles.get(name);
+            if (force || !Objects.equals(id, prev)) {
+                builtProfiles.put(name, id);
+                LlmClient nextClient = id == null ? null : new AnthropicClient(p.url(), p.model(), key, budget,
+                    Duration.ofSeconds(p.url().endsWith("/chat/completions") ? 90 : 15), p.routineModel());
+                if (nextClient != null) profileClients.put(name, nextClient);
+                else profileClients.remove(name);
+                if (nextClient != null) LOG.info("[autisnautics_npc] llm profile '{}' on (model {})", name, p.model());
+                if (name.equalsIgnoreCase(activeName)) changed = true;
+            }
+        }
+        if (activeWhy != null && !activeWhy.equals(offBecause)) LOG.info("[autisnautics_npc] llm off: {}", activeWhy);
+        offBecause = activeWhy;
+        LlmClient nextActive = profileClients.get(activeName);
+        if (nextActive != client || force) {
+            client = nextActive;
+            built = builtProfiles.get(activeName);
+            changed = true;
+        }
+        return changed;
+    }
+
+    @Nullable
+    private String validateProfile(LlmSettings.Profile p) {
+        String url = p.url(), model = p.model();
+        if (!settings.enabled()) {
+            return "disabled (enabled is false)";
+        } else if (url.isEmpty() || model.isEmpty()) {
+            return "not configured: set " + (!url.isEmpty() ? "model" : !model.isEmpty() ? "url" : "url and model");
+        } else if (LlmService.ASTRA_URL.equals(url) != LlmService.ASTRA.equals(model)) {
+            return "use the private Astra endpoint and model together";
+        } else {
+            String key = keyFor(p.name(), url);
+            boolean local = url.matches("http://127[.]0[.]0[.]1:[0-9]+/v1/chat/completions");
+            if (key.startsWith("sk-or-") && !LlmService.OPENROUTER.equals(url))
+                return "an OpenRouter key needs the OpenRouter endpoint";
+            else if (key.isBlank() && LlmService.ASTRA_URL.equals(url))
+                return "no private Astra bridge secret";
+            else if (key.isBlank() && !local)
+                return LlmSettings.DEFAULT_PROFILE.equalsIgnoreCase(p.name())
+                    ? "no key: put it in config/autisnautics_npc-llm.key or NPC_LLM_KEY"
+                    : "no key: put it in config/autisnautics_npc-llm." + p.name() + ".key";
+            else if (!key.isBlank() && !LlmService.ASTRA_URL.equals(url))
+                return keyElsewhere(url, key);
+        }
+        return null;
     }
 
     /** Null when the key may go to this endpoint, recording the host the first time the key is used. */

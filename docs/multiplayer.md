@@ -94,6 +94,52 @@ The server page shows whether inference is on and why not, and whether there is 
 
 `allowServerModelForHires` defaults true for existing worlds. Set it false to reserve the server provider for the director and visitor conversations. Personal profiles work with server inference disabled. The remote worker limits apply alongside the global chunk budget, including to traditional crews.
 
+### Multiple profiles & encrypted key storage
+
+Both the **client personal provider (F8)** and the **server provider** support multiple named profiles while staying backward compatible with legacy single-profile configs.
+
+#### Client (F8 Personal NPC provider)
+- Save multiple named profiles in `config/autisnautics_npc-client.toml` (`[[profiles]]` + `active`). Legacy single-profile files migrate automatically into a profile named `default`.
+- Use the top profile cycle button plus **New**, **Copy**, **Del**, and **Save** to manage profiles.
+- Multiple profiles can be enabled at once for different NPC targets (exact bot name wins over `*`). For billable safety, enabling a profile is still explicit per connection/reconnect.
+- **API keys are NOT stored in TOML.** They are encrypted with AES-256-GCM in `config/autisnautics_npc-client.secrets.json` using a locally generated device key in `config/autisnautics_npc-client.key` (best-effort owner-only permissions). This is **at-rest obfuscation/encryption**, not a hardware vault or OS keychain. Keys are never logged and never sent to any server.
+
+#### Server (`config/autisnautics_npc-llm.toml`)
+Top-level `url`, `model`, and `routineModel` remain the `default` profile for backward compatibility. Define additional named profiles under `[profiles.<name>]` (optional per-profile limits inherit top-level defaults; the global daily token budget is shared across all profiles):
+
+```toml
+enabled = true
+url = "https://nano-gpt.com/api/v1/chat/completions"
+model = "deepseek-r1"
+routineModel = "deepseek-chat"
+maxTokensPerDay = 0
+maxRequestsPerMinute = 20
+perPlayerPerMinute = 4
+activeProfile = "nanogpt"
+
+[profiles.nanogpt]
+url = "https://nano-gpt.com/api/v1/chat/completions"
+model = "deepseek-r1"
+routineModel = "deepseek-chat"
+
+[profiles.deepseek]
+url = "https://api.deepseek.com/chat/completions"
+model = "deepseek-reasoner"
+routineModel = "deepseek-chat"
+```
+
+- **Key files (never in TOML):**
+  - Default profile: `config/autisnautics_npc-llm.key` (or `NPC_LLM_KEY` env var), mode `600`.
+  - Named profiles: `config/autisnautics_npc-llm.<name>.key`, mode `600`.
+  - Host-trust validation applies to every profile using `config/autisnautics_npc-llm.key.hosts`.
+- **Commands:**
+  - `/npc llm profiles` — list all profiles, active marker, model, and key state.
+  - `/npc llm status [profile]` — show status for the active profile or a named profile.
+  - `/npc llm use <profile>` — swap the active default profile (rejects unknown/invalid names).
+  - `/npc llm test [profile]` — test the active or named profile.
+  - `/npc llm bot <name> <profile|default>` — persist a per-bot server profile override on that worker (`default` clears the override).
+- `allowServerModelForHires` continues to gate server inference across all profiles.
+
 ## Start a settlement
 
 As an operator, stand at the base. Hire workers first, then add supply sources near you. The following example assumes a supply inventory at the given coordinates. Adjust the location and stock it in the world.

@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import dev.autisnautics.npc.bot.BotManager;
+import dev.autisnautics.npc.bot.BotRecord;
 import dev.autisnautics.npc.config.NpcConfig;
 import dev.autisnautics.npc.llm.LlmClient;
 import dev.autisnautics.npc.llm.LlmService;
@@ -34,18 +36,93 @@ final class LlmCommands {
 
     static LiteralArgumentBuilder<CommandSourceStack> tree() {
         return Commands.literal("llm").requires(s -> s.hasPermission(2))
-            .then(Commands.literal("status").executes(LlmCommands::status))
+            .then(Commands.literal("status").executes(LlmCommands::status)
+                .then(Commands.argument("profile", StringArgumentType.word())
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(LlmService.status().settings().profileNames(), b))
+                    .executes(c -> profileStatus(c, StringArgumentType.getString(c, "profile")))))
+            .then(Commands.literal("profiles").executes(LlmCommands::listProfiles))
+            .then(Commands.literal("use")
+                .then(Commands.argument("profile", StringArgumentType.word())
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(LlmService.status().settings().profileNames(), b))
+                    .executes(LlmCommands::useProfile)))
+            .then(Commands.literal("bot")
+                .then(Commands.argument("name", StringArgumentType.word())
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(
+                        BotManager.get().registry.all().stream().map(r -> r.name), b))
+                    .then(Commands.argument("profile", StringArgumentType.word())
+                        .suggests((c, b) -> SharedSuggestionProvider.suggest(LlmService.status().settings().profileNames(), b))
+                        .executes(LlmCommands::setBotProfile))))
             .then(Commands.literal("reload").executes(c -> {
                 LlmService.reload();
                 return status(c);
             }))
-            .then(Commands.literal("test").executes(LlmCommands::test))
+            .then(Commands.literal("test").executes(c -> test(c, null))
+                .then(Commands.argument("profile", StringArgumentType.word())
+                    .suggests((c, b) -> SharedSuggestionProvider.suggest(LlmService.status().settings().profileNames(), b))
+                    .executes(c -> test(c, StringArgumentType.getString(c, "profile")))))
             .then(Commands.literal("trust").requires(s -> s.hasPermission(4)).executes(LlmCommands::trust))
             .then(Commands.literal("set")
                 .then(Commands.argument("setting", StringArgumentType.word())
                     .suggests((c, b) -> SharedSuggestionProvider.suggest(
                         Stream.concat(LlmSettings.KEYS.stream(), Stream.concat(Stream.of(HIRES), SERVER_LIMITS.keySet().stream())), b))
                     .then(Commands.argument("value", StringArgumentType.greedyString()).executes(LlmCommands::set))));
+    }
+
+    private static int listProfiles(CommandContext<CommandSourceStack> c) {
+        LlmSettings s = LlmService.status().settings();
+        for (String name : s.profileNames()) {
+            LlmSettings.Profile p = s.profile(name);
+            if (p == null) continue;
+            String marker = name.equalsIgnoreCase(s.activeProfile()) ? "* " : "  ";
+            String keyState = LlmService.keyStateForProfile(name).name();
+            String model = p.model().isEmpty() ? "(unset)" : p.model();
+            say(c, Component.literal(marker + name + " | model=" + model + " | key=" + keyState));
+        }
+        return 1;
+    }
+
+    private static int profileStatus(CommandContext<CommandSourceStack> c, String name) {
+        LlmSettings s = LlmService.status().settings();
+        LlmSettings.Profile p = s.profile(name);
+        if (p == null) return fail(c, Component.literal("Unknown LLM profile: " + name));
+        String active = name.equalsIgnoreCase(s.activeProfile()) ? " (active)" : "";
+        String keyState = LlmService.keyStateForProfile(name).name();
+        say(c, Component.literal("Profile " + p.name() + active + " | url=" + p.url()
+            + " | model=" + p.model() + " | routine=" + p.routineModel() + " | key=" + keyState));
+        return 1;
+    }
+
+    private static int useProfile(CommandContext<CommandSourceStack> c) {
+        String name = StringArgumentType.getString(c, "profile");
+        try {
+            LlmService.useProfile(name);
+            say(c, Component.literal("Active LLM profile set to: " + name));
+            return status(c);
+        } catch (LlmSettings.Invalid e) {
+            return fail(c, Component.translatable("autisnautics_npc.cmd.llm.refused", e.getMessage()));
+        } catch (IOException e) {
+            return fail(c, Component.translatable("autisnautics_npc.cmd.llm.write_failed"));
+        }
+    }
+
+    private static int setBotProfile(CommandContext<CommandSourceStack> c) {
+        String botName = StringArgumentType.getString(c, "name");
+        String profile = StringArgumentType.getString(c, "profile");
+        BotRecord rec = BotManager.get().registry.all().stream()
+            .filter(r -> r.name.equalsIgnoreCase(botName)).findFirst().orElse(null);
+        if (rec == null) return fail(c, Component.literal("Unknown bot: " + botName));
+        if (profile.equalsIgnoreCase(LlmSettings.DEFAULT_PROFILE)) {
+            rec.llmProfile = null;
+            BotManager.get().registry.setDirty();
+            say(c, Component.literal(rec.name + " now uses the active default LLM profile."));
+            return 1;
+        }
+        LlmSettings s = LlmService.status().settings();
+        if (s.profile(profile) == null) return fail(c, Component.literal("Unknown LLM profile: " + profile));
+        rec.llmProfile = profile;
+        BotManager.get().registry.setDirty();
+        say(c, Component.literal(rec.name + " now uses LLM profile: " + profile));
+        return 1;
     }
 
     private static int status(CommandContext<CommandSourceStack> c) {
@@ -105,10 +182,12 @@ final class LlmCommands {
     }
 
     /** One real request with a made-up bot: nothing in the world changes, but it counts against the budget. */
-    private static int test(CommandContext<CommandSourceStack> c) {
+    private static int test(CommandContext<CommandSourceStack> c, @javax.annotation.Nullable String profileName) {
         LlmService.poll();
-        LlmClient client = LlmService.client();
-        if (client == null) return status(c);
+        if (profileName != null && LlmService.status().settings().profile(profileName) == null)
+            return fail(c, Component.literal("Unknown LLM profile: " + profileName));
+        LlmClient client = profileName == null ? LlmService.client() : LlmService.clientForProfile(profileName);
+        if (client == null) return profileName == null ? status(c) : profileStatus(c, profileName);
         CommandSourceStack source = c.getSource();
         MinecraftServer server = source.getServer();
         UUID asker = source.getPlayer() == null ? new UUID(0, 0) : source.getPlayer().getUUID();
