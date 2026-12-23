@@ -1053,7 +1053,7 @@ public final class NpcCommands {
                 case MODE_OFF -> throw new SimpleCommandExceptionType(
                     Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
                 case DOWN -> throw new SimpleCommandExceptionType(
-                    Component.translatable("autisnautics_npc.msg.llm_down")).create();
+                    Component.literal(dev.autisnautics.npc.llm.LlmService.downReason())).create();
                 case NOT_YOURS -> throw new SimpleCommandExceptionType(
                     Component.translatable("autisnautics_npc.msg.not_yours", r.name, r.ownerName)).create();
             };
@@ -1077,7 +1077,7 @@ public final class NpcCommands {
                     case MODE_OFF -> throw new SimpleCommandExceptionType(
                         Component.translatable("autisnautics_npc.msg.llm_mode_off_one", failedRecord.name, failedRecord.name)).create();
                     case DOWN -> throw new SimpleCommandExceptionType(
-                        Component.translatable("autisnautics_npc.msg.llm_down")).create();
+                        Component.literal(dev.autisnautics.npc.llm.LlmService.downReason())).create();
                     case NOT_YOURS -> throw new SimpleCommandExceptionType(
                         Component.translatable("autisnautics_npc.msg.not_yours", failedRecord.name, failedRecord.ownerName)).create();
                     case ASKED -> 0;

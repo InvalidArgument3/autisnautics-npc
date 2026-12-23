@@ -502,7 +502,7 @@ public final class BotManager {
         if(r.work.command(bot,text)) return AskResult.ASKED;
         bot.record.currentWork().pause(bot.record);
         if (!bot.record.personal && (!NpcConfig.SERVER_FOR_HIRES.get() || !LlmService.active())) {
-            bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
+            bot.brain.say(Component.literal(LlmService.downReason()));
             return AskResult.DOWN;
         }
         submit(bot,asker,"",r.journal.owner(text));
@@ -645,7 +645,7 @@ public final class BotManager {
             Throwable cause = err instanceof java.util.concurrent.CompletionException && err.getCause() != null ? err.getCause() : err;
             LOG.warn("[autisnautics_npc] {} llm request failed: {}", r.name, cause == null ? "null answer" : cause.toString());
             if(behavior.revising()) { behavior.rejected("No revision available."); return; }
-            bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
+            bot.brain.say(Component.literal(LlmService.describeFailure(cause)));
             return;
         }
         ServerPlayer asker = server.getPlayerList().getPlayer(result.request().askerId());

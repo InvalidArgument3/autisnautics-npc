@@ -260,7 +260,7 @@ public final class VoicePlugin implements VoicechatPlugin {
             switch (manager.ask(target.entity, player, message)) {
                 case ASKED -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.llm_asked", target.name, message));
                 case MODE_OFF -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.llm_mode_off_one", target.name, target.name));
-                case DOWN -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.llm_down"));
+                case DOWN -> player.sendSystemMessage(Component.literal(dev.autisnautics.npc.llm.LlmService.downReason()));
                 case NOT_YOURS -> player.sendSystemMessage(Component.translatable("autisnautics_npc.msg.not_yours", target.name, target.ownerName));
             }
         }
