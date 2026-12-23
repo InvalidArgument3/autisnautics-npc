@@ -205,6 +205,26 @@ public final class OrderReader {
 
     private static Result say(JsonObject json) {
         String text = string(json, "text");
+        if (text == null && json.has("text") && !json.get("text").isJsonNull()) {
+            JsonElement e = json.get("text");
+            if (e.isJsonPrimitive()) text = e.getAsString();
+            else if (e.isJsonObject()) {
+                JsonObject obj = e.getAsJsonObject();
+                for (String k : new String[]{"text", "message", "reply", "content"}) {
+                    text = string(obj, k);
+                    if (text != null) break;
+                }
+            } else if (e.isJsonArray()) {
+                StringBuilder sb = new StringBuilder();
+                for (JsonElement item : e.getAsJsonArray()) {
+                    if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) {
+                        if (!sb.isEmpty()) sb.append(' ');
+                        sb.append(item.getAsString());
+                    }
+                }
+                if (!sb.isEmpty()) text = sb.toString();
+            }
+        }
         if (text == null) return Result.err(json.has("text") ? "The text must be words." : "text is missing.");
         if (text.length() > SAY_MAX) text = text.substring(0, SAY_MAX);
         return Result.ok(Order.say(text, null));

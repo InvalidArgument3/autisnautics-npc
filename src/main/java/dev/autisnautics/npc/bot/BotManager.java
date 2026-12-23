@@ -530,6 +530,7 @@ public final class BotManager {
             context+bot.record.order.describe().getString()+(context.isEmpty()?" | Helpers "+dev.autisnautics.npc.llm.Assignment.roster(bot):"")+" | "+bot.record.skills.context()+" | "+bot.brain.behavior.learningContext()+bot.record.journal.context(messages.getLast())+" | "+bot.record.watches.summary()+bot.record.places.context(bot,messages.getLast()), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
             inventory, List.copyOf(nearby), messages, List.of(), null);
         bot.brain.behavior.sent(request);
+        dev.autisnautics.npc.status.NpcStatusSync.beginThinking(bot);
         LlmService.ask(request,bot.record.personal?personal:NpcConfig.SERVER_FOR_HIRES.get()?LlmService.directorClient():null);
         return request;
     }
@@ -552,7 +553,10 @@ public final class BotManager {
                 lead.record.order.describe().getString(), lead.getX(), lead.getY(), lead.getZ(),
                 lead.getHealth(), java.util.Map.of(), List.of(), List.of(text),
                 members.stream().map(r -> r.id).toList(),destination);
-        for (var r : members) r.entity.brain.behavior.sent(request);
+        for (var r : members) {
+            r.entity.brain.behavior.sent(request);
+            dev.autisnautics.npc.status.NpcStatusSync.beginThinking(r.entity);
+        }
         LlmService.ask(request,lead.record.personal?personal:LlmService.directorClient());
         return true;
     }
@@ -566,7 +570,9 @@ public final class BotManager {
             var record=registry.get(id);
             if (record==null || record.entity==null) continue;
             var worker=record.entity;
-            if (worker.brain.behavior.receive(request) && worker.isAlive() && worker.brain.availableForTeam())
+            boolean received = worker.brain.behavior.receive(request);
+            if (received) dev.autisnautics.npc.status.NpcStatusSync.endThinking(worker);
+            if (received && worker.isAlive() && worker.brain.availableForTeam())
                 members.add(worker);
         }
         if (owner==null) return;
@@ -627,6 +633,7 @@ public final class BotManager {
         BotPlayer bot = r.entity;
         var behavior=bot.brain.behavior;
         if(!behavior.receive(result.request())) return;
+        dev.autisnautics.npc.status.NpcStatusSync.endThinking(bot);
         if(r.currentWork().receive(bot,onlineOwner(r),result)) return;
         if (result.error() != null || result.answer() == null) {
             Throwable err = result.error();
