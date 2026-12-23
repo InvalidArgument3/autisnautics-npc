@@ -260,7 +260,7 @@ public final class BotBrain {
         say(report);
         Order o = rec().order;
         if(!failed && o.automatic) rec().routes.delivered(bot,o);
-        if(o.supply && o.type==Order.Type.WITHDRAW && o.resume!=null && (o.resume.type==Order.Type.GATHER || o.resume.type==Order.Type.GOTO)
+        if(o.supply && o.type==Order.Type.WITHDRAW && o.resume!=null && (o.resume.type==Order.Type.GATHER || o.resume.type==Order.Type.GOTO || o.resume.type==Order.Type.BUILD || o.resume.type==Order.Type.ATTACK)
                 && o.progress>0 && ("minecraft:coal".equals(o.blocks) || "minecraft:charcoal".equals(o.blocks))) {
             // Only successful sources can be reused on the next batch. An empty
             // or unavailable source stays excluded for the rest of the order.
@@ -523,7 +523,7 @@ public final class BotBrain {
             action = "training";
             return;
         }
-        if((o.type==Order.Type.GOTO || o.type==Order.Type.GATHER) && !o.checkedHarnessSupply
+        if((o.type==Order.Type.GOTO || o.type==Order.Type.GATHER || o.type==Order.Type.BUILD || o.type==Order.Type.ATTACK) && !o.checkedHarnessSupply
                 && bot.onGround() && !bot.isPassenger() && bot.containerMenu==bot.inventoryMenu) {
             Order refill=rec().supplies.harnessSupply(bot,o);
             // A resumed trip may try the other fuel once if the first supply was empty.

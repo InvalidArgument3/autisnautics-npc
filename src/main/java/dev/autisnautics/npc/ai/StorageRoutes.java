@@ -204,6 +204,15 @@ public final class StorageRoutes {
             String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(fuel).toString();
             if(!trip.supplyAttempts.contains(id)) return sample;
         }
+        if(!atWorksite && StorageIndex.autoPull(bot)) {
+            for(var fuel:List.of(net.minecraft.world.item.Items.COAL,net.minecraft.world.item.Items.CHARCOAL)) {
+                var sample=new ItemStack(fuel);
+                String id=net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(fuel).toString();
+                BlockPos nearby=StorageIndex.findNearby(bot,sample);
+                if(nearby!=null && dev.autisnautics.npc.compat.Protection.canUse(bot,nearby)
+                        && !trip.supplyAttempts.contains(id+"@"+nearby.asLong())) return sample;
+            }
+        }
         return ItemStack.EMPTY;
     }
 
