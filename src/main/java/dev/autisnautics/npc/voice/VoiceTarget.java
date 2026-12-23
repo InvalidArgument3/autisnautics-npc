@@ -2,8 +2,12 @@ package dev.autisnautics.npc.voice;
 
 import dev.autisnautics.npc.llm.Address;
 
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,6 +21,26 @@ final class VoiceTarget {
     private static final Pattern PUNCT_ONLY = Pattern.compile("^[\\p{Punct}\\s]+$");
 
     record Named(String name, String message) {}
+
+    record ListenerCandidate(UUID id, String dimension, double distanceSqr, boolean connected, boolean playing) {}
+
+    /** Select up to {@code availableSlots} connected, non-playing listeners in the bot's dimension within {@code radius}. */
+    static Set<UUID> selectListeners(List<ListenerCandidate> candidates, String botDimension,
+                                     double radius, int availableSlots) {
+        if (botDimension == null || radius <= 0 || availableSlots <= 0 || candidates.isEmpty()) {
+            return Set.of();
+        }
+        double radiusSqr = radius * radius;
+        Set<UUID> selected = new LinkedHashSet<>();
+        for (ListenerCandidate c : candidates) {
+            if (selected.size() >= availableSlots) break;
+            if (!c.connected() || c.playing()) continue;
+            if (!botDimension.equals(c.dimension())) continue;
+            if (c.distanceSqr() > radiusSqr) continue;
+            selected.add(c.id());
+        }
+        return selected.isEmpty() ? Set.of() : Collections.unmodifiableSet(selected);
+    }
 
     /** Clean raw STT output and drop blanks or common non-speech artifacts. */
     static String clean(String raw) {

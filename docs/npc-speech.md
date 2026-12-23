@@ -1,6 +1,6 @@
 # Spoken NPC dialogue
 
-NPC whispers remain private. The owner hears a nearby NPC through a Simple Voice Chat entity channel that follows the NPC. Text still arrives at any range. Operators can test an awake NPC with `/npc speak Ada The airship is ready.` This calls the usual brain dialogue path, including its 200-tick duplicate suppression. The command also sends text when speech is off.
+NPC text whispers remain private to the owner and arrive at any range. Spoken voice audio is sent to all nearby connected Simple Voice Chat players in the same dimension within the server's broadcast range (default 48 blocks) through an entity channel that follows the NPC. Operators can test an awake NPC with `/npc speak Ada The airship is ready.` This calls the usual brain dialogue path, including its 200-tick duplicate suppression. The command also sends text when speech is off.
 
 ## Setup
 
@@ -8,7 +8,7 @@ NPC whispers remain private. The owner hears a nearby NPC through a Simple Voice
 2. In a separate Python environment on the server host run `python -m pip install "sanotts[piper]==0.7.1"` then `python tools/npc-speech.py`. Tested with Python 3.13 and piper-tts 1.9.2. Allow first-run model downloads. Leave the process running. It listens on 127.0.0.1 port 31218. Keep this unauthenticated service private to a trusted host.
 3. Add `-Dautisnautics_npc.ttsPort=31218` before the server JVM's main class or launch arguments. Omit the property to disable synthesis. Use the matching port if running a custom companion. The service accepts UTF-8 POSTs to /amy-nano and /kristin-nano and returns length-delimited audio/x-pcm, signed 16-bit little-endian mono at 48 kHz. Only the line is sent. With speech enabled, even whispers to owners outside voice range can reach the local service.
 
-The name's Java hash selects Amy for even values (Ada) and Kristin for odd ones (Iris). The companion linearly resamples 24 kHz output. The mod zero-pads the last 20 ms frame and hands the samples to the API's Opus audio player. One synthesis thread has eight queue slots. The server skips lines over 200 UTF-16 units, responses longer than 15 seconds, starts older than five seconds, and overlapping playback for the same owner. At most eight players run concurrently. Connection and read timeouts are 500 ms and four seconds. A synthesis error backs off for 30 seconds. Busy or unavailable audio can drop lines. Text is sent first.
+The name's Java hash selects Amy for even values (Ada) and Kristin for odd ones (Iris). The companion linearly resamples 24 kHz output. The mod zero-pads the last 20 ms frame and hands the samples to the API's Opus audio player. One synthesis thread has eight queue slots. The server skips lines over 200 UTF-16 units, responses longer than 15 seconds, starts older than five seconds, and overlapping playback for the same listener. At most eight listeners run concurrently. Connection and read timeouts are 500 ms and four seconds. A synthesis error backs off for 30 seconds. Busy or unavailable audio can drop lines. Text is sent first.
 
 ## Optional masculine preset
 
