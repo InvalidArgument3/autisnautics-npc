@@ -239,6 +239,7 @@ public final class WorkGoal {
         if(b.record.team!=null || !b.record.trainingPlan.isEmpty()){
             say(b,"Finish team work or training first."); return;
         }
+        b.record.work.pause(b.record);
         chat=true; task=text; owner=player.getUUID(); dimension=world(b);
         try {
             define(b,player,spec);
