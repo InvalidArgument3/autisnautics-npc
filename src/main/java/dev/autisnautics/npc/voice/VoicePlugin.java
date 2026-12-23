@@ -93,6 +93,8 @@ public final class VoicePlugin implements VoicechatPlugin {
         }
 
         @Override public void speak(BotPlayer bot, ServerPlayer owner, String line) {
+            String spoken = Synthesis.sanitize(line);
+            if (spoken == null) return;
             UUID listener = owner.getUUID();
             if (!isConnected(listener)) return;
             var server = owner.server;
@@ -101,7 +103,7 @@ public final class VoicePlugin implements VoicechatPlugin {
             worker.execute(() -> {
                 if (System.nanoTime() > deadline || System.nanoTime() < retryAfter) return;
                 try {
-                    short[] pcm = Synthesis.request(port, name, line);
+                    short[] pcm = Synthesis.request(port, name, spoken);
                     server.execute(() -> {
                         if (System.nanoTime() < deadline) play(bot, owner, pcm);
                     });

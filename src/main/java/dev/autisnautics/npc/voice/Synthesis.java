@@ -7,9 +7,39 @@ import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class Synthesis {
     static final int MAX_BYTES = 48000 * 2 * 15;
+    private static final List<String> SKIP_PREFIXES = List.of(
+        "steps:",
+        "plan:",
+        "working on inventory totals",
+        "retry in "
+    );
+    private static final Pattern NAMESPACE = Pattern.compile("#?[a-z0-9_.-]+:(?=[a-z0-9_/-])");
+    private static final Pattern SEPARATORS = Pattern.compile("[_/]+");
+    private static final Pattern BRACKETS = Pattern.compile("[\\[\\]{}]");
+    private static final Pattern EMPTY_PARENS = Pattern.compile("\\(\\s*\\)");
+    private static final Pattern MULTI_SPACE = Pattern.compile("\\s+");
+
+    static String sanitize(String line) {
+        if (line == null) return null;
+        String trimmed = line.strip();
+        if (trimmed.isEmpty()) return null;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        for (String prefix : SKIP_PREFIXES) {
+            if (lower.startsWith(prefix)) return null;
+        }
+        String s = NAMESPACE.matcher(trimmed).replaceAll("");
+        s = SEPARATORS.matcher(s).replaceAll(" ");
+        s = BRACKETS.matcher(s).replaceAll("");
+        s = EMPTY_PARENS.matcher(s).replaceAll("");
+        s = MULTI_SPACE.matcher(s).replaceAll(" ").strip();
+        return s.isEmpty() ? null : s;
+    }
 
     static String voice(String name, String masculineNames) {
         for (String selected : masculineNames.split(","))

@@ -32,6 +32,25 @@ class SynthesisTest {
             assertThrows(IOException.class, () -> Synthesis.frames(new byte[size]));
     }
 
+    @Test void sanitizeSkipsDebugAndStatusLines() {
+        assertNull(Synthesis.sanitize(null));
+        assertNull(Synthesis.sanitize("   "));
+        assertNull(Synthesis.sanitize("Steps: diamond 1 minecraft:diamond_ore after []"));
+        assertNull(Synthesis.sanitize("plan: mine iron"));
+        assertNull(Synthesis.sanitize("Working on inventory totals (minecraft:diamond=1)"));
+        assertNull(Synthesis.sanitize("Retry in 10s. Failed Milestone stock not reached."));
+        assertNull(Synthesis.sanitize("  RETRY IN 5s"));
+    }
+
+    @Test void sanitizeHumanizesIdsAndPunctuation() {
+        assertEquals("Found diamond ore", Synthesis.sanitize("Found minecraft:diamond_ore"));
+        assertEquals("Need ores diamond", Synthesis.sanitize("Need #c:ores/diamond"));
+        assertEquals("Using crushing wheel", Synthesis.sanitize("Using create:crushing_wheel"));
+        assertEquals("Got iron ingot", Synthesis.sanitize("Got [iron_ingot] ()"));
+        assertEquals("Hello there!", Synthesis.sanitize("  Hello   there!  "));
+        assertNull(Synthesis.sanitize("[] () {}"));
+    }
+
     @Test void routesVoicesAndRejectsRedirects() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", request -> {
