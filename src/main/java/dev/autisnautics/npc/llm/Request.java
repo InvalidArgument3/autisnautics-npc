@@ -191,9 +191,10 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         system.addProperty("role","system");
         system.addProperty("content",conversation()?CHAT:settlement()?guidance():coaching() ? TACTICS : development ? DEVELOPER : !workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
             "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
-            +" Talk naturally in character. For casual chat, greetings, or questions, reply with {\"action\":\"say\",\"text\":\"...\"}."
-            +" For broad or multi-item requests, break them down into concrete target items with {\"action\":\"objective\",\"targets\":[{\"item\":\"namespace:id\",\"count\":1},...]} or a valid plan/single order using existing actions."
-            +" If a request is ambiguous, missing details, or cannot be executed yet, ask one natural clarifying question with say instead of returning an invalid order.");
+            +" NEVER use action=say to claim you are starting, going to do, mining, crafting, gathering, or moving; emit the matching order or objective action instead (say alone executes nothing)."
+            +" Do NOT guess Minecraft recipes, tool tiers, or missing materials from memory; emit the objective/craft/gather order and let the built-in planner compute the real dependency tree and report actual blockers."
+            +" For broad or multi-item requests, emit {\"action\":\"objective\",\"targets\":[{\"item\":\"namespace:id\",\"count\":1},...]} or a single valid order."
+            +" Use {\"action\":\"say\",\"text\":\"...\"} strictly for casual chat, answering questions, reporting real planner errors, or asking one concise clarifying question when the goal is genuinely ambiguous.");
         messages.add(system);
         messages.addAll(body.getAsJsonArray("messages"));
         body.add("messages",messages);
