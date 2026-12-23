@@ -442,8 +442,8 @@ public final class Snapshots implements Dispatcher.Supplies {
         List<ItemStack> stacks = new ArrayList<>();
         for (int i = 0; i < 36 + extra.size(); i++) {
             ItemStack s = i < 36 ? bot.getInventory().getItem(i) : extra.get(i-36);
-            if (s.isEmpty() || s.isStackable() || s.getItem() instanceof net.minecraft.world.item.ArmorItem) continue;
-            List<Object> one = Arrays.asList(BuiltInRegistries.ITEM.getId(s.getItem()), s.get(DataComponents.TOOL), InventoryHelper.nearlyBroken(s));
+            if (s.isEmpty() || s.isStackable() || !InventoryHelper.usable(bot, s) || s.getItem() instanceof net.minecraft.world.item.ArmorItem) continue;
+            List<Object> one = Arrays.asList(BuiltInRegistries.ITEM.getId(s.getItem()), s.get(DataComponents.TOOL));
             if (key.contains(one)) continue;
             key.add(one);
             stacks.add(s);
@@ -467,7 +467,7 @@ public final class Snapshots implements Dispatcher.Supplies {
         boolean needsTool = st.requiresCorrectToolForDrops(), harvest = !needsTool || tools.claws.harvests(st);
         float speed = 1, best = needsTool ? 0 : 1;
         for (ItemStack s : tools.stacks) {
-            if (InventoryHelper.nearlyBroken(s) || needsTool && !s.isCorrectToolForDrops(st)) continue;
+            if (needsTool && !s.isCorrectToolForDrops(st)) continue;
             harvest = true;
             float v = s.getDestroySpeed(st), score = v;
             if (score > best) {

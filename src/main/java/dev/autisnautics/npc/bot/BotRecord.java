@@ -52,6 +52,8 @@ public final class BotRecord {
     public UUID trainingMember;
     public String specialty = "balanced";
     public boolean autoWaystones;
+    /** Stop using a tool just before it breaks. Off: tools are used up. */
+    public boolean preserveTools;
     public final dev.autisnautics.npc.llm.SkillBook skills=new dev.autisnautics.npc.llm.SkillBook();
     public boolean personal;
     public final dev.autisnautics.npc.llm.Assignment assignment=new dev.autisnautics.npc.llm.Assignment();
@@ -154,6 +156,7 @@ public final class BotRecord {
         t.putString("specialty", specialty);
         t.putBoolean("autoEquip", autoEquip);
         t.putBoolean("autoWaystones", autoWaystones);
+        if (preserveTools) t.putBoolean("preserveTools", true);
         t.put("routes", routes.save());
         t.put("supplies", supplies.save());
         t.put("assignment",assignment.save());
@@ -216,6 +219,7 @@ public final class BotRecord {
         if (t.contains("specialty")) r.specialty = t.getString("specialty");
         r.autoEquip = t.getBoolean("autoEquip");
         r.autoWaystones = t.getBoolean("autoWaystones");
+        r.preserveTools = t.getBoolean("preserveTools");
         r.routes.load(t);
         r.supplies.load(t.getList("supplies", net.minecraft.nbt.Tag.TAG_COMPOUND));
         r.order = Order.load(t.getCompound("order"));

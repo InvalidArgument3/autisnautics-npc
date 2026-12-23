@@ -357,11 +357,11 @@ public final class Crafter {
             Set.copyOf(bannedRecipes), Set.copyOf(avoid), pool.sources(o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
     }
 
-    private static void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {
+    private void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {
         if (s.isEmpty()) return;
         // used up only if there is nothing special about it: not worn, named, enchanted or filled
         if (s.getComponentsPatch().isEmpty()) stock.merge(id(s.getItem()), s.getCount(), Integer::sum);
-        if (s.get(DataComponents.TOOL) != null && !InventoryHelper.nearlyBroken(s)) tools.add(id(s.getItem()));
+        if (s.get(DataComponents.TOOL) != null && InventoryHelper.usable(bot, s)) tools.add(id(s.getItem()));
     }
 
     private static String id(Item i) {
@@ -1387,7 +1387,7 @@ public final class Crafter {
         }
         RecipeSupplies.prepare(bot, h, false, true);
         Ingredient tool = CraftPlanning.boardTool(h.value());
-        Predicate<ItemStack> usable = s -> tool.test(s) && !InventoryHelper.nearlyBroken(s);
+        Predicate<ItemStack> usable = s -> tool.test(s) && InventoryHelper.usable(bot, s);
         if (slotOf(usable) < 0) Packs.fetch(bot, usable, 1);
         int input = slotOf(s -> s.getComponentsPatch().isEmpty() && h.value().getIngredients().getFirst().test(s));
         if (input < 0 || slotOf(usable) < 0) {

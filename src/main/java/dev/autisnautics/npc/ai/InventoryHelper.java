@@ -12,6 +12,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ShearsItem;
+import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -65,37 +67,34 @@ public final class InventoryHelper {
         return best;
     }
 
-    /** Best tool for the block, preferring one that gets drops. -1 = hand is as good as anything. */
-    public static int bestTool(Player p, BlockState state) {
-        Inventory inv = p.getInventory();
-        int best = -1;
-        float bestScore = state.requiresCorrectToolForDrops() ? 0f : 1f;
-        for (int i = 0; i < 36; i++) {
-            ItemStack s = inv.getItem(i);
-            if (s.isEmpty() || nearlyBroken(s)) continue;
-            float speed = s.getDestroySpeed(state);
-            boolean drops = !state.requiresCorrectToolForDrops() || s.isCorrectToolForDrops(state);
-            if (!drops) continue;
-            float score = speed;
-            if (score > bestScore) {
-                bestScore = score;
-                best = i;
-            }
-        }
-        return best;
+    /** Rates a stack for a block it can harvest; {@code progress} as from {@link BlockState#getDestroyProgress}. */
+    public static ToolChoice rate(ItemStack s, BlockState state, float progress) {
+        var tool = s.get(DataComponents.TOOL);
+        boolean weapon = s.getItem() instanceof SwordItem || tool != null && tool.damagePerBlock() > 1;
+        return new ToolChoice(s.getDestroySpeed(state), progress, s.isDamageableItem(), weapon, s.isEnchanted(),
+            s.getItem() instanceof ShearsItem, s.getMaxDamage(), s.getDamageValue());
     }
 
-    /** Destroy speed of the best tool, for planning (ignores enchantments and effects). */
+    /** Destroy speed of the fastest tool, for planning (ignores enchantments and effects). {@link Miner} may pick a plainer one. */
     public static float bestSpeed(Player p, BlockState state) {
-        int slot = bestTool(p, state);
-        return slot < 0 ? 1f : Math.max(1f, p.getInventory().getItem(slot).getDestroySpeed(state));
+        float best = 1;
+        for (ItemStack s : p.getInventory().items) {
+            if (s.isEmpty() || !usable(p, s) || state.requiresCorrectToolForDrops() && !s.isCorrectToolForDrops(state)) continue;
+            best = Math.max(best, s.getDestroySpeed(state));
+        }
+        return best;
     }
 
     public static boolean canHarvest(Player p, BlockState state) {
         if (!state.requiresCorrectToolForDrops()) return true;
         Inventory inv = p.getInventory();
-        for (int i = 0; i < 36; i++) if (!nearlyBroken(inv.getItem(i)) && inv.getItem(i).isCorrectToolForDrops(state)) return true;
+        for (int i = 0; i < 36; i++) if (usable(p, inv.getItem(i)) && inv.getItem(i).isCorrectToolForDrops(state)) return true;
         return dev.autisnautics.npc.compat.DiggingClaws.canHarvest(p,state);
+    }
+
+    /** May this bot wear the tool down further? Only one told to spare its tools leaves the last uses alone. */
+    public static boolean usable(Player p, ItemStack tool) {
+        return !(p instanceof dev.autisnautics.npc.bot.BotPlayer b && b.record.preserveTools && nearlyBroken(tool));
     }
 
     public static boolean nearlyBroken(ItemStack s) {

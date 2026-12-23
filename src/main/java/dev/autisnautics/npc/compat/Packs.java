@@ -192,9 +192,11 @@ public final class Packs {
     /** Retrieve one suitable tool only after the survey found a block we cannot harvest. */
     public static boolean retrieveTool(BotPlayer bot, net.minecraft.world.level.block.state.BlockState state) {
         if (state == null || InventoryHelper.canHarvest(bot, state)) return false;
+        float hardness = Math.max(0.01f, state.getDestroySpeed(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO));
         var best = contents(bot).stream()
-            .filter(s -> !isPack(s) && !InventoryHelper.nearlyBroken(s) && s.isCorrectToolForDrops(state))
-            .max(java.util.Comparator.comparingDouble(s -> s.getDestroySpeed(state))).orElse(ItemStack.EMPTY);
+            .filter(s -> !isPack(s) && InventoryHelper.usable(bot, s) && s.isCorrectToolForDrops(state))
+            .reduce((a, b) -> InventoryHelper.rate(b, state, b.getDestroySpeed(state) / hardness / 30)
+                .betterThan(InventoryHelper.rate(a, state, a.getDestroySpeed(state) / hardness / 30)) ? b : a).orElse(ItemStack.EMPTY);
         return !best.isEmpty() && fetch(bot, s -> ItemStack.isSameItemSameComponents(s, best), 1) == 1;
     }
 
