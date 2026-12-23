@@ -406,18 +406,7 @@ public final class WorkGoal {
         pending=BotManager.get().workRequest(b,player,context,prompt);
     }
     private void define(BotPlayer b,ServerPlayer player,JsonObject answer){
-        Map<String,Integer> totals=new TreeMap<>();
-        if(answer.has("targets")) for(var entry:answer.getAsJsonArray("targets")){
-            var target=entry.getAsJsonObject();
-            String id=ResourceLocation.parse(target.get("item").getAsString()).toString();
-            var amount=target.getAsJsonPrimitive("count");
-            if(!amount.isNumber()) throw new IllegalArgumentException();
-            int n=amount.getAsBigDecimal().intValueExact();
-            if(n<1 || n>2304 || totals.size()>=16 || totals.containsKey(id))
-                throw new IllegalArgumentException();
-            int current=count(b,id);
-            totals.put(id,n+(target.has("additional") && target.get("additional").getAsBoolean()?current:0));
-        }
+        Map<String,Integer> totals=ObjectiveTargets.parse(answer, id->count(b,id));
         BlockPos pos=null;
         if(answer.has("x") || answer.has("y") || answer.has("z")){
             var move=answer.deepCopy(); move.addProperty("action","goto");
