@@ -12,7 +12,7 @@
     {
       "type": "patchouli:text",
       "title": "Recipes & Inspection",
-      "text": "$(li)$(#006680)/npc recipes$() lists the recipes known to the survival planner.$(li)If a step requires a crafting table, furnace, or raw block, the bot locates or gathers what it needs nearby.$(li)Use $(#006680)/npc info <bot>$() to watch the current acquisition step."
+      "text": "$(li)$(#006680)/npc recipes$() lists the recipes known to the survival planner.$(li)If a step requires a crafting table, furnace, or raw block, the bot locates or gathers what it needs nearby.$(li)For interchangeable tag ingredients, bots prefer nearby compatible resources and use up a short nearby supply before going further.$(li)Large craft steps keep running as long as new items arrive; only an idle step with nothing new for 30 minutes ends, naming the cause and step.$(li)Use $(#006680)/npc info <bot>$() to watch the current acquisition step."
     }
   ]
 }

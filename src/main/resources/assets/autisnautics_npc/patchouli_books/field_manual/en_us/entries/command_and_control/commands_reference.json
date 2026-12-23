@@ -17,12 +17,17 @@
     {
       "type": "patchouli:text",
       "title": "Tasks & Logistics",
-      "text": "$(li)$(#006680)/npc acquire <bot> <item> [count]$() (alias $(#006680)/npc craft$())$(li)$(#006680)/npc gather <bot> [tag] <block> [radius] [count]$()$(li)$(#006680)/npc deposit <bot> <pos> [item] [count]$()$(li)$(#006680)/npc withdraw <bot> <pos> [item] [count]$()$(li)$(#006680)/npc build <bot> <name> [dry|pos [facing]]$()$(li)$(#006680)/npc give <bot> <to> <item> [count]$()"
+      "text": "$(li)$(#006680)/npc acquire <bot> <item> [count]$() (alias $(#006680)/npc craft$())$(li)$(#006680)/npc gather <bot> [tag] <block> [radius] [count]$()$(li)$(#006680)/npc deposit <bot> <pos> [item] [count]$()$(li)$(#006680)/npc withdraw <bot> <pos> [item] [count]$()$(li)$(#006680)/npc sort [bot]$()$(li)$(#006680)/npc storage marked-only on|off$()$(li)$(#006680)/npc build <bot> <name> [dry|pos [facing]]$()$(li)$(#006680)/npc give <bot> <to> <item> [count]$()"
     },
     {
       "type": "patchouli:text",
       "title": "Gear, Parties, LLM & Ops",
-      "text": "$(li)$(#006680)/npc equip|unequip <bot> [item]$()$(li)$(#006680)/npc stow|unstow <bot> [item]$()$(li)$(#006680)/npc party create|invite|join|leave|info$()$(li)$(#006680)/npc mode <bot> script|llm$() & $(#006680)/npc ask <bot> \"text\"$()$(li)$(l)Op:$() $(#006680)/npc hire$(), $(#006680)/npc spawn$(), $(#006680)/npc stats [json]$(), $(#006680)/npc recipes$(), $(#006680)/npc llm status|set|test$()"
+      "text": "$(li)$(#006680)/npc equip|unequip <bot> [item]$()$(li)$(#006680)/npc stow|unstow <bot> [item]$()$(li)$(#006680)/npc claim npcs block|allow$()$(li)$(#006680)/npc party create|invite|join|leave|info$()$(li)$(#006680)/npc mode <bot> script|llm$() & $(#006680)/npc ask <bot> \"text\"$()$(li)$(l)Op:$() $(#006680)/npc hire$(), $(#006680)/npc spawn$(), $(#006680)/npc stats [json]$(), $(#006680)/npc recipes$(), $(#006680)/npc llm status|set|test$()"
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Changing Skins (/npc skin)",
+      "text": "Owners and ops can change an ally's skin ($(o)all$() and $(o)g1..g9$() work). Persists through death, contracts, logouts, and restarts.$(br)$(li)$(#006680)/npc skin <bot> player <name>$(): Java account skin (needs internet for offline players).$(li)$(#006680)/npc skin <bot> default <skin> [classic|slim]$(): $(o)steve$(), $(o)alex$(), $(o)ari$(), $(o)efe$(), $(o)kai$(), $(o)makena$(), $(o)noor$(), $(o)sunny$(), or $(o)zuri$().$(li)$(#006680)/npc skin <bot> url <https> [classic|slim]$(): signed via MineSkin (public; toggle $(o)links$() under $(o)[skins]$() in $(o)autisnautics_npc-server.toml$()).$(li)$(#006680)/npc skin <bot> reset$(): restore hiring/default skin."
     }
   ]
 }

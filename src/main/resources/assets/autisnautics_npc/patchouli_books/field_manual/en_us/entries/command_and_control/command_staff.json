@@ -18,7 +18,7 @@
     {
       "type": "patchouli:text",
       "title": "Command Wheel",
-      "text": "While holding the Command Staff in either hand, press $(l)$(k:key.autisnautics_npc.wheel)$() (default $(l)R$(), rebindable in Controls) to open the radial $(l)Command Wheel$().$(br2)Modes: Follow, Stay, Move, Guard, Attack, Gather, Craft, Deposit, Withdraw, Clear selection, Formation, and Group."
+      "text": "While holding the Command Staff in either hand, press $(l)$(k:key.autisnautics_npc.wheel)$() (default $(l)R$(), rebindable in Controls) to open the radial $(l)Command Wheel$().$(br2)Modes: Follow, Stay, Move, Guard, Attack, Gather, Craft, Deposit, Withdraw, Clear selection, Formation, Group, and Sorting."
     },
     {
       "type": "patchouli:text",
@@ -28,17 +28,27 @@
     {
       "type": "patchouli:text",
       "title": "Select NPCs",
-      "text": "Hold the wheel key and release over $(l)Select$(). Toggle your NPCs, including sleeping ones, and press Done. Then choose the next staff order. Removing the last check leaves nobody selected. Use Clear to restore nearby broadcast."
+      "text": "Hold the wheel key and release over $(l)Select$(). Toggle your NPCs, including sleeping ones, and press Done. $(l)All$() and $(l)None$() change the whole list, and $(l)G1$()–$(l)G9$() select members of that group. With many bots, use the arrows or mouse wheel to page. Removing the last check leaves nobody selected. Use Clear to restore nearby broadcast."
     },
     {
       "type": "patchouli:text",
       "title": "Mark Supplies",
-      "text": "Select your NPCs, choose $(l)Supply$() and click a chest or barrel within reach. They can search its current contents for crafting and building materials. Click again to revoke access. Use $(#006680)/npc supply Cora list$() to check marks."
+      "text": "Select your NPCs, choose $(l)Supply$() and click a loaded inventory within reach to mark it for them. Click again to remove the mark. Marks are saved, dropped if the container is removed, and show a $(l)green outline$() within 64 blocks while holding the staff. Marks never override claims.$(br2)Run $(#006680)/npc storage marked-only on$() to stop your bots from taking from unmarked nearby containers ($(#006680)off$() restores it; server config: $(o)autoPullNearby = false$())."
     },
     {
       "type": "patchouli:text",
       "title": "Protect Terrain",
-      "text": "Choose $(l)Protect$() and click two opposite corners. Your bots may walk through the box and use storage, but cannot mine or build there. Use $(#006680)/npc protect 16$() for a box around you, $(#006680)/npc protect list$() to inspect, or $(#006680)/npc protect remove x y z$() with a point inside."
+      "text": "Choose $(l)Protect$() and click two opposite corners. This blocks orders, pathfinding, harness mining, block-changing tools, farmland trampling, and explosions caused by your bots inside the box, while letting them walk through and use storage. Zones show an $(l)orange outline$() while holding the staff.$(br2)Use $(#006680)/npc protect 16$(), $(#006680)/npc protect list$(), or $(#006680)/npc protect remove x y z$(). To keep $(o)other players'$() bots out, use a claim."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Sorting Containers",
+      "text": "Select your bots, pick $(l)Sorting$() on the wheel, and right-click a container within reach to set its role: $(l)Inbox$() (source), $(l)Filtered$() (rule-matched), $(l)Overflow$() (fallback), or $(l)None$() (receives existing items when $(l)Smart$() is on).$(br2)Rules accept items ($(o)diamond$(), $(o)create:andesite_alloy$()), tags ($(o)#c:ingots$()), wildcards ($(o)*_ore$()), or $(o)!$() to exclude. Priority: exact item, tag/wildcard, Smart, then overflow."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "Running a Sort Job",
+      "text": "Right-click air or a non-container while still on $(l)Sorting$() to start, or use $(#006680)/npc sort [bot]$(). The bot walks between containers and carries items on foot until nothing left in the Inbox can be placed, then whispers what remained and why. Double chests count as one container."
     }
   ]
 }

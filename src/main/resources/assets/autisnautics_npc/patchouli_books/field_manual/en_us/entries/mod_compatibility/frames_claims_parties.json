@@ -12,7 +12,7 @@
     {
       "type": "patchouli:text",
       "title": "Claims & Parties",
-      "text": "$(li)$(l)Open Parties and Claims$(): bots have exactly their owner's claim rights and never bypass claims.$(br2)$(li)$(l)FTB Teams$(): parties - create, invite, join, and leave; bots defend party members and never attack party members or allies."
+      "text": "$(li)$(l)Open Parties and Claims$(): bots have exactly their owner's claim rights and never bypass claims. Stand in a claim and run $(#006680)/npc claim npcs block$() to block other players' bots (including party members and allies) from entering, pathing, breaking, placing, using blocks/entities, picking up items, or attacking there; bots already inside can walk out but not return. $(#006680)/npc claim npcs allow$() reverts it (default: allow).$(br2)$(li)$(l)FTB Teams$(): parties - create, invite, join, and leave; bots defend party members and never attack party members or allies."
     }
   ]
 }
