@@ -54,4 +54,11 @@ class WorkGoalTargetsTest {
             .getAsJsonObject();
         assertThrows(IllegalArgumentException.class, () -> ObjectiveTargets.parse(zeroCount, id -> 0));
     }
+
+    @Test
+    void parsesModdedItemIdsAndNormalizesCase() {
+        var json = JsonParser.parseString("{\"action\":\"objective\",\"targets\":[{\"item\":\"Create:Crushing_Wheel\"}]}")
+            .getAsJsonObject();
+        assertEquals(Map.of("create:crushing_wheel", 1), ObjectiveTargets.parse(json, id -> 0));
+    }
 }

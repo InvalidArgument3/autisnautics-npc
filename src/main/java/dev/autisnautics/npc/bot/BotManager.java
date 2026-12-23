@@ -699,6 +699,7 @@ public final class BotManager {
         if(behavior.revising()) { behavior.rejected("Expected revised behavior."); return; }
         OrderReader.Result read = OrderReader.read(result.answer(), bot, asker);
         if (read.error() != null) {
+            LOG.warn("[autisnautics_npc] {} order rejected: reason={} raw={}", r.name, read.error(), result.answer());
             bot.brain.say(Component.literal(read.error()));
             return;
         }

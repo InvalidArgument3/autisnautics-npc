@@ -243,6 +243,8 @@ public final class WorkGoal {
         try {
             define(b,player,spec);
         } catch(RuntimeException bad){
+            String reason = bad.getMessage() == null || bad.getMessage().isBlank() ? bad.getClass().getSimpleName() : bad.getClass().getSimpleName()+": "+bad.getMessage();
+            LOG.warn("[autisnautics_npc] {} objective rejected for '{}': reason={} raw={}", b.record.name, text, reason, spec);
             say(b,spec.has("washer")?"Washer design unavailable. "+bad.getMessage():"I need a valid item, quantity or reachable destination for that task.");return;
         }
         hold(b); state="Active";turns=1;cooldown=100;
@@ -408,25 +410,29 @@ public final class WorkGoal {
     private void define(BotPlayer b,ServerPlayer player,JsonObject answer){
         Map<String,Integer> totals=ObjectiveTargets.parse(answer, id->count(b,id));
         BlockPos pos=null;
-        if(answer.has("x") || answer.has("y") || answer.has("z")){
+        if((answer.has("x") && !answer.get("x").isJsonNull()) || (answer.has("y") && !answer.get("y").isJsonNull()) || (answer.has("z") && !answer.get("z").isJsonNull())){
             var move=answer.deepCopy(); move.addProperty("action","goto");
-            pos=OrderReader.read(move,b,player).order().pos;
+            var read=OrderReader.read(move,b,player);
+            if(read.error()!=null) throw new IllegalArgumentException("Invalid destination: "+read.error());
+            pos=read.order().pos;
         }
         Order transfer=null;
-        if(answer.has("delivery")){
+        if(answer.has("delivery") && !answer.get("delivery").isJsonNull()){
             var deposit=answer.getAsJsonObject("delivery").deepCopy();
             deposit.addProperty("action","deposit");
-            transfer=OrderReader.read(deposit,b,player).order();
-            if(transfer==null || transfer.blocks==null || transfer.count<=0) throw new IllegalArgumentException();
+            var read=OrderReader.read(deposit,b,player);
+            if(read.error()!=null) throw new IllegalArgumentException("Invalid delivery: "+read.error());
+            transfer=read.order();
+            if(transfer==null || transfer.blocks==null || transfer.count<=0) throw new IllegalArgumentException("Delivery missing item or positive count");
         }
-        var blueprint=answer.has("blueprint")?new Construction(answer.getAsJsonArray("blueprint")):null;
+        var blueprint=answer.has("blueprint") && !answer.get("blueprint").isJsonNull()?new Construction(answer.getAsJsonArray("blueprint")):null;
         WasherDesign design=null;
-        if(answer.has("washer") && answer.get("washer").getAsBoolean()){
+        if(answer.has("washer") && !answer.get("washer").isJsonNull() && answer.get("washer").getAsBoolean()){
             if(blueprint!=null)throw new IllegalArgumentException("Choose washer or blueprint");
             design=WasherDesign.find(b);
             blueprint=design.construction();
         }
-        if(totals.isEmpty() && pos==null && transfer==null && blueprint==null) throw new IllegalArgumentException();
+        if(totals.isEmpty() && pos==null && transfer==null && blueprint==null) throw new IllegalArgumentException("No valid target, destination, delivery, or blueprint");
         setSteps(b,answer);
         wake=answer.has("wake")?Wake.parse(b,answer.getAsJsonObject("wake")):null;
         revisePlan(b,answer);
