@@ -678,7 +678,8 @@ public final class BotManager {
             if("say".equals(action.getAsString())){
                 var read=OrderReader.read(result.answer(),bot,asker);
                 if(read.error()==null)r.journal.event("Reply: "+read.order().blocks);
-                tell(r,Component.literal(read.error()!=null?read.error():read.order().blocks));
+                if(read.error()!=null) tell(r,Component.literal(read.error()));
+                else for(String part : splitReply(read.order().blocks, 200, 6)) tell(r,Component.literal(part));
                 return;
             }
             if("none".equals(action.getAsString())){
@@ -973,6 +974,45 @@ public final class BotManager {
     }
 
     // ------------------------------------------------------------------ messages
+
+    /** Split a long reply at word boundaries into at most {@code maxParts} chunks of {@code maxLen} chars. */
+    public static List<String> splitReply(String text, int maxLen, int maxParts) {
+        if (text == null || text.isEmpty()) return List.of();
+        String s = text.strip();
+        if (s.length() <= maxLen || maxParts <= 1) {
+            return List.of(s.length() <= maxLen ? s : s.substring(0, Math.max(1, maxLen - 3)).stripTrailing() + "...");
+        }
+        List<String> parts = new ArrayList<>();
+        int pos = 0;
+        while (pos < s.length() && parts.size() < maxParts) {
+            while (pos < s.length() && Character.isWhitespace(s.charAt(pos))) pos++;
+            if (pos >= s.length()) break;
+            if (s.length() - pos <= maxLen) {
+                parts.add(s.substring(pos).stripTrailing());
+                break;
+            }
+            if (parts.size() == maxParts - 1) {
+                int cut = pos + Math.max(1, maxLen - 3);
+                int space = lastWhitespace(s, pos, cut);
+                if (space > pos) cut = space;
+                parts.add(s.substring(pos, cut).stripTrailing() + "...");
+                break;
+            }
+            int limit = pos + maxLen;
+            int space = lastWhitespace(s, pos, limit);
+            int end = space > pos ? space : limit;
+            parts.add(s.substring(pos, end).stripTrailing());
+            pos = end;
+        }
+        return parts;
+    }
+
+    private static int lastWhitespace(String s, int from, int to) {
+        for (int i = Math.min(to, s.length()) - 1; i > from; i--) {
+            if (Character.isWhitespace(s.charAt(i))) return i;
+        }
+        return -1;
+    }
 
     /** Use the recipient's incoming whisper format without dispatching a chat command. */
     public void tell(BotRecord r, Component msg) {

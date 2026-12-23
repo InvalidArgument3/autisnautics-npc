@@ -46,7 +46,7 @@ public final class OrderReader {
     private static final int MAX_GUARD_RADIUS = 48;
     private static final int MAX_DISTANCE = 128;
     private static final int ATTACK_RANGE = 32;
-    private static final int SAY_MAX = 200;
+    private static final int SAY_MAX = 1200;
 
     public static Result read(JsonObject json, BotPlayer bot, ServerPlayer asker) {
         if (json == null) return Result.err("No action given.");
