@@ -1,5 +1,7 @@
 package dev.autisnautics.npc.llm;
 
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
@@ -9,6 +11,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AccountClientTest {
     @TempDir Path root;
+
+    @BeforeAll static void requireLinux(){
+        Assumptions.assumeTrue(System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("linux"));
+    }
 
     private Path fake(Providers provider,String output) throws Exception {
         var home=root.resolve(provider.cli());

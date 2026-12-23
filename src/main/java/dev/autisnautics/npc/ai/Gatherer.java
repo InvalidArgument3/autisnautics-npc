@@ -411,7 +411,7 @@ public final class Gatherer {
             detourTicks = 0;
             divesBefore = brain.dives();
             deferredScaffolds = 0;
-            if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
+            if (!forClimbing && NpcConfig.ALLOW_PLACING.get() && !nav.hasMobilityGear() && BlockFinder.high(bot.serverLevel(), current)) { // needs something to climb on
                 int need = Math.min(32, current.getY() - bot.getBlockY());
                 if (InventoryHelper.scaffolds(bot) < need) {
                     // Reach equipment takes effect on the next player tick.

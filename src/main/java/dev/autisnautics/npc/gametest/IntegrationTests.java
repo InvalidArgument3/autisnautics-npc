@@ -3743,6 +3743,60 @@ public final class IntegrationTests {
     @GameTest(template="arena",batch="npc_full_fuel_climb",timeoutTicks=600)
     public static void fullInventoryHarnessClimb(GameTestHelper h) throws Exception { towerChoice(h,false,true,true); }
 
+    @GameTest(template="arena",batch="npc_autopull_climb",timeoutTicks=600)
+    public static void autoPullHarnessClimb(GameTestHelper h) throws Exception {
+        var bot = harness(h,true);
+        if (bot == null) return;
+        var pos=new net.minecraft.core.BlockPos(3,1,4);
+        var absPos=h.absolutePos(pos);
+        h.setBlock(pos,net.minecraft.world.level.block.Blocks.BARREL);
+        var barrel=(net.minecraft.world.Container)h.getBlockEntity(pos);
+        barrel.setItem(0,new ItemStack(Items.CHARCOAL,4));
+        for (int y=1; y<=4; y++) for (int z=3; z<=7; z++)
+            h.setBlock(5,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
+        var goal = h.absolutePos(new net.minecraft.core.BlockPos(5,5,5));
+        bot.getInventory().add(new ItemStack(Items.DIRT,16));
+        boolean[] used = {false};
+        h.runAfterDelay(8, () -> bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(goal)));
+        h.succeedWhen(() -> {
+            used[0] |= bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.GRAPPLING;
+            int left = bot.getInventory().countItem(Items.DIRT);
+            h.assertTrue(bot.onGround() && bot.getY()>=goal.getY()
+                && bot.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(goal))<1.2
+                && used[0] && left==16 && barrel.countItem(Items.CHARCOAL)==3,
+                "autopull climb "+bot.blockPosition().subtract(goal)+" dirt "+left+" used "+used[0]+" charcoal "+barrel.countItem(Items.CHARCOAL));
+            NpcGameTests.done(bot);
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    @GameTest(template="arena",batch="npc_jetpack_bypass",timeoutTicks=600)
+    public static void jetpackBypassScaffold(GameTestHelper h) throws Exception {
+        if (!net.neoforged.fml.ModList.get().isLoaded("create_jetpack")) { h.succeed(); return; }
+        var pack = stack("create_jetpack:jetpack");
+        var air = (net.minecraft.core.component.DataComponentType<Integer>)Class.forName("com.simibubi.create.AllDataComponents")
+            .getField("BACKTANK_AIR").get(null);
+        pack.set(air, 600);
+        for (int y=1; y<=4; y++) for (int z=3; z<=7; z++)
+            h.setBlock(5,y,z,net.minecraft.world.level.block.Blocks.BEDROCK);
+        var goal = h.absolutePos(new net.minecraft.core.BlockPos(5,5,5));
+        var bot = NpcGameTests.spawn(h,3,1,5);
+        bot.getInventory().clearContent();
+        bot.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, pack);
+        bot.getInventory().add(new ItemStack(Items.DIRT,16));
+        boolean[] flew = {false};
+        h.runAfterDelay(8, () -> bot.brain.accept(dev.autisnautics.npc.ai.Order.goTo(goal)));
+        h.succeedWhen(() -> {
+            flew[0] |= bot.brain.nav.state()==dev.autisnautics.npc.ai.Navigator.State.FLYING;
+            int left = bot.getInventory().countItem(Items.DIRT);
+            h.assertTrue(bot.onGround() && bot.getY()>=goal.getY()
+                && bot.position().distanceTo(net.minecraft.world.phys.Vec3.atBottomCenterOf(goal))<1.5
+                && flew[0] && left==16,
+                "jetpack bypass "+bot.blockPosition().subtract(goal)+" dirt "+left+" flew "+flew[0]);
+            NpcGameTests.done(bot);
+        });
+    }
+
     private static void towerChoice(GameTestHelper h, boolean empty,boolean supply) throws Exception {
         towerChoice(h,empty,supply,false);
     }

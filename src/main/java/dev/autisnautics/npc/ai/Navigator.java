@@ -399,7 +399,7 @@ public final class Navigator {
                 // Let the brain service a low reserve before committing to the next crossing.
                 var trip=bot.record.order;
                 if(bot.onGround() && !bot.isPassenger() && trip!=null
-                        && (trip.type==Order.Type.GOTO || trip.type==Order.Type.GATHER)
+                        && (trip.type==Order.Type.GOTO || trip.type==Order.Type.GATHER || trip.type==Order.Type.BUILD || trip.type==Order.Type.ATTACK)
                         && target!=null && Ships.toWorld(bot.level(),target.pos()).distanceToSqr(bot.position())>9
                         && bot.record.supplies.canRefuelHere(bot,trip)) {
                     trip.checkedHarnessSupply=false;
@@ -507,10 +507,18 @@ public final class Navigator {
         return NpcConfig.USE_GRAPPLES.get() && dev.autisnautics.npc.compat.HarnessClimb.equipped(bot);
     }
 
+    boolean hasMobilityGear() {
+        if (!NpcConfig.USE_GRAPPLES.get()) return false;
+        if (dev.autisnautics.npc.compat.HarnessClimb.equipped(bot)) return true;
+        if (bot.jetpacks.ready(bot, 1) || bot.jetpacks.hasSpare(bot, 1)) return true;
+        for (var t : dev.autisnautics.npc.compat.GrappleTool.TOOLS) if (t.ready(bot)) return true;
+        return false;
+    }
+
     // A short, complete walking path may still spend blocks. Aim at the first
     // real foothold after the scaffold, even when the final goal is far away.
     private boolean bypassScaffold(Path p) {
-        if (frame != null || backingOff || !bot.onGround() || miner.busy() || !hasHarness()) return false;
+        if (frame != null || backingOff || !bot.onGround() || miner.busy() || !hasMobilityGear()) return false;
         for (int k = idx + 1; k < Math.min(p.length(), idx + 25); k++) {
             BlockPos feet = new BlockPos(p.x[k], p.y[k], p.z[k]);
             if (!bot.level().isLoaded(feet)) return false;
@@ -518,7 +526,17 @@ public final class Navigator {
             if (feet.equals(lastHarnessLanding) || MachineFields.unsafeStep(bot, feet.getX(), feet.getY(), feet.getZ())
                     || !bot.level().noCollision(bot, bot.getBoundingBox().move(Vec3.atBottomCenterOf(feet).subtract(bot.position()))))
                 return false;
-            if (!grapple.start(Vec3.atBottomCenterOf(feet))) return false;
+            Vec3 landingVec = Vec3.atBottomCenterOf(feet);
+            if (!attemptedFlight && flight.start(Target.feet(landingVec, 1.2))) {
+                attemptedFlight = true;
+                lastHarnessLanding = feet;
+                if (request != null) BotManager.get().paths.cancel(bot);
+                request = null;
+                path = null;
+                state = State.FLYING;
+                return true;
+            }
+            if (!grapple.start(landingVec)) return false;
             lastHarnessLanding = feet;
             if (request != null) BotManager.get().paths.cancel(bot);
             request = null;
