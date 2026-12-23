@@ -61,4 +61,28 @@ class WorkGoalTargetsTest {
             .getAsJsonObject();
         assertEquals(Map.of("create:crushing_wheel", 1), ObjectiveTargets.parse(json, id -> 0));
     }
+
+    @Test
+    void formatsRejectionWhisperWithoutExceptionPrefixes() {
+        assertEquals(
+            "Target count out of range (1..2304): 10000",
+            ObjectiveTargets.rejectionWhisper(new IllegalArgumentException("Target count out of range (1..2304): 10000"))
+        );
+        assertEquals(
+            "Target count out of range (1..2304): 10000",
+            ObjectiveTargets.formatRejectionReason("java.lang.IllegalArgumentException: Target count out of range (1..2304): 10000")
+        );
+        assertEquals(
+            "Unknown item",
+            ObjectiveTargets.formatRejectionReason("IllegalStateException: IllegalArgumentException: Unknown item")
+        );
+        assertEquals(
+            "I need a valid item, quantity or reachable destination for that task.",
+            ObjectiveTargets.rejectionWhisper(new IllegalArgumentException((String) null))
+        );
+        String longMsg = "x".repeat(ObjectiveTargets.MAX_REJECTION_LEN + 40);
+        String truncated = ObjectiveTargets.formatRejectionReason(longMsg);
+        assertEquals(ObjectiveTargets.MAX_REJECTION_LEN, truncated.length());
+        assertEquals("...", truncated.substring(truncated.length() - 3));
+    }
 }

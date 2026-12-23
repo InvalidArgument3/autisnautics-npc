@@ -47,4 +47,29 @@ public final class ObjectiveTargets {
         int total = n + (add ? current : 0);
         totals.merge(id, total, (a, b) -> Math.min(2304, Math.max(a, b)));
     }
+
+    static final int MAX_REJECTION_LEN = 160;
+    private static final String FALLBACK_REJECTION = "I need a valid item, quantity or reachable destination for that task.";
+    private static final java.util.regex.Pattern EXCEPTION_PREFIX = java.util.regex.Pattern.compile(
+        "^(?:[\\w$]+\\.)*[\\w$]*(?:Exception|Error):\\s*");
+
+    public static String rejectionWhisper(Throwable bad) {
+        if (bad == null) return FALLBACK_REJECTION;
+        return formatRejectionReason(bad.getMessage());
+    }
+
+    public static String formatRejectionReason(String raw) {
+        if (raw == null || raw.isBlank()) return FALLBACK_REJECTION;
+        String msg = raw.strip().replaceAll("\\s+", " ");
+        while (true) {
+            String stripped = EXCEPTION_PREFIX.matcher(msg).replaceFirst("");
+            if (stripped.equals(msg)) break;
+            msg = stripped.strip();
+        }
+        if (msg.isEmpty()) return FALLBACK_REJECTION;
+        if (msg.length() > MAX_REJECTION_LEN) {
+            return msg.substring(0, MAX_REJECTION_LEN - 3).stripTrailing() + "...";
+        }
+        return msg;
+    }
 }

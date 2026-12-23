@@ -246,7 +246,7 @@ public final class WorkGoal {
         } catch(RuntimeException bad){
             String reason = bad.getMessage() == null || bad.getMessage().isBlank() ? bad.getClass().getSimpleName() : bad.getClass().getSimpleName()+": "+bad.getMessage();
             LOG.warn("[autisnautics_npc] {} objective rejected for '{}': reason={} raw={}", b.record.name, text, reason, spec);
-            say(b,spec.has("washer")?"Washer design unavailable. "+bad.getMessage():"I need a valid item, quantity or reachable destination for that task.");return;
+            say(b,spec.has("washer")?"Washer design unavailable. "+bad.getMessage():ObjectiveTargets.rejectionWhisper(bad));return;
         }
         hold(b); state="Active";turns=1;cooldown=100;
     }
