@@ -171,6 +171,77 @@ public final class LlmService {
         return client != null;
     }
 
+    /** Friendly, concise reason the LLM is currently unavailable, with no secrets. */
+    public static String downReason() {
+        if (!NpcConfig.SERVER_FOR_HIRES.get()) {
+            return "LLM is disabled for hired bots on this server.";
+        }
+        try {
+            Status s = status();
+            if (s.keyRejected()) return "LLM API key was rejected.";
+            if (s.offBecause() != null && !s.offBecause().isBlank()) {
+                return "LLM unavailable: " + sanitizeReason(s.offBecause());
+            }
+            if (!s.settings().enabled()) return "LLM is disabled in config.";
+            if (s.fileProblem() != null && !s.fileProblem().isBlank()) {
+                return "LLM config problem: " + sanitizeReason(s.fileProblem());
+            }
+        } catch (IllegalStateException ignored) {
+            return "LLM settings are not loaded yet.";
+        }
+        return "LLM is unavailable right now.";
+    }
+
+    /** Turns a failed LLM request exception into a short, friendly, secret-free message for the player. */
+    public static String describeFailure(@Nullable Throwable error) {
+        Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+            ? error.getCause() : error;
+        if (cause == null) return "I got an empty reply from the LLM.";
+        if (cause instanceof java.util.concurrent.TimeoutException
+            || cause instanceof java.net.http.HttpTimeoutException) {
+            return "LLM request timed out.";
+        }
+        String raw = cause.getMessage();
+        String lower = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("timed out") || lower.contains("timeout")) {
+            return "LLM request timed out.";
+        }
+        if (lower.contains("429") || lower.contains("rate limit") || lower.contains("rate_limit")
+            || lower.contains("too many requests")) {
+            return "Rate limited by the LLM, try again in a moment.";
+        }
+        if (lower.contains("daily token") || lower.contains("token limit") || lower.contains("budget")
+            || lower.contains("quota")) {
+            return "Daily token limit reached.";
+        }
+        if (lower.contains("llm is off") || lower.contains("disabled")) {
+            return "LLM is disabled.";
+        }
+        if (lower.contains("still waiting") || lower.contains("in flight") || lower.contains("pending")) {
+            return "Still waiting on a previous request.";
+        }
+        if (lower.contains("401") || lower.contains("403") || lower.contains("unauthorized")
+            || lower.contains("invalid api key") || lower.contains("key rejected")) {
+            return "LLM API key was rejected.";
+        }
+        if (lower.contains("500") || lower.contains("502") || lower.contains("503") || lower.contains("504")
+            || lower.contains("gateway")) {
+            return "LLM gateway error, try again shortly.";
+        }
+        String detail = sanitizeReason(raw);
+        return detail.isEmpty() ? "LLM request failed." : "LLM error: " + detail;
+    }
+
+    private static String sanitizeReason(@Nullable String raw) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("[\\r\\n\\t]+", " ").trim();
+        s = s.replaceAll("(?i)(bearer\\s+)[A-Za-z0-9._\\-]+", "$1[redacted]");
+        s = s.replaceAll("(?i)(sk-[A-Za-z0-9._\\-]+)", "[redacted]");
+        s = s.replaceAll("(?i)((?:api[_-]?key|key|token)\\s*[=:]\\s*)[^\\s,;]+", "$1[redacted]");
+        if (s.length() > 80) s = s.substring(0, 77).trim() + "...";
+        return s;
+    }
+
     @Nullable
     static LlmClient forBot(dev.autisnautics.npc.bot.BotPlayer bot) {
         if(bot.record.personal) return dev.autisnautics.npc.bot.BotManager.get().personal;
