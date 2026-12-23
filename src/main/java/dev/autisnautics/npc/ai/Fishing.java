@@ -39,8 +39,8 @@ final class Fishing {
         catchStack = ItemStack.EMPTY;
     }
 
-    private static boolean usable(ItemStack stack) {
-        return stack.getItem() instanceof FishingRodItem && !InventoryHelper.nearlyBroken(stack);
+    private boolean usable(ItemStack stack) {
+        return stack.getItem() instanceof FishingRodItem && InventoryHelper.usable(bot, stack);
     }
 
     private int rod() {
@@ -147,7 +147,7 @@ final class Fishing {
                 return;
             }
             if (InventoryHelper.isFull(bot)) Packs.stowExtra(bot);
-            if (rod() < 0) Packs.fetch(bot,Fishing::usable,1);
+            if (rod() < 0) Packs.fetch(bot,this::usable,1);
             if (InventoryHelper.isFull(bot)) Packs.stowExtra(bot);
             int slot = rod();
             if (slot < 0 || InventoryHelper.isFull(bot)) {

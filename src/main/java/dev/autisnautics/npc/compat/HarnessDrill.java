@@ -63,7 +63,7 @@ public final class HarnessDrill {
             Object t = tier.invoke(null,bot);
             if (t == null || !HarnessFuel.allowed(bot,enabled) || requireFuel && !funded(bot,false)) return List.of();
             var slot = (ItemStack)tool.invoke(null,find.invoke(null,bot));
-            if (!slot.isEmpty() && InventoryHelper.nearlyBroken(slot)) return List.of();
+            if (!slot.isEmpty() && !InventoryHelper.usable(bot,slot)) return List.of();
             List<ItemStack> result = new ArrayList<>();
             if (HarnessFuel.allowed(bot,builtin)) java.util.Collections.addAll(result,(ItemStack[])builtIns.invoke(t));
             if (!slot.isEmpty()) result.add(slot);

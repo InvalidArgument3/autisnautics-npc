@@ -458,6 +458,14 @@ public final class NpcCommands {
                     c.getSource().sendSuccess(() -> Component.literal("Automatic equipment " + (enabled ? "enabled" : "disabled") + " for " + bots.size() + " bot(s)."), false);
                     return bots.size();
                 }))))
+            .then(Commands.literal("breaktools").then(botArg().then(Commands.argument("enabled", BoolArgumentType.bool())
+                .executes(c -> {
+                    var bots = resolve(c, false);
+                    boolean enabled = BoolArgumentType.getBool(c, "enabled");
+                    for (BotRecord r : bots) r.preserveTools = !enabled;
+                    return reply(c, Component.literal(bots.size() + " bot(s) will " + (enabled
+                        ? "use tools until they break." : "stop using tools that are about to break.")));
+                }))))
             .then(trainer("starter")).then(trainer("buildteam")).then(trainer("specialize"))
             .then(trainer("battle")).then(trainer("tournament")).then(trainer("team"))
             .then(Commands.literal("challenge").then(botArg().executes(c -> {

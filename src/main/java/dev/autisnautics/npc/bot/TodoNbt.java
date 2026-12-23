@@ -50,7 +50,7 @@ public final class TodoNbt {
             if (id.isEmpty() || action == null) continue;
             int radius = st.contains("radius") ? st.getInt("radius") : TodoList.DEFAULT_RADIUS;
             TodoList.Status status = TodoList.Status.byName(st.getString("status"));
-            if (status == TodoList.Status.ACTIVE) status = TodoList.Status.PENDING;
+            if (status == TodoList.Status.ACTIVE && !todo.running) status = TodoList.Status.PENDING;
             todo.addLoaded(new TodoList.Step(
                 id, action, st.getString("target"), st.getInt("count"), radius,
                 st.getInt("x"), st.getInt("y"), st.getInt("z"),

@@ -55,6 +55,12 @@ public final class TodoRunner {
         // If we haven't dispatched this step yet, build and accept its Order.
         if (!step.id.equals(todo.dispatchedStepId)) {
             Order order = buildOrder(bot, step);
+            // After a restart the saved order carries on; a new one would lose its progress and anchor.
+            if (step.status == TodoList.Status.ACTIVE && order != null && continues(bot.record.order, order)) {
+                todo.dispatchedStepId = step.id;
+                todo.dispatchedOrderTicks = 0;
+                return;
+            }
             if (order == null) {
                 step.status = TodoList.Status.BLOCKED;
                 step.statusNote = "cannot build order";
@@ -150,6 +156,14 @@ public final class TodoRunner {
                 null
             );
         };
+    }
+
+    /** Is the current order, or the one it is an errand for, the same job as {@code wanted}? */
+    private static boolean continues(Order current, Order wanted) {
+        while (current.resume != null) current = current.resume;
+        boolean anchored = wanted.type == Order.Type.GATHER || wanted.type == Order.Type.CRAFT; // wherever it was started
+        return current.type == wanted.type && java.util.Objects.equals(current.blocks, wanted.blocks)
+            && (anchored || java.util.Objects.equals(current.pos, wanted.pos));
     }
 
     private static boolean isMatchingOrder(Order current, TodoList.Step step) {

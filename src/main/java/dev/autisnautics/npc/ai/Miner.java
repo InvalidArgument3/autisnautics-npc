@@ -71,12 +71,13 @@ public final class Miner {
         var inv = bot.getInventory();
         int selected = inv.selected;
         int best = -1;
-        float fastest = 0;
+        ToolChoice bestChoice = null;
+        boolean instant = state.getDestroySpeed(bot.level(), target) == 0; // wears nothing: keep what is in hand
         boolean triedEmpty = false;
         for (int n = 0; n < 36; n++) {
             int slot = (selected + n) % 36;
             ItemStack candidate = inv.getItem(slot);
-            if (!allowed.test(candidate) || InventoryHelper.nearlyBroken(candidate) || candidate.isEmpty() && triedEmpty) continue;
+            if (!allowed.test(candidate) || !InventoryHelper.usable(bot, candidate) || candidate.isEmpty() && triedEmpty) continue;
             triedEmpty |= candidate.isEmpty();
             ItemStack original = inv.getItem(selected);
             if (slot != selected) {
@@ -86,9 +87,11 @@ public final class Miner {
             try {
                 if (!state.canHarvestBlock(bot.level(), target, bot)) continue;
                 float speed = state.getDestroyProgress(bot, bot.level(), target);
-                if (speed > fastest) {
+                if (!(speed > 0)) continue;
+                var choice = InventoryHelper.rate(candidate, state, speed);
+                if (bestChoice == null || !instant && choice.betterThan(bestChoice)) {
                     best = slot;
-                    fastest = speed;
+                    bestChoice = choice;
                 }
             } finally {
                 if (slot != selected) {
@@ -194,6 +197,8 @@ public final class Miner {
             drilling = true;
             return false;
         }
+        // A drop picked up into the empty hand digs no slower.
+        if (started && held.isEmpty() && !bot.getMainHandItem().isDamageableItem()) held = bot.getMainHandItem().copy();
         if (started && !ItemStack.isSameItemSameComponents(held, bot.getMainHandItem()))
             return refuse(bot, "mining tool changed");
         if (!started) {
