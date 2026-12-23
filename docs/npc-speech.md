@@ -31,3 +31,29 @@ The model card declares GPL-3.0. [Upstream](https://github.com/Ampixa/sanoTTS#li
 - The lightweight NPC Prism pack plus Voice Chat and the server-side Massive Turbines fix ran on a scratch Java 21 dedicated server. A Java 25 client connected over loopback. Both registered the plugin. A separate Java 25 dedicated server reached Done with Voice Chat absent and the speech property enabled.
 - For this test a reverse SSH loopback tunnel connected the test machine to the Python companion on a separate host. TCP 31216 and Voice Chat UDP 31217 were bound to 127.0.0.1.
 - The private 12-second MP4 pairs the screen with decoded ClientReceiveSoundEvent.EntitySound PCM captured by a temporary client-only plugin, synchronized by first receive times. It captures the two received voices before OpenAL spatial mixing. No microphone or ambient game sound is included. The client used a null sound device. A second listener, distance attenuation and audible speaker output were not tested. No full-pack GameTest suite was run.
+
+## Spoken commands (speech-to-text)
+
+Voice input is **off by default**. When enabled, Simple Voice Chat delivers a player's push-to-talk or voice-activated microphone stream (`MicrophonePacketEvent`) to the server, which decodes Opus to 48 kHz PCM, boxcar-downsamples to 16 kHz mono, frames utterances with an adaptive RMS energy endpointer, and posts raw PCM to a loopback-only local Python companion (`tools/npc-listen.py`). Transcribed text routes directly into `BotManager.ask(...)` on the server thread. No API key or cloud STT service is used.
+
+### Setup
+
+1. Keep Simple Voice Chat installed on the server and speaking client.
+2. In a separate Python environment on the server host, install `python -m pip install faster-whisper` (MIT; downloads the selected Whisper model from Hugging Face on first run) and start `python tools/npc-listen.py`. It listens on `127.0.0.1:31219` (`POST /transcribe`, `Content-Type: audio/x-pcm`, signed 16-bit little-endian mono 16 kHz up to 10 s, returning UTF-8 `text/plain`). Optional flags: `--port`, `--model` (default `base.en`), `--device` (`cpu`), `--compute-type` (`int8`), `--language` (`en`), and `--offline` (refuse downloads and use local cache only).
+3. Add `-Dautisnautics_npc.sttPort=31219` before the server JVM's main class or launch arguments. Omit the property to disable voice command capture entirely.
+
+With `sttPort` enabled, spoken microphone audio above the noise gate reaches the local companion service; keep the service private to a trusted host. Run `python tools/test-npc-listen.py` to test PCM bounds, artifact cleanup, and the HTTP handler without downloading a model.
+
+### Target selection
+
+Owned bots are resolved on the server thread in order:
+
+1. **Named in the sentence** — explicit relay phrases via `Address.parse` (e.g. `tell Ada to mine iron`), leading vocatives with optional greeting (`Hey Ada, come here`, `Iris: stop`), or whole-word mentions (`come over here Ada`). Speaking only the bot's name (`Hey Ada!`) is ignored.
+2. **Looked-at bot** — raycast up to 24 blocks along the player's view vector, stopped by solid blocks.
+3. **Nearest owned bot** — closest alive owned bot in the same dimension.
+
+If the target bot is in script mode, sleeping, or the LLM is down, the player receives the usual `/npc ask` feedback message.
+
+### Design notes
+
+The utterance endpointer borrows from [prospero-invalid](https://git.ramshacklegame.com/InvalidMiscProjects/prospero-invalid) (`src/voice_input.cpp`, commits `1b09eac`–`ea470a8`): adaptive noise floor tracking (`noise = noise * 0.98 + rms * 0.02`, clamped `[0.0002, 0.05]`), onset threshold (`noise * 4.0 + 0.006`, 2 consecutive blocks), 300 ms pre-roll buffer, `0.6x` silence hysteresis, minimum 200 ms utterance, and a bounded queue of 4 pending utterances. Utterances also flush immediately when Simple Voice Chat sends an empty Opus packet on push-to-talk release (or after 600 ms idle) and cap at 8 s for full spoken commands. Unlike Prospero's client-side mic mute during TTS playback, barge-in stays open so push-to-talk can interrupt an NPC (use push-to-talk on speakers).
