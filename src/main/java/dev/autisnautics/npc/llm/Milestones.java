@@ -12,31 +12,52 @@ public final class Milestones {
     private final Set<String> done=new LinkedHashSet<>();
     private boolean blocked;
 
+    private static String optString(JsonObject spec, String key){
+        JsonElement el=spec.get(key);
+        return el!=null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isString()?el.getAsString():null;
+    }
+    private static String reqString(JsonObject spec, String key){
+        String val=optString(spec,key);
+        if(val==null || val.isBlank())throw new IllegalArgumentException("Missing milestone "+key);
+        return val;
+    }
     public static Milestones parse(JsonArray rows){
-        if(rows.isEmpty() || rows.size()>16 || rows.toString().length()>4800)throw new IllegalArgumentException("Invalid milestone count or size");
+        if(rows==null || rows.isEmpty() || rows.size()>16 || rows.toString().length()>4800)throw new IllegalArgumentException("Invalid milestone count or size");
         var plan=new Milestones();
         var seen=new HashSet<String>();
         for(var row:rows){
+            if(!row.isJsonObject())throw new IllegalArgumentException("Milestone must be an object");
             var spec=row.getAsJsonObject();
-            String id=Program.checkName(spec.get("id").getAsString());
+            String id=Program.checkName(reqString(spec,"id"));
             var needs=new LinkedHashSet<String>();
-            if(spec.has("after"))for(var dep:spec.getAsJsonArray("after")){
+            if(spec.has("after") && !spec.get("after").isJsonNull())for(var dep:spec.getAsJsonArray("after")){
                 if(!seen.contains(dep.getAsString()))throw new IllegalArgumentException("Prerequisite must precede "+id);
                 needs.add(dep.getAsString());
             }
             if(!seen.add(id))throw new IllegalArgumentException("Duplicate milestone");
-            String item=spec.get("item").getAsString();
-            if(!item.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))throw new IllegalArgumentException("Expected registry item");
-            String action=spec.get("action").getAsString();
+            String action=reqString(spec,"action");
             if(!Set.of("gather","craft","withdraw").contains(action))throw new IllegalArgumentException("Expected supply action");
-            if(action.equals("gather") && !spec.has("block"))throw new IllegalArgumentException("Missing source block");
+            String block=optString(spec,"block");
+            if(action.equals("gather") && (block==null || block.isBlank()))throw new IllegalArgumentException("Missing source block");
+            String item=optString(spec,"item");
+            if(item!=null)item=item.strip().toLowerCase(Locale.ROOT);
+            if(item==null || item.isEmpty()){
+                if(action.equals("gather") && block!=null){
+                    String b=block.strip().toLowerCase(Locale.ROOT);
+                    item=b.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")?b:"";
+                }else{
+                    throw new IllegalArgumentException("Missing milestone item");
+                }
+            }else if(!item.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")){
+                throw new IllegalArgumentException("Expected registry item: "+item);
+            }
             if(action.equals("withdraw"))for(String key:List.of("x","y","z"))Program.integer(spec,key,-30000000,30000000);
             plan.steps.add(new Step(id,needs,spec.deepCopy(),item,Program.integer(spec,"count",1,2304)));
         }
         return plan;
     }
     boolean validItems(java.util.function.Predicate<String> installed){
-        return steps.stream().allMatch(s->installed.test(s.item));
+        return steps.stream().allMatch(s->s.item.isEmpty() || installed.test(s.item));
     }
     private Step ready(){
         for(var step:steps)if(!done.contains(step.id) && done.containsAll(step.needs))return step;
@@ -45,7 +66,8 @@ public final class Milestones {
     public JsonObject next(ToIntFunction<String> inventory){
         if(blocked)return null;
         for(Step s=ready();s!=null;s=ready()){
-            int left=s.total-inventory.applyAsInt(s.item);
+            int have=s.item.isEmpty()?0:inventory.applyAsInt(s.item);
+            int left=s.total-have;
             if(left<=0){done.add(s.id);continue;}
             var order=s.order.deepCopy();
             order.addProperty("count",left);
@@ -56,21 +78,25 @@ public final class Milestones {
     public boolean confirm(ToIntFunction<String> inventory){
         var step=ready();
         if(step==null)return true;
-        if(inventory.applyAsInt(step.item)<step.total){blocked=true;return false;}
+        if(!step.item.isEmpty() && inventory.applyAsInt(step.item)<step.total){blocked=true;return false;}
         done.add(step.id);return true;
     }
     public void block(){blocked=true;}
     public void retry(){blocked=false;}
     public String status(){
         var parts=new ArrayList<String>();
-        for(var s:steps)parts.add(s.id+" "+(done.contains(s.id)?"done":s.total+" "+s.item+" after "+s.needs));
+        for(var s:steps)parts.add(s.id+" "+(done.contains(s.id)?"done":s.total+" "+(s.item.isEmpty()?"items":s.item)+" after "+s.needs));
         return (blocked?"Needs revision. ":"")+String.join(" | ",parts);
     }
     public String materials(ToIntFunction<String> inventory){
         var parts=new ArrayList<String>();
         for(var s:steps)if(!done.contains(s.id)){
-            int have=inventory.applyAsInt(s.item);
-            parts.add(s.id+" "+s.item+" have "+have+", need "+s.total+", short "+Math.max(0,s.total-have));
+            if(s.item.isEmpty()){
+                parts.add(s.id+" need "+s.total);
+            }else{
+                int have=inventory.applyAsInt(s.item);
+                parts.add(s.id+" "+s.item+" have "+have+", need "+s.total+", short "+Math.max(0,s.total-have));
+            }
         }
         return String.join(" | ",parts);
     }

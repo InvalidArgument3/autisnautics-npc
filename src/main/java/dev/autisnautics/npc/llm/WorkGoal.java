@@ -100,7 +100,7 @@ public final class WorkGoal {
         result(b,false,reason);
     }
     private void setSteps(BotPlayer b,JsonObject answer){
-        if(!answer.has("milestones"))return;
+        if(!answer.has("milestones") || answer.get("milestones").isJsonNull())return;
         var next=Milestones.parse(answer.getAsJsonArray("milestones"));
         next.materials(id->count(b,id));
         milestones=next;
@@ -434,7 +434,7 @@ public final class WorkGoal {
         }
         if(totals.isEmpty() && pos==null && transfer==null && blueprint==null) throw new IllegalArgumentException("No valid target, destination, delivery, or blueprint");
         setSteps(b,answer);
-        wake=answer.has("wake")?Wake.parse(b,answer.getAsJsonObject("wake")):null;
+        wake=answer.has("wake") && !answer.get("wake").isJsonNull()?Wake.parse(b,answer.getAsJsonObject("wake")):null;
         revisePlan(b,answer);
         construction=blueprint;washer=design;pourFailed=false;
         delivery=transfer;
