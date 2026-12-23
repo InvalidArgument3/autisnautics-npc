@@ -197,6 +197,7 @@ public final class NpcCommands {
                     return 1;
                 }))))
             .then(SkinCommands.skin())
+            .then(TodoCommands.command())
             .then(Commands.literal("list").executes(NpcCommands::list))
             .then(Commands.literal("guide").executes(NpcCommands::guide))
             .then(Commands.literal("group").then(botArg()

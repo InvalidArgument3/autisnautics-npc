@@ -194,6 +194,16 @@ public final class NpcMod {
                 if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
                     dev.autisnautics.npc.network.SortRulePayload.handle(payload, player);
             }));
+        e.registrar("1").optional().playToClient(dev.autisnautics.npc.network.TodoOpenPayload.TYPE,
+            dev.autisnautics.npc.network.TodoOpenPayload.STREAM_CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() ->
+                dev.autisnautics.npc.client.ClientMod.showTodo(payload)));
+        e.registrar("1").optional().playToServer(dev.autisnautics.npc.network.TodoActionPayload.TYPE,
+            dev.autisnautics.npc.network.TodoActionPayload.STREAM_CODEC,
+            (payload, ctx) -> ctx.enqueueWork(() -> {
+                if (ctx.player() instanceof net.minecraft.server.level.ServerPlayer player)
+                    dev.autisnautics.npc.network.TodoActionPayload.handle(payload, player);
+            }));
     }
 
     private static void gameTests(RegisterGameTestsEvent e) {

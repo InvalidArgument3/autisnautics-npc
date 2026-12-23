@@ -65,6 +65,7 @@ public final class BotRecord {
     public WorkGoal currentWork(){return chatWork.active()?chatWork:work;}
     public final dev.autisnautics.npc.llm.MachineWatches watches=new dev.autisnautics.npc.llm.MachineWatches();
     public final Reminders reminders=new Reminders();
+    public final TodoList todo = new TodoList();
     public boolean llmMode; // driven by the language service when its owner asks (L3); script orders otherwise
     public boolean ttsEnabled; // opt-in per-bot TTS synthesis (default off)
     /** Never put to sleep (tests and admin-spawned bots). */
@@ -158,6 +159,7 @@ public final class BotRecord {
         t.put("order", order.save());
         t.put("watches",watches.save());
         t.put("reminders",reminders.save());
+        if (!todo.isEmpty() || todo.running) t.put("todo", TodoNbt.save(todo));
         t.putString("dim", dimension.location().toString());
         t.putLong("pos", lastPos.asLong());
         if (formation != null) {
@@ -234,6 +236,7 @@ public final class BotRecord {
         r.personal=t.getBoolean("personal");
         r.watches.load(t.getList("watches",10),r.order);
         r.reminders.load(t.getList("reminders",10));
+        if (t.contains("todo")) TodoNbt.load(r.todo, t.getCompound("todo"));
         var memoryLog=t.getCompound("journal");
         var history=new java.util.HashMap<String,java.util.List<String>>();
         for(String key:memoryLog.getAllKeys())

@@ -861,3 +861,20 @@ To publish a release:
 3. Push the tag: `git push origin v<version>`. The [Release](../.github/workflows/release.yml) workflow builds and tests the mod, then publishes a GitHub Release named `v<version>` with `autisnautics-npc-<version>.jar` attached and generated release notes.
 
 A release can also be re-run from the Actions tab (Release → Run workflow) with its existing tag.
+
+## Todo lists
+
+Each NPC bot has an owner-editable, persistent TODO checklist that runs deterministically without requiring an LLM. Run `/npc todo <bot>` to open the editable GUI screen, or manage steps from chat:
+
+- `/npc todo <bot> list` — show the numbered checklist and status (`[ ]` pending, `[>]` active, `[x]` done, `[!]` blocked, `[-]` skipped)
+- `/npc todo <bot> add gather <block> <count> [radius]` — gather blocks, `#tag`, or pattern
+- `/npc todo <bot> add craft <item> <count>` — craft until the bot holds `count` total
+- `/npc todo <bot> add goto <x> <y> <z>` — walk to coordinates
+- `/npc todo <bot> add withdraw <x> <y> <z> <item> <count>` — withdraw from a container
+- `/npc todo <bot> add deposit <x> <y> <z> <item> <count>` — deposit to a container (`0` = all)
+- `/npc todo <bot> remove <index>` / `up <index>` / `down <index>` — remove or reorder steps
+- `/npc todo <bot> done <index>` / `undo <index>` / `skip <index>` — manually check, uncheck, or skip a step
+- `/npc todo <bot> run` / `start` / `stop` / `pause` — start or pause execution
+- `/npc todo <bot> reset` / `clear` — reset all steps to pending or clear the list
+
+When a step finishes, the bot whispers its owner and advances to the next pending step. If a step stops before reaching its target, it is marked blocked and the list pauses so the owner can edit, reorder, or re-run it.
