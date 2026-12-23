@@ -129,6 +129,8 @@
   "autisnautics_npc.msg.llm_down": "I can't think right now, use commands.",
   "autisnautics_npc.msg.llm_mode_on": "%s bot(s) now listen to their owner through the llm.",
   "autisnautics_npc.msg.llm_mode_off": "%s bot(s) back to script orders.",
+  "autisnautics_npc.msg.tts_on": "TTS enabled for %s bot(s).",
+  "autisnautics_npc.msg.tts_off": "TTS disabled for %s bot(s).",
   "autisnautics_npc.msg.llm_mode_off_one": "%s is in script mode; /npc mode %s llm first.",
   "autisnautics_npc.msg.llm_asked": "Asked %s: %s",
 

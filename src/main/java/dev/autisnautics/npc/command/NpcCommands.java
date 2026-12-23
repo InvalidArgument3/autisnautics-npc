@@ -288,6 +288,9 @@ public final class NpcCommands {
                 }))
                 .then(Commands.literal("script").executes(c -> mode(c, false)))
                 .then(Commands.literal("llm").executes(c -> mode(c, true)))))
+            .then(Commands.literal("tts").then(botArg()
+                .then(Commands.literal("on").executes(c -> tts(c, true)))
+                .then(Commands.literal("off").executes(c -> tts(c, false)))))
             .then(Commands.literal("skill").then(botArg().then(Commands.argument("operation",StringArgumentType.greedyString()).executes(c -> {
                 var r=resolve(c,true).get(0);
                 if(r.entity==null) throw NO_BOT.create();
@@ -1037,6 +1040,12 @@ public final class NpcCommands {
             r.llmMode=llm;
         }
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
+    }
+
+    private static int tts(CommandContext<CommandSourceStack> c, boolean enabled) throws CommandSyntaxException {
+        List<BotRecord> bots = resolve(c, false);
+        for (BotRecord r : bots) r.ttsEnabled = enabled;
+        return reply(c, Component.translatable(enabled ? "autisnautics_npc.msg.tts_on" : "autisnautics_npc.msg.tts_off", bots.size()));
     }
 
     /** /npc ask <bot> <text>: the owner's words to one or more bots in llm mode. */

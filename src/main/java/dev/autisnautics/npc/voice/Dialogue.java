@@ -13,6 +13,7 @@ public final class Dialogue {
 
     public static void say(BotPlayer bot, ServerPlayer owner, String line) {
         Speaker active = speaker;
-        if (active != null && !line.isBlank() && line.length() <= 200) active.speak(bot, owner, line);
+        if (active != null && bot != null && bot.record != null && bot.record.ttsEnabled
+                && !line.isBlank() && line.length() <= 200) active.speak(bot, owner, line);
     }
 }
