@@ -24,4 +24,23 @@ class MilestonesTest {
             PLAN.replace("\"table\"","\"planks\""),PLAN.replace(":4}",":0}")})
             assertThrows(IllegalArgumentException.class,()->parse(invalid));
     }
+    @Test void acceptsGatherMilestonesWithoutItemFieldIncludingBlockTags(){
+        var payload=JsonParser.parseString("""
+            {"action":"objective",
+             "targets":[{"item":"create:crushing_wheel","count":1,"additional":true}],
+             "planText":"Gather wood and stone first",
+             "milestones":[
+               {"id":"wood","action":"gather","block":"#minecraft:logs","count":16,"radius":32},
+               {"id":"stone","action":"gather","block":"minecraft:cobblestone","count":16,"radius":32}
+             ]}
+            """).getAsJsonObject();
+        assertEquals(1,ObjectiveTargets.parse(payload,id->0).get("create:crushing_wheel"));
+        var graph=Milestones.parse(payload.getAsJsonArray("milestones"));
+        assertTrue(graph.validItems(id->id.equals("minecraft:cobblestone")));
+        assertEquals("wood",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->0));
+        assertEquals("stone",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->16));
+        assertNull(graph.next(id->0));
+    }
 }

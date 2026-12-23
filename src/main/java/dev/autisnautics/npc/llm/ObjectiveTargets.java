@@ -25,18 +25,20 @@ public final class ObjectiveTargets {
 
     private static void addTarget(Map<String, Integer> totals, JsonObject target, ToIntFunction<String> currentCount) {
         if (!target.has("item") || !target.get("item").isJsonPrimitive() || !target.get("item").getAsJsonPrimitive().isString())
-            throw new IllegalArgumentException();
-        String raw = target.get("item").getAsString().strip();
+            throw new IllegalArgumentException("Target missing string item");
+        String raw = target.get("item").getAsString().strip().toLowerCase(java.util.Locale.ROOT);
         String id = raw.contains(":") ? raw : "minecraft:" + raw;
-        if (!id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw new IllegalArgumentException();
+        if (!id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+")) throw new IllegalArgumentException("Invalid item id: " + id);
         int n = 1;
         if (target.has("count") && !target.get("count").isJsonNull()) {
             var amount = target.getAsJsonPrimitive("count");
-            if (!amount.isNumber()) throw new IllegalArgumentException();
+            if (!amount.isNumber()) throw new IllegalArgumentException("Target count not a number: " + amount);
             n = amount.getAsBigDecimal().intValueExact();
         }
-        if (n < 1 || n > 2304 || (!totals.containsKey(id) && totals.size() >= 16))
-            throw new IllegalArgumentException();
+        if (n < 1 || n > 2304)
+            throw new IllegalArgumentException("Target count out of range (1..2304): " + n);
+        if (!totals.containsKey(id) && totals.size() >= 16)
+            throw new IllegalArgumentException("Too many targets (max 16)");
         int current = currentCount.applyAsInt(id);
         boolean add = target.has("additional")
             && target.get("additional").isJsonPrimitive()
