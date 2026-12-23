@@ -19,8 +19,8 @@ class MilestonesTest {
         assertFalse(graph.confirm(s->0));
         assertNull(Milestones.load(graph.save()).next(s->0));
     }
-    @Test void rejectsInvalidDependenciesAndActions(){
-        for(var invalid:new String[]{PLAN.replace("[\"planks\"]","[\"table\"]"),PLAN.replace("craft\"","attack\""),
+    @Test void rejectsInvalidDependenciesAndCounts(){
+        for(var invalid:new String[]{PLAN.replace("[\"planks\"]","[\"table\"]"),
             PLAN.replace("\"table\"","\"planks\""),PLAN.replace(":4}",":0}")})
             assertThrows(IllegalArgumentException.class,()->parse(invalid));
     }
@@ -66,6 +66,32 @@ class MilestonesTest {
         assertTrue(graph.confirm(id->0));
         assertEquals("crafting_table",graph.next(id->0).get("id").getAsString());
         assertTrue(graph.confirm(id->1));
+        assertNull(graph.next(id->0));
+    }
+    @Test void dropsNonSupplyMilestoneActionsAndPrunesDependencies(){
+        var payload=JsonParser.parseString("""
+            {"action":"objective",
+             "targets":[{"item":"minecraft:iron_axe","count":1,"additional":true}],
+             "planText":"Smelt 39 raw iron",
+             "milestones":[
+               {"id":"furnace","action":"goto","x":-151,"y":447,"z":-6111},
+               {"id":"smelt","after":["furnace"],"action":"craft","item":"minecraft:iron_ingot","count":39},
+               {"id":"store","after":["smelt"],"action":"deposit","item":"minecraft:iron_ingot","count":39}
+             ]}
+            """).getAsJsonObject();
+        assertEquals(1,ObjectiveTargets.parse(payload,id->0).get("minecraft:iron_axe"));
+        var graph=Milestones.parse(payload.getAsJsonArray("milestones"));
+        assertFalse(graph.isEmpty());
+        assertEquals("smelt",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->39));
+        assertNull(graph.next(id->0));
+    }
+    @Test void allNonSupplyActionsYieldEmptyPlan(){
+        var graph=parse("""
+            [{"id":"move","action":"goto","x":0,"y":64,"z":0},
+             {"id":"hit","after":["move"],"action":"attack"}]
+            """);
+        assertTrue(graph.isEmpty());
         assertNull(graph.next(id->0));
     }
 }
