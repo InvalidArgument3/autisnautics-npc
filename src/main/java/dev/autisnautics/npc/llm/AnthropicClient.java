@@ -53,8 +53,8 @@ public final class AnthropicClient implements LlmClient {
 
     AnthropicClient(String url,String model,String key,LlmBudget budget,Duration timeout,String routine){
         this.routine=routine.strip();
-        this.url = url;
-        chat=URI.create(url).getPath().endsWith("/chat/completions");
+        this.url = url.endsWith("/models") ? Providers.inferenceEndpoint(url) : url;
+        chat=URI.create(this.url).getPath().endsWith("/chat/completions");
         this.model = model;
         this.key = key;
         this.budget = budget;

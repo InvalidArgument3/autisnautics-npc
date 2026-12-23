@@ -21,6 +21,10 @@ class PersonalSettingsTest {
         saved.save(file);
         assertEquals(saved, PersonalSettings.load(file));
         assertFalse(Files.readString(file).toLowerCase().contains("key ="));
+        var models = new PersonalSettings("jane", Providers.CUSTOM, "https://api.nano-gpt.com/api/v1/models",
+            "qwen", "Says \"ahoy\" \\ waves", 1234);
+        models.save(file);
+        assertEquals(models, PersonalSettings.load(file));
     }
 
     @Test

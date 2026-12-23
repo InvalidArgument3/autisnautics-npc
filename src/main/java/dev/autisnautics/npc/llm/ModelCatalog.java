@@ -35,7 +35,8 @@ public final class ModelCatalog {
                 if(p==Providers.GEMINI_LOGIN)return List.of("auto","gemini-2.5-pro","gemini-2.5-flash");
                 if(p==Providers.GROK_LOGIN)return List.of("auto","grok-code-fast-1","grok-4");
                 if(p!=Providers.CUSTOM && !endpoint.equals(p.endpoint))throw new IllegalArgumentException();
-                String url=Providers.validate(endpoint).replaceFirst("/(chat/completions|messages)$","/models");
+                String validated=Providers.validate(endpoint);
+                String url=validated.endsWith("/models")?validated:validated.replaceFirst("/(chat/completions|messages)$","/models");
                 var b=HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(12));
                 if(endpoint.endsWith("/messages"))b.header("anthropic-version","2023-06-01").header("x-api-key",key);
                 else if(!key.isBlank() && !p.router())b.header("Authorization","Bearer "+key);
