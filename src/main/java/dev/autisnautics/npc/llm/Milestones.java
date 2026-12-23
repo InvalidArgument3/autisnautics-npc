@@ -25,18 +25,23 @@ public final class Milestones {
         if(rows==null || rows.isEmpty() || rows.size()>16 || rows.toString().length()>4800)throw new IllegalArgumentException("Invalid milestone count or size");
         var plan=new Milestones();
         var seen=new HashSet<String>();
+        var dropped=new HashSet<String>();
         for(var row:rows){
             if(!row.isJsonObject())throw new IllegalArgumentException("Milestone must be an object");
             var spec=row.getAsJsonObject();
             String id=Program.checkName(reqString(spec,"id"));
             var needs=new LinkedHashSet<String>();
             if(spec.has("after") && !spec.get("after").isJsonNull())for(var dep:spec.getAsJsonArray("after")){
-                if(!seen.contains(dep.getAsString()))throw new IllegalArgumentException("Prerequisite must precede "+id);
-                needs.add(dep.getAsString());
+                String depId=dep.getAsString();
+                if(!seen.contains(depId))throw new IllegalArgumentException("Prerequisite must precede "+id);
+                if(!dropped.contains(depId))needs.add(depId);
             }
             if(!seen.add(id))throw new IllegalArgumentException("Duplicate milestone");
             String action=reqString(spec,"action");
-            if(!Set.of("gather","craft","withdraw").contains(action))throw new IllegalArgumentException("Expected supply action");
+            if(!Set.of("gather","craft","withdraw").contains(action)){
+                dropped.add(id);
+                continue;
+            }
             String block=optString(spec,"block");
             if(action.equals("gather") && (block==null || block.isBlank()))throw new IllegalArgumentException("Missing source block");
             String item=optString(spec,"item");
