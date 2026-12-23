@@ -70,6 +70,7 @@ public final class VoicePlugin implements VoicechatPlugin {
             new ArrayBlockingQueue<>(8), Thread.ofPlatform().daemon().name("NPC speech").factory(),
             new ThreadPoolExecutor.DiscardPolicy());
         private final Map<UUID, AudioPlayer> playing = new ConcurrentHashMap<>();
+        private final Map<UUID, Long> skipWarnAfter = new ConcurrentHashMap<>();
         private long retryAfter;
 
         Session(VoicechatServerApi api, int port) {
@@ -77,7 +78,23 @@ public final class VoicePlugin implements VoicechatPlugin {
             this.port = port;
         }
 
+        private boolean isConnected(UUID listener) {
+            var connection = api.getConnectionOf(listener);
+            if (connection != null && connection.isConnected() && !connection.isDisabled()) return true;
+            long now = System.nanoTime();
+            Long after = skipWarnAfter.get(listener);
+            if (after == null || now >= after) {
+                skipWarnAfter.put(listener, now + TimeUnit.SECONDS.toNanos(30));
+                String reason = connection == null ? "no voice connection"
+                    : !connection.isConnected() ? "not connected" : "voice disabled";
+                LogUtils.getLogger().warn("Skipping NPC TTS for {}: {}", listener, reason);
+            }
+            return false;
+        }
+
         @Override public void speak(BotPlayer bot, ServerPlayer owner, String line) {
+            UUID listener = owner.getUUID();
+            if (!isConnected(listener)) return;
             var server = owner.server;
             String name = bot.record.name;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -101,8 +118,7 @@ public final class VoicePlugin implements VoicechatPlugin {
                     || owner.isRemoved() || bot.level() != owner.level() || playing.containsKey(listener)
                     || playing.size() >= 8) return;
             try {
-                var connection = api.getConnectionOf(listener);
-                if (connection == null || !connection.isConnected() || connection.isDisabled()) return;
+                if (!isConnected(listener)) return;
                 var channel = api.createEntityAudioChannel(UUID.randomUUID(), api.fromEntity(bot));
                 if (channel == null) return;
                 channel.setFilter(player -> listener.equals(player.getUuid()));
