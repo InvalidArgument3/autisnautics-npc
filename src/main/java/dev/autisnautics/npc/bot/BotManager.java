@@ -281,7 +281,12 @@ public final class BotManager {
                 LOG.warn("Could not write playerdata for unpacked bot {}", r.name, e);
             }
         }
-        wake(r, level, pos);
+        try {
+            wake(r, level, pos);
+        } catch (RuntimeException e) {
+            registry.remove(r.id);
+            throw e;
+        }
         LOG.info("[autisnautics_npc] unpacked bot {} ({})", r.name, r.id);
         return r;
     }

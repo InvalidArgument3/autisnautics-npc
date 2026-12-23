@@ -121,16 +121,14 @@ public class HireContractItem extends Item {
             Vec3 pos = hit.getType() == HitResult.Type.BLOCK
                 ? Vec3.atBottomCenterOf(hit.getBlockPos().relative(hit.getDirection()))
                 : sp.position();
-            try {
-                m.unpackBot(tag, (ServerLevel) level, pos);
-            } finally {
-                if (ticket != null && m.byId(bot) != null) m.registry.spendContract(ticket);
-            }
-            ItemStack empty = new ItemStack(this);
-            sp.setItemInHand(hand, empty);
+            m.unpackBot(tag, (ServerLevel) level, pos);
+            if (ticket != null && m.byId(bot) != null) m.registry.spendContract(ticket);
+            // Consume the filled contract in both survival and creative; handing back an empty
+            // contract let the next click hire a brand new NPC.
+            sp.setItemInHand(hand, ItemStack.EMPTY);
             sp.getCooldowns().addCooldown(this, 20);
             sp.displayClientMessage(Component.translatable("autisnautics_npc.msg.placed", tag.getString("BotName")).withStyle(ChatFormatting.GREEN), false);
-            return InteractionResultHolder.consume(empty);
+            return InteractionResultHolder.consume(ItemStack.EMPTY);
         }
 
         if (!sp.isCreative() && m.botsOf(sp.getUUID()).size() >= max) {

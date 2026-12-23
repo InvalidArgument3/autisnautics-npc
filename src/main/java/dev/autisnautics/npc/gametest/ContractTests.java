@@ -78,7 +78,7 @@ public class ContractTests {
         owner.moveTo(placeBlock.getX() + 0.5, placeBlock.getY() + 2.0, placeBlock.getZ() + 0.5, 0f, 90f);
         InteractionResultHolder<ItemStack> res = held.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
         h.assertTrue(res.getResult().consumesAction(), "placing filled contract should succeed");
-        h.assertTrue(!HireContractItem.isFilled(owner.getMainHandItem()), "contract should be empty after placing");
+        h.assertTrue(owner.getMainHandItem().isEmpty(), "contract should be consumed after placing");
 
         BotRecord restored = m.byId(botId);
         h.assertTrue(restored != null, "bot should be restored with same UUID");
@@ -235,7 +235,14 @@ public class ContractTests {
         for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
         useItem(owner);
         h.assertTrue(m.byId(r.id) != null, "a later click should place the NPC");
-        h.assertTrue(filledContracts(owner) == 0, "placed contract should be empty again");
+        h.assertTrue(owner.getMainHandItem().isEmpty(), "placed contract should be consumed");
+        h.assertTrue(filledContracts(owner) == 0, "no filled contract should remain after placing");
+
+        // clicking again after the cooldown must not hire a brand new NPC
+        for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
+        useItem(owner);
+        h.assertTrue(m.botsOf(owner.getUUID()).size() == 1 && m.byId(r.id) != null,
+            "clicking again after placing must not spawn a second NPC");
 
         ChunkAndPlanningGameTests.releaseOwners(owner);
         h.succeed();
@@ -334,6 +341,61 @@ public class ContractTests {
         fresh.use(h.getLevel(), owner, InteractionHand.MAIN_HAND);
         h.assertTrue(m.byId(r.id) != null, "a contract without a ticket must still place its NPC");
 
+        ChunkAndPlanningGameTests.releaseOwners(owner);
+        h.succeed();
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 60)
+    public static void placeConsumesContractAndCannotSpawnAgain(GameTestHelper h) {
+        ServerPlayer owner = ChunkAndPlanningGameTests.mockOwner(h, 4, 2, 4);
+        BotManager m = BotManager.get();
+
+        // creative mode: packing and placing must consume the filled contract, not leave an empty one to hire again
+        BotRecord creativeBot = hireBeside(h, owner, "CreativePack");
+        UUID creativeId = creativeBot.id;
+        owner.setGameMode(GameType.CREATIVE);
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(NpcMod.HIRE_CONTRACT.get()));
+        rightClick(owner, creativeBot.entity);
+        h.assertTrue(HireContractItem.isFilled(owner.getMainHandItem()), "creative pack should fill contract");
+        h.assertTrue(m.byId(creativeId) == null, "creative pack should remove bot");
+
+        for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
+        owner.gameMode.useItem(owner, h.getLevel(), owner.getMainHandItem(), InteractionHand.MAIN_HAND);
+        h.assertTrue(m.byId(creativeId) != null, "creative place should restore bot");
+        h.assertTrue(owner.getMainHandItem().isEmpty(), "creative place must consume filled contract");
+        for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
+        owner.gameMode.useItem(owner, h.getLevel(), owner.getMainHandItem(), InteractionHand.MAIN_HAND);
+        h.assertTrue(m.botsOf(owner.getUUID()).size() == 1, "creative second click must not hire a brand new NPC");
+
+        // GUI Pack (DISMISS) with an empty hand must not mint an empty contract after placing
+        BotPlayer live = m.byId(creativeId).entity;
+        owner.setGameMode(GameType.SURVIVAL);
+        owner.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        dev.autisnautics.npc.network.BotActionPayload.handle(
+            new dev.autisnautics.npc.network.BotActionPayload(creativeId, dev.autisnautics.npc.network.BotActionPayload.Action.DISMISS), owner);
+        dev.autisnautics.npc.network.BotActionPayload.handle(
+            new dev.autisnautics.npc.network.BotActionPayload(creativeId, dev.autisnautics.npc.network.BotActionPayload.Action.DISMISS), owner);
+        h.assertTrue(filledContracts(owner) == 1, "duplicate DISMISS must yield only one filled contract");
+        int filledSlot = -1;
+        for (int i = 0; i < owner.getInventory().getContainerSize(); i++) {
+            if (HireContractItem.isFilled(owner.getInventory().getItem(i))) {
+                filledSlot = i;
+                break;
+            }
+        }
+        h.assertTrue(filledSlot >= 0, "GUI Pack should place a filled contract in inventory");
+        ItemStack guiFilled = owner.getInventory().removeItemNoUpdate(filledSlot);
+        // also cover offhand placement consumption
+        owner.setItemInHand(InteractionHand.OFF_HAND, guiFilled);
+        owner.gameMode.useItem(owner, h.getLevel(), owner.getOffhandItem(), InteractionHand.OFF_HAND);
+        h.assertTrue(m.byId(creativeId) != null, "offhand place should restore bot");
+        h.assertTrue(owner.getOffhandItem().isEmpty(), "offhand place must consume filled contract");
+        for (int i = 0; i < 20; i++) owner.getCooldowns().tick();
+        owner.gameMode.useItem(owner, h.getLevel(), owner.getOffhandItem(), InteractionHand.OFF_HAND);
+        h.assertTrue(m.botsOf(owner.getUUID()).size() == 1, "second offhand click must not spawn another NPC");
+        h.assertTrue(live != m.byId(creativeId).entity, "re-placed bot should be a fresh entity for the same record id");
+
+        m.dismiss(m.byId(creativeId));
         ChunkAndPlanningGameTests.releaseOwners(owner);
         h.succeed();
     }

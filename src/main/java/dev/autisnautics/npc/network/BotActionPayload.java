@@ -70,6 +70,7 @@ public record BotActionPayload(UUID botId, Action action) implements CustomPacke
                 bot.brain.accept(Order.follow());
             }
             case DISMISS -> {
+                if (bot.isRemoved() || bot.record.entity != bot || manager.byId(bot.record.id) != bot.record) return;
                 player.closeContainer();
                 net.minecraft.world.item.ItemStack filled = HireContractItem.createFilled(manager.packageBot(bot.record));
                 net.minecraft.world.item.ItemStack held = player.getMainHandItem();
