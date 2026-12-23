@@ -300,6 +300,7 @@ public final class NpcCommands {
                         .executes(c -> teamAsk(c,deliveryTarget(c))))))))
             .then(Commands.literal("ask").then(botArg()
                 .then(Commands.argument("text", StringArgumentType.greedyString()).executes(NpcCommands::ask))))
+            .then(bots("forget", NpcCommands::forget))
             .then(Commands.literal("give").then(botArg()
                 .then(Commands.argument("to", StringArgumentType.word()).suggests(RECEIVER_NAMES)
                     .then(Commands.argument("item", ResourceLocationArgument.id())
@@ -1334,6 +1335,22 @@ public final class NpcCommands {
             .append(Component.translatable(b != null ? "autisnautics_npc.cmd.awake" : "autisnautics_npc.cmd.asleep"))
             .append(" " + state + " " + where + " — ")
             .append(r.order.describe());
+    }
+
+    private static int forget(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        List<BotRecord> bots = resolve(c, false);
+        for (BotRecord r : bots) {
+            r.journal.clear();
+            r.work.pause(r);
+            r.chatWork.pause(r);
+            r.work = new dev.autisnautics.npc.llm.WorkGoal();
+            r.chatWork = new dev.autisnautics.npc.llm.WorkGoal();
+            if (r.entity != null) r.entity.brain.behavior.cancel();
+        }
+        if (bots.size() == 1) {
+            return reply(c, Component.translatable("autisnautics_npc.cmd.forget_one", bots.get(0).name));
+        }
+        return reply(c, Component.translatable("autisnautics_npc.cmd.forget_many", bots.size()));
     }
 
     private static int reply(CommandContext<CommandSourceStack> c, Component msg) {
