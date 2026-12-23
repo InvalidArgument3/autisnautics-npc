@@ -39,7 +39,12 @@ Voice input is **off by default**. When enabled, Simple Voice Chat delivers a pl
 ### Setup
 
 1. Keep Simple Voice Chat installed on the server and speaking client.
-2. In a separate Python environment on the server host, install `python -m pip install faster-whisper` (MIT; downloads the selected Whisper model from Hugging Face on first run) and start `python tools/npc-listen.py`. It listens on `127.0.0.1:31219` (`POST /transcribe`, `Content-Type: audio/x-pcm`, signed 16-bit little-endian mono 16 kHz up to 10 s, returning UTF-8 `text/plain`). Optional flags: `--port`, `--model` (default `base.en`), `--device` (`cpu`), `--compute-type` (`int8`), `--language` (`en`), and `--offline` (refuse downloads and use local cache only).
+2. In a separate Python environment on the server host, install the primary CPU-friendly Parakeet ONNX backend (no PyTorch or NeMo required):
+   `python -m pip install "onnx-asr[cpu,hub]"`
+   (`onnx-asr` is MIT; it downloads the CC-BY-4.0 ONNX export of [`nvidia/parakeet-tdt-0.6b-v2`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) from [`istupakov/parakeet-tdt-0.6b-v2-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v2-onnx) on first run, ~646 MB for `int8`.)
+   For CUDA instead of CPU, install `"onnx-asr[gpu,hub]"` and pass `--device cuda --compute-type fp16`.
+   Optional fallback: install `python -m pip install faster-whisper` (MIT; downloads the selected Whisper model from Hugging Face on first run).
+   Start `python tools/npc-listen.py`. It listens on `127.0.0.1:31219` (`POST /transcribe`, `Content-Type: audio/x-pcm`, signed 16-bit little-endian mono 16 kHz up to 10 s, returning UTF-8 `text/plain`). Optional flags: `--port`, `--backend` (`auto` tries Parakeet then falls back to `faster-whisper` if unavailable; `parakeet` requires `onnx-asr`; `whisper` forces `faster-whisper`), `--model` (defaults: `nemo-parakeet-tdt-0.6b-v2` for Parakeet, `base.en` for Whisper), `--device` (`cpu`), `--compute-type` (`int8`; maps `float16` to `fp16` and `float32`/`fp32` to the default FP32 export for Parakeet), `--language` (`en`; applies to Whisper, since `parakeet-tdt-0.6b-v2` is English-only), and `--offline` (refuse downloads and use local cache only, setting `HF_HUB_OFFLINE=1` for `onnx-asr`).
 3. Add `-Dautisnautics_npc.sttPort=31219` before the server JVM's main class or launch arguments. Omit the property to disable voice command capture entirely.
 
 With `sttPort` enabled, spoken microphone audio above the noise gate reaches the local companion service; keep the service private to a trusted host. Run `python tools/test-npc-listen.py` to test PCM bounds, artifact cleanup, and the HTTP handler without downloading a model.
