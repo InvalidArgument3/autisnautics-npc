@@ -270,12 +270,23 @@ public final class WorkGoal {
         b.brain.behavior.cancel();
         b.brain.accept(Order.stay(b.blockPosition()));
     }
+    static final int MAX_FAILURES = 3;
+
+    static boolean shouldPauseAfterFailure(int failures) {
+        return failures >= MAX_FAILURES;
+    }
+
+    static int retryCooldownTicks(int failures) {
+        return 100 << Math.min(failures, MAX_FAILURES);
+    }
+
     public void pause(BotRecord r){
+        pending=null; executing=false; cooldown=0; failures=0; outages=0; wake=null; question="";
         if(!active()) return;
         state="Paused";
         Assignment.release(r);
         if(r.entity!=null) hold(r.entity);
-        else {pending=null; executing=false; r.order=Order.stay(r.lastPos);}
+        else {r.order=Order.stay(r.lastPos);}
     }
     public boolean command(BotPlayer b,String input){
         String s=input.strip().replaceFirst("(?i)^/?(?:set +)?goal(?:[: ]+|$)","goal ").strip();
@@ -336,12 +347,14 @@ public final class WorkGoal {
     }
     private void result(BotPlayer b,boolean success,String message){
         note(message);
-        failures=success?0:Math.min(5,failures+1);
-        cooldown=100<<failures;
-        if(chat && failures>=4){
-            pause(b.record);say(b,"I couldn't finish "+task+". "+message);return;
+        failures=success?0:Math.min(MAX_FAILURES,failures+1);
+        if(!success && shouldPauseAfterFailure(failures)){
+            pause(b.record);
+            say(b,"I couldn't finish "+task+". "+message);
+            return;
         }
-        if(failures==1 || failures==4) say(b,"Retry in "+cooldown/20+"s. "+message);
+        cooldown=retryCooldownTicks(failures);
+        if(failures==1) say(b,"Retry in "+cooldown/20+"s. "+message);
     }
     public void tick(BotPlayer b,ServerPlayer player){
         if(!active()) return;
