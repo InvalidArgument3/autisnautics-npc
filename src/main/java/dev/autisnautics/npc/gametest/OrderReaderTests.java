@@ -124,7 +124,7 @@ public final class OrderReaderTests {
         String longText = "a".repeat(5000);
         var say = OrderReader.read(json("{\"action\":\"say\",\"text\":\"%s\"}".formatted(longText)), bot, asker);
         ok(h, say, Order.Type.SAY);
-        h.assertTrue(say.order().blocks.length() == 200, "say text cut to " + say.order().blocks.length());
+        h.assertTrue(say.order().blocks.length() == 1200, "say text cut to " + say.order().blocks.length());
 
         // and a say order actually says something, then hands back
         bot.brain.accept(say.order());

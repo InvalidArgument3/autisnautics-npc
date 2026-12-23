@@ -191,7 +191,9 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         system.addProperty("role","system");
         system.addProperty("content",conversation()?CHAT:settlement()?guidance():coaching() ? TACTICS : development ? DEVELOPER : !workers.isEmpty() ? TEAM+" Output only one JSON object with direct fields." : SYSTEM.replace("Answer only by calling the give_order tool, exactly once, with one action object.",
             "Output only one JSON object containing action, with arguments as direct fields.").replace("call give_order with","return JSON with")
-            +" Example: {\"action\":\"plan\",\"skill\":\"boards\",\"goal\":{\"item\":\"minecraft:oak_planks\",\"count\":4},\"steps\":[{\"action\":\"craft\",\"item\":\"minecraft:oak_planks\",\"count\":4}]}");
+            +" Talk naturally in character. For casual chat, greetings, or questions, reply with {\"action\":\"say\",\"text\":\"...\"}."
+            +" For broad or multi-item requests, break them down into concrete target items with {\"action\":\"objective\",\"targets\":[{\"item\":\"namespace:id\",\"count\":1},...]} or a valid plan/single order using existing actions."
+            +" If a request is ambiguous, missing details, or cannot be executed yet, ask one natural clarifying question with say instead of returning an invalid order.");
         messages.add(system);
         messages.addAll(body.getAsJsonArray("messages"));
         body.add("messages",messages);

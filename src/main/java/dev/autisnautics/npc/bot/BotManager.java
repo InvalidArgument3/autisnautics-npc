@@ -535,6 +535,7 @@ public final class BotManager {
             context+bot.record.order.describe().getString()+(context.isEmpty()?" | Helpers "+dev.autisnautics.npc.llm.Assignment.roster(bot):"")+" | "+bot.record.skills.context()+" | "+bot.brain.behavior.learningContext()+bot.record.journal.context(messages.getLast())+" | "+bot.record.watches.summary()+bot.record.places.context(bot,messages.getLast()), bot.getX(), bot.getY(), bot.getZ(), bot.getHealth(),
             inventory, List.copyOf(nearby), messages, List.of(), null);
         bot.brain.behavior.sent(request);
+        dev.autisnautics.npc.status.NpcStatusSync.beginThinking(bot);
         LlmService.ask(request,bot.record.personal?personal:NpcConfig.SERVER_FOR_HIRES.get()?LlmService.directorClient():null);
         return request;
     }
@@ -557,7 +558,10 @@ public final class BotManager {
                 lead.record.order.describe().getString(), lead.getX(), lead.getY(), lead.getZ(),
                 lead.getHealth(), java.util.Map.of(), List.of(), List.of(text),
                 members.stream().map(r -> r.id).toList(),destination);
-        for (var r : members) r.entity.brain.behavior.sent(request);
+        for (var r : members) {
+            r.entity.brain.behavior.sent(request);
+            dev.autisnautics.npc.status.NpcStatusSync.beginThinking(r.entity);
+        }
         LlmService.ask(request,lead.record.personal?personal:LlmService.directorClient());
         return true;
     }
@@ -571,7 +575,9 @@ public final class BotManager {
             var record=registry.get(id);
             if (record==null || record.entity==null) continue;
             var worker=record.entity;
-            if (worker.brain.behavior.receive(request) && worker.isAlive() && worker.brain.availableForTeam())
+            boolean received = worker.brain.behavior.receive(request);
+            if (received) dev.autisnautics.npc.status.NpcStatusSync.endThinking(worker);
+            if (received && worker.isAlive() && worker.brain.availableForTeam())
                 members.add(worker);
         }
         if (owner==null) return;
@@ -632,6 +638,7 @@ public final class BotManager {
         BotPlayer bot = r.entity;
         var behavior=bot.brain.behavior;
         if(!behavior.receive(result.request())) return;
+        dev.autisnautics.npc.status.NpcStatusSync.endThinking(bot);
         if(r.currentWork().receive(bot,onlineOwner(r),result)) return;
         if (result.error() != null || result.answer() == null) {
             Throwable err = result.error();
@@ -676,7 +683,8 @@ public final class BotManager {
             if("say".equals(action.getAsString())){
                 var read=OrderReader.read(result.answer(),bot,asker);
                 if(read.error()==null)r.journal.event("Reply: "+read.order().blocks);
-                tell(r,Component.literal(read.error()!=null?read.error():read.order().blocks));
+                if(read.error()!=null) tell(r,Component.literal(read.error()));
+                else for(String part : splitReply(read.order().blocks, 200, 6)) tell(r,Component.literal(part));
                 return;
             }
             if("none".equals(action.getAsString())){
@@ -971,6 +979,45 @@ public final class BotManager {
     }
 
     // ------------------------------------------------------------------ messages
+
+    /** Split a long reply at word boundaries into at most {@code maxParts} chunks of {@code maxLen} chars. */
+    public static List<String> splitReply(String text, int maxLen, int maxParts) {
+        if (text == null || text.isEmpty()) return List.of();
+        String s = text.strip();
+        if (s.length() <= maxLen || maxParts <= 1) {
+            return List.of(s.length() <= maxLen ? s : s.substring(0, Math.max(1, maxLen - 3)).stripTrailing() + "...");
+        }
+        List<String> parts = new ArrayList<>();
+        int pos = 0;
+        while (pos < s.length() && parts.size() < maxParts) {
+            while (pos < s.length() && Character.isWhitespace(s.charAt(pos))) pos++;
+            if (pos >= s.length()) break;
+            if (s.length() - pos <= maxLen) {
+                parts.add(s.substring(pos).stripTrailing());
+                break;
+            }
+            if (parts.size() == maxParts - 1) {
+                int cut = pos + Math.max(1, maxLen - 3);
+                int space = lastWhitespace(s, pos, cut);
+                if (space > pos) cut = space;
+                parts.add(s.substring(pos, cut).stripTrailing() + "...");
+                break;
+            }
+            int limit = pos + maxLen;
+            int space = lastWhitespace(s, pos, limit);
+            int end = space > pos ? space : limit;
+            parts.add(s.substring(pos, end).stripTrailing());
+            pos = end;
+        }
+        return parts;
+    }
+
+    private static int lastWhitespace(String s, int from, int to) {
+        for (int i = Math.min(to, s.length()) - 1; i > from; i--) {
+            if (Character.isWhitespace(s.charAt(i))) return i;
+        }
+        return -1;
+    }
 
     /** Use the recipient's incoming whisper format without dispatching a chat command. */
     public void tell(BotRecord r, Component msg) {
