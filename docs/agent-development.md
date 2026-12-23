@@ -17,7 +17,7 @@ The goal is for an owner to give a project in chat, adjust it during execution, 
 ## 3. Tools and environment
 
 - Inspect recipes by output, nearby blocks, threats, machine state, inventories, rotation, energy and fluid. Use the same protection checks as the worker. Optional routine model routing shares provider limits with the main model.
-- The catalog and tools observations expose installed items and supported actions. Named locations compare saved and current block IDs. Owner review covers direct attack orders, expensive supply orders and short plans. See `savedplace` and `orderapproval`. Owners can require additional review by action, including helper assignments and saved skills. The settings persist per worker.
+- The catalog and tools observations expose installed items and supported actions. Named locations compare saved and current block IDs. Direct attack orders always require owner review; supply-order and short-plan quantity review is off by default and opt-in per worker (`review above N` / `review off`). See `savedplace` and `orderapproval`. Owners can require additional review by action, including helper assignments and saved skills. The settings persist per worker.
 
 ## 4. Monitoring and background work
 
