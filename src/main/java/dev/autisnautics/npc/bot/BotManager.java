@@ -500,7 +500,8 @@ public final class BotManager {
         if(r.currentWork().steer(bot,text))return AskResult.ASKED;
         r.chatWork.pause(r);
         if(r.work.command(bot,text)) return AskResult.ASKED;
-        bot.record.currentWork().pause(bot.record);
+        r.work.pause(r);
+        r.chatWork.pause(r);
         if (!bot.record.personal && (!NpcConfig.SERVER_FOR_HIRES.get() || !LlmService.active())) {
             bot.brain.say(Component.translatable("autisnautics_npc.msg.llm_down"));
             return AskResult.DOWN;
