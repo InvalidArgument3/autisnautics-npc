@@ -57,7 +57,7 @@ public final class BotRecord {
     public final dev.autisnautics.npc.llm.Assignment assignment=new dev.autisnautics.npc.llm.Assignment();
     public final dev.autisnautics.npc.llm.Landmarks places=new dev.autisnautics.npc.llm.Landmarks();
     public final dev.autisnautics.npc.llm.Projects projects=new dev.autisnautics.npc.llm.Projects();
-    public int reviewAbove=64;
+    public int reviewAbove=dev.autisnautics.npc.llm.OrderReview.OFF;
     public final java.util.Set<String> reviewActions=new java.util.TreeSet<>();
     public WorkGoal work=new WorkGoal();
     public final dev.autisnautics.npc.llm.WorkJournal journal=new dev.autisnautics.npc.llm.WorkJournal();

@@ -500,7 +500,7 @@ public final class WorkGoal {
                     result(b,true,"Assigned "+answer);
                     say(b,"Asked "+answer.get("worker").getAsString()+" to deliver "+answer.get("item").getAsString());
                 };
-                if(Program.integer(answer,"count",1,2304)>b.record.reviewAbove || b.record.reviewActions.contains("delegate"))
+                if((b.record.reviewAbove>=0 && Program.integer(answer,"count",1,2304)>b.record.reviewAbove) || b.record.reviewActions.contains("delegate"))
                     b.brain.behavior.review.request(b,answer.toString(),delegate);
                 else delegate.run();
                 return true;

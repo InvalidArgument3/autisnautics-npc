@@ -108,7 +108,7 @@ public final class Behavior {
                 if(!action.equals("goto"))units+=Program.integer(row,"count",1,2304);
             }
         } catch(RuntimeException invalid) { rejected("Use skill develop for advanced behavior."); return; }
-        if(needsReview || units>bot.record.reviewAbove){
+        if(needsReview || (bot.record.reviewAbove>=0 && units>bot.record.reviewAbove)){
             var copy=spec.deepCopy();
             review.request(bot,units+" total units: "+copy.get("steps"),()->runProgram(copy,player,goalText,false));
         }else runProgram(spec,player,goalText,false);

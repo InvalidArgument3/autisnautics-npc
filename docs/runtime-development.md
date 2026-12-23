@@ -294,6 +294,7 @@ A mark without coordinates records the block under the worker. Up to 64 marks su
 ## Owner review
 
 ```text
+@Mara review off
 @Mara review above 32
 @Mara review always withdraw
 @Mara review always skill
@@ -302,7 +303,7 @@ A mark without coordinates records the block under the worker. Up to 64 marks su
 @Mara deny order
 ```
 
-The default threshold is 64. Set a value from 0 to 2304 per worker. Zero requests review even for one unit. The worker checks individual chat supply orders, goal steps, helper assignments and the combined supply count of a short chat plan. Unbounded supply orders and direct model attack orders always require review. Approval covers one proposal for up to 1,200 server ticks. Denial or expiry pauses an active job. Replacing the order or reloading invalidates the approval. The threshold is per proposal. It does not cap total project costs, recipe ingredients or manual commands. Maintenance has its own explicit delivery allowance. Experimental skills use the live skill rules above.
+Automatic quantity review for supply orders (craft, gather, withdraw, deposit, including unbounded count 0 / "all", short chat plans and helper assignments) is **off by default**. To turn threshold-based review back on, set `review above` to a value from 0 to 2304 per worker. Zero requests review even for one unit; positive values review supply orders above that count and unbounded supply orders. Use `review off` to disable automatic quantity review again. Direct model attack orders always require review. Approval covers one proposal for up to 1,200 server ticks. Denial or expiry pauses an active job. Replacing the order or reloading invalidates the approval. The threshold is per proposal. It does not cap total project costs, recipe ingredients or manual commands. Maintenance has its own explicit delivery allowance. Experimental skills use the live skill rules above.
 
 Use `review always` followed by `craft`, `gather`, `deposit`, `withdraw`, `delegate`, `goto`, `guard`, `follow` or `skill` to add a review regardless of quantity. Use `review default withdraw` to restore the normal rule for withdrawals. These settings persist per worker. A matching step in a short chat plan triggers review of the entire plan. For saved skills, use `review always skill` to preview each program and `approve skill NAME` for one run. These settings apply to proposals. Internal movements, recipe substeps and the actions of an approved helper or maintenance rule continue under the original approval.
 

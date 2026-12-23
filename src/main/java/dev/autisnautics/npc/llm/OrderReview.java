@@ -7,6 +7,7 @@ import net.minecraft.network.chat.Component;
 
 /** One transient, owner-only decision. No approval survives replacing the order or a reload. */
 public final class OrderReview {
+    public static final int OFF=-1;
     public static final List<String> OPTIONS=List.of("craft","gather","deposit","withdraw","delegate","goto","guard","follow","skill");
     private record Decision(UUID owner,String dimension,int expiry,String description,Runnable execute){}
     private Decision pending;
@@ -24,7 +25,7 @@ public final class OrderReview {
         };
         boolean review=switch(order.type){
             case ATTACK -> true;
-            case CRAFT,GATHER,WITHDRAW,DEPOSIT -> order.count<=0 || order.count>b.record.reviewAbove;
+            case CRAFT,GATHER,WITHDRAW,DEPOSIT -> b.record.reviewAbove>=0 && (order.count<=0 || order.count>b.record.reviewAbove);
             default -> false;
         };
         if(review || b.record.reviewActions.contains(order.type.name().toLowerCase(Locale.ROOT)))
@@ -47,13 +48,18 @@ public final class OrderReview {
     }
     public boolean command(BotPlayer b,String input){
         String key=input.strip().toLowerCase(Locale.ROOT);
+        if(key.equals("review off")){
+            b.record.reviewAbove=OFF;
+            tell(b,"Automatic supply review off. Additional reviews "+b.record.reviewActions+".");
+            return true;
+        }
         if(key.startsWith("review above ")){
             try{
                 int n=Integer.parseInt(key.substring(13));
                 if(n<0 || n>2304)throw new NumberFormatException();
                 b.record.reviewAbove=n;
                 tell(b,"Review supply orders above "+n+" units.");
-            }catch(NumberFormatException invalid){tell(b,"Choose a number from 0 through 2304.");}
+            }catch(NumberFormatException invalid){tell(b,"Choose a number from 0 through 2304, or review off.");}
             return true;
         }
         if(key.startsWith("review always ") || key.startsWith("review default ")){
@@ -68,7 +74,8 @@ public final class OrderReview {
             return true;
         }
         if(key.equals("review")){
-            tell(b,pending==null?"Review above "+b.record.reviewAbove+" units. Additional reviews "+b.record.reviewActions+". No pending order.":pending.description);
+            String threshold=b.record.reviewAbove<0?"Automatic supply review off.":"Review above "+b.record.reviewAbove+" units.";
+            tell(b,pending==null?threshold+" Additional reviews "+b.record.reviewActions+". No pending order.":pending.description);
             return true;
         }
         if(!key.equals("approve order") && !key.equals("deny order"))return false;

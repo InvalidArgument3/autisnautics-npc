@@ -1599,8 +1599,11 @@ public final class LlmAskTests {
         b.getInventory().clearContent();
         b.getInventory().add(new ItemStack(Items.OAK_LOG,2));
         var m=BotManager.get();
+        h.assertTrue(b.record.reviewAbove==dev.autisnautics.npc.llm.OrderReview.OFF,"default review should be off");
         m.ask(b,owner,"review above 0");
         h.assertTrue(dev.autisnautics.npc.bot.BotRecord.load(b.record.save()).reviewAbove==0,"policy lost");
+        m.ask(b,owner,"review off");
+        h.assertTrue(dev.autisnautics.npc.bot.BotRecord.load(b.record.save()).reviewAbove==dev.autisnautics.npc.llm.OrderReview.OFF,"review off lost");
         var review=b.brain.behavior.review;
         var plan=answer("{'action':'plan','skill':'boards','goal':{'item':'minecraft:oak_planks','count':4},'steps':[{'action':'craft','item':'minecraft:oak_planks','count':4}]}");
         m.ask(b,owner,"review above 64");
