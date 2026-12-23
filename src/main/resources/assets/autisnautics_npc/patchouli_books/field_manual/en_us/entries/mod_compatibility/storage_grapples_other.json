@@ -12,7 +12,7 @@
     {
       "type": "patchouli:text",
       "title": "Travel & Documentation",
-      "text": "$(li)$(l)Adventure's Harness$(): grapple travel.$(br2)$(li)$(l)Yo Hooks$(): grapple travel.$(br2)$(li)$(l)Patchouli$(): this Field Manual book itself."
+      "text": "$(li)$(l)Adventure's Harness$(): grapple travel and drops up to 16 blocks in climb mode with fuel.$(br2)$(li)$(l)Yo Hooks$(): grapple travel.$(br2)$(li)$(l)HT's TreeChop$(): NPCs fell whole trees when gathering logs.$(br2)$(li)$(l)Patchouli$(): this Field Manual book itself."
     }
   ]
 }

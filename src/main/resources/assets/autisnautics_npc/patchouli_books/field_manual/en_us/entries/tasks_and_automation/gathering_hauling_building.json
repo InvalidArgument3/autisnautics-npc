@@ -27,7 +27,12 @@
     {
       "type": "patchouli:text",
       "title": "Block families",
-      "text": "Try $(#006680)/npc gather Cora tag minecraft:logs 32 8$() or $(#006680)/npc gather Cora wildcard *_log 32 8$(). A star matches any part of a block ID. Omit the namespace to include modded variants. Use a count to limit gathering."
+      "text": "Try $(#006680)/npc gather Cora tag minecraft:logs 32 8$() or $(#006680)/npc gather Cora wildcard *_log 32 8$(). Gather orders also accept sorting-style patterns including tag patterns like $(o)#c:ores/*$(). A star matches any part of a block ID. Omit the namespace to include modded variants. Use a count to limit gathering."
+    },
+    {
+      "type": "patchouli:text",
+      "title": "HT's TreeChop Integration",
+      "text": "With $(l)HT's TreeChop$() installed, an NPC gathering logs chops the same log until the whole tree falls, then collects the drops. Every log counts toward the order. NPCs never fell a tree reaching into protected ground, and use a hand or axe instead of the harness drill. Non-tree logs break one at a time."
     }
   ]
 }
