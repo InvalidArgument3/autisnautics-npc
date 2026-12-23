@@ -233,6 +233,59 @@ public class AnthropicClientTest {
         assertTrue(json.contains("Testy"));
     }
 
+    @Test
+    void thinkingModelsUseAutoToolChoiceAndNormalModelsForceGiveOrder() {
+        var thinking = request().toApiJson("deepseek/deepseek-v4.1-flash:thinking").getAsJsonObject("tool_choice");
+        assertEquals("auto", thinking.get("type").getAsString());
+        assertFalse(thinking.has("name"));
+
+        var dashThinking = request().toApiJson("custom-model-thinking").getAsJsonObject("tool_choice");
+        assertEquals("auto", dashThinking.get("type").getAsString());
+
+        var normal = request().toApiJson("deepseek/deepseek-v4.1-flash-1214").getAsJsonObject("tool_choice");
+        assertEquals("tool", normal.get("type").getAsString());
+        assertEquals("give_order", normal.get("name").getAsString());
+    }
+
+    @Test
+    void toolChoiceUnsupportedDetectionIsNarrow() {
+        String nanoGptError = """
+            {"type":"error","error":{"type":"invalid_request_error","message":"Thinking mode for this model does not support `tool_choice: required` or a named tool choice.","code":"tool_choice_unsupported","param":"tool_choice"}}""";
+        assertTrue(AnthropicClient.isToolChoiceUnsupported(400, nanoGptError));
+        assertTrue(AnthropicClient.isToolChoiceUnsupported(400, "{\"error\":{\"message\":\"This model does not support tool_choice\"}}"));
+        assertFalse(AnthropicClient.isToolChoiceUnsupported(401, nanoGptError));
+        assertFalse(AnthropicClient.isToolChoiceUnsupported(429, nanoGptError));
+        assertFalse(AnthropicClient.isToolChoiceUnsupported(400, "{\"error\":{\"message\":\"invalid json\"}}"));
+    }
+
+    @Test
+    void retriesOnceWithAutoWhenServerRejectsForcedToolChoice() throws Exception {
+        String err = """
+            {"type":"error","error":{"type":"invalid_request_error","message":"Thinking mode for this model does not support `tool_choice: required` or a named tool choice.","code":"tool_choice_unsupported","param":"tool_choice"}}""";
+        stub.add(new String[] {"400", null, err});
+        stub.add(new String[] {"200", null, GOOD});
+        var answer = client().ask(request()).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("goto", answer.get("action").getAsString());
+        assertEquals(2, hits.get());
+        assertTrue(seenBodies.get(0).contains("\"type\":\"tool\""), seenBodies.get(0));
+        var retryChoice = com.google.gson.JsonParser.parseString(seenBodies.get(1))
+            .getAsJsonObject().getAsJsonObject("tool_choice");
+        assertEquals("auto", retryChoice.get("type").getAsString());
+        assertFalse(retryChoice.has("name"));
+    }
+
+    @Test
+    void toolChoiceUnsupportedDoesNotRetryMoreThanOnce() {
+        String err = """
+            {"type":"error","error":{"type":"invalid_request_error","code":"tool_choice_unsupported"}}""";
+        stub.add(new String[] {"400", null, err});
+        stub.add(new String[] {"400", null, err});
+        ExecutionException e = assertThrows(ExecutionException.class,
+            () -> client().ask(request()).get(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(String.valueOf(e.getCause().getMessage()).contains("400"));
+        assertEquals(2, hits.get());
+    }
+
     @Test void routesOnlyEstablishedWork(){
         var client=new AnthropicClient("http://127.0.0.1:19128/v1/chat/completions","planner","",
             new LlmBudget(999,10,10),java.time.Duration.ofSeconds(5),"routine");

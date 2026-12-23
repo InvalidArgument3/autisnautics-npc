@@ -218,6 +218,24 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
         return body;
     }
 
+    static boolean usesThinking(String model) {
+        if (model == null) return false;
+        String lower = model.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains(":thinking") || lower.endsWith("-thinking")
+            || lower.contains(":reasoning") || lower.endsWith("-reasoning");
+    }
+
+    static JsonObject toolChoiceFor(String model) {
+        JsonObject choice = new JsonObject();
+        if (usesThinking(model)) {
+            choice.addProperty("type", "auto");
+        } else {
+            choice.addProperty("type", "tool");
+            choice.addProperty("name", "give_order");
+        }
+        return choice;
+    }
+
     /** The Messages API body for this request. Contains no ids, addresses or secrets. */
     public JsonObject toApiJson(String model) {
         JsonObject body = new JsonObject();
@@ -237,10 +255,7 @@ public record Request(UUID botId, UUID askerId, String botName, String orderText
             """ : workers.isEmpty() ? TOOL_SCHEMA : TEAM_SCHEMA));
         tools.add(tool);
         body.add("tools", tools);
-        JsonObject choice = new JsonObject();
-        choice.addProperty("type", "tool");
-        choice.addProperty("name", "give_order");
-        body.add("tool_choice", choice);
+        body.add("tool_choice", toolChoiceFor(model));
         JsonArray messages = new JsonArray();
         JsonObject user = new JsonObject();
         user.addProperty("role", "user");
