@@ -66,7 +66,8 @@ public final class ObjectiveTargets {
             if (stripped.equals(msg)) break;
             msg = stripped.strip();
         }
-        if (msg.isEmpty()) return FALLBACK_REJECTION;
+        if (msg.isEmpty() || msg.equalsIgnoreCase("No value present") || msg.equalsIgnoreCase("null"))
+            return FALLBACK_REJECTION;
         if (msg.length() > MAX_REJECTION_LEN) {
             return msg.substring(0, MAX_REJECTION_LEN - 3).stripTrailing() + "...";
         }

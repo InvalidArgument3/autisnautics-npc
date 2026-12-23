@@ -59,6 +59,29 @@ public final class Milestones {
     boolean validItems(java.util.function.Predicate<String> installed){
         return steps.stream().allMatch(s->s.item.isEmpty() || installed.test(s.item));
     }
+    boolean isEmpty(){
+        return steps.isEmpty();
+    }
+    /** Drops steps whose item is not installed and prunes their ids from remaining dependencies. */
+    List<String> dropInvalidItems(java.util.function.Predicate<String> installed){
+        var dropped=new ArrayList<String>();
+        var kept=new ArrayList<Step>();
+        for(var s:steps){
+            if(!s.item.isEmpty() && !installed.test(s.item)){
+                dropped.add(s.id);
+            }else{
+                var needs=new LinkedHashSet<>(s.needs);
+                needs.removeAll(dropped);
+                kept.add(new Step(s.id,needs,s.order,s.item,s.total));
+            }
+        }
+        if(!dropped.isEmpty()){
+            steps.clear();
+            steps.addAll(kept);
+            done.removeAll(dropped);
+        }
+        return dropped;
+    }
     private Step ready(){
         for(var step:steps)if(!done.contains(step.id) && done.containsAll(step.needs))return step;
         return null;

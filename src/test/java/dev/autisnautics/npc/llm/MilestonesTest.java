@@ -43,4 +43,29 @@ class MilestonesTest {
         assertTrue(graph.confirm(id->16));
         assertNull(graph.next(id->0));
     }
+    @Test void dropsUnknownMilestoneItemsAndKeepsValidStepsAndTargets(){
+        var payload=JsonParser.parseString("""
+            {"action":"objective",
+             "targets":[{"item":"create:crushing_wheel","count":1,"additional":true}],
+             "planText":"Gather materials for Create Crushing Wheel.",
+             "milestones":[
+               {"id":"iron_ingots","action":"craft","item":"minecraft:iron_ingot","count":8},
+               {"id":"iron_rods","after":["iron_ingots"],"action":"craft","item":"create:iron_rod","count":4},
+               {"id":"wood_planks","after":["iron_rods"],"action":"gather","block":"#minecraft:logs","count":16,"radius":32},
+               {"id":"crafting_table","after":["wood_planks"],"action":"craft","item":"minecraft:crafting_table","count":1}
+             ]}
+            """).getAsJsonObject();
+        assertEquals(1,ObjectiveTargets.parse(payload,id->0).get("create:crushing_wheel"));
+        var graph=Milestones.parse(payload.getAsJsonArray("milestones"));
+        var dropped=graph.dropInvalidItems(id->id.startsWith("minecraft:"));
+        assertEquals(java.util.List.of("iron_rods"),dropped);
+        assertTrue(graph.validItems(id->id.startsWith("minecraft:")));
+        assertEquals("iron_ingots",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->8));
+        assertEquals("wood_planks",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->0));
+        assertEquals("crafting_table",graph.next(id->0).get("id").getAsString());
+        assertTrue(graph.confirm(id->1));
+        assertNull(graph.next(id->0));
+    }
 }
