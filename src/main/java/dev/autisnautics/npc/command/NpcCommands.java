@@ -1049,7 +1049,7 @@ public final class NpcCommands {
             BotRecord r = bots.get(0);
             if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
             return switch (BotManager.get().ask(r.entity, player, text)) {
-                case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
+                case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name, text));
                 case MODE_OFF -> throw new SimpleCommandExceptionType(
                     Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
                 case DOWN -> throw new SimpleCommandExceptionType(
@@ -1085,7 +1085,9 @@ public final class NpcCommands {
             }
             throw NO_BOT.create();
         }
-        c.getSource().sendSuccess(() -> Component.translatable("autisnautics_npc.msg.llm_asked", String.join(", ", asked)), false);
+        String askedNames = String.join(", ", asked);
+        String askedText = text;
+        c.getSource().sendSuccess(() -> Component.translatable("autisnautics_npc.msg.llm_asked", askedNames, askedText), false);
         return asked.size();
     }
 
