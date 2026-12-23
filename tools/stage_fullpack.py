@@ -12,7 +12,7 @@ mods = run / "mods"
 mods.mkdir(parents=True, exist_ok=True)
 projects = json.loads((args.repository/"pakku-lock.json").read_text())["projects"]
 sides = {f["file_name"]: project.get("side","BOTH") for project in projects for f in project["files"]}
-client = ("context_item_models-", "clientresizeguard-", "autis_updater_setup-", "autisnauticsclientperf-", "chatplus-", "endflashguard-", "iasodiumfix-", "iavistacompat-", "narratorkill-", "navtablexaerowaypoints-", "portalrenderguard-", "renderflushguard-", "sablemassview-", "sablexaeromaps-", "voxy-", "typewriterfix-")
+client = ("context_item_models-", "clientresizeguard-", "autis_updater_setup-", "autisnauticsclientperf-", "chatplus-", "endflashguard-", "iasodiumfix-", "iavistacompat-", "narratorkill-", "navtablexaerowaypoints-", "portalrenderguard-", "renderflushguard-", "sablemassview-", "sablexaeromaps-", "sodium-", "voxy-", "typewriterfix-")
 rows = []
 for jar in sorted((args.minecraft/"mods").glob("*.jar")):
     side = sides.get(jar.name, "CLIENT" if jar.name.startswith(client) else "UNCLASSIFIED")
