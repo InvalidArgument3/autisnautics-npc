@@ -1038,23 +1038,55 @@ public final class NpcCommands {
         return reply(c, Component.translatable(llm ? "autisnautics_npc.msg.llm_mode_on" : "autisnautics_npc.msg.llm_mode_off", bots.size()));
     }
 
-    /** /npc ask <bot> <text>: the owner's words to a bot in llm mode. */
+    /** /npc ask <bot> <text>: the owner's words to one or more bots in llm mode. */
     private static int ask(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         ServerPlayer player = c.getSource().getPlayerOrException();
-        BotRecord r = resolve(c, true).get(0);
-        if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
+        List<BotRecord> bots = resolve(c, false);
         String text = StringArgumentType.getString(c, "text");
-        if(text.length()>=2 && text.startsWith("\"") && text.endsWith("\""))
-            text=new com.mojang.brigadier.StringReader(text).readQuotedString();
-        return switch (BotManager.get().ask(r.entity, player, text)) {
-            case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
-            case MODE_OFF -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
-            case DOWN -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.llm_down")).create();
-            case NOT_YOURS -> throw new SimpleCommandExceptionType(
-                Component.translatable("autisnautics_npc.msg.not_yours", r.name, r.ownerName)).create();
-        };
+        if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\""))
+            text = new com.mojang.brigadier.StringReader(text).readQuotedString();
+        if (bots.size() == 1) {
+            BotRecord r = bots.get(0);
+            if (r.entity == null || !r.entity.isAlive()) throw NO_BOT.create();
+            return switch (BotManager.get().ask(r.entity, player, text)) {
+                case ASKED -> reply(c, Component.translatable("autisnautics_npc.msg.llm_asked", r.name));
+                case MODE_OFF -> throw new SimpleCommandExceptionType(
+                    Component.translatable("autisnautics_npc.msg.llm_mode_off_one", r.name, r.name)).create();
+                case DOWN -> throw new SimpleCommandExceptionType(
+                    Component.translatable("autisnautics_npc.msg.llm_down")).create();
+                case NOT_YOURS -> throw new SimpleCommandExceptionType(
+                    Component.translatable("autisnautics_npc.msg.not_yours", r.name, r.ownerName)).create();
+            };
+        }
+        List<String> asked = new ArrayList<>();
+        BotManager.AskResult firstFailure = null;
+        BotRecord failedRecord = null;
+        for (BotRecord r : bots) {
+            if (r.entity == null || !r.entity.isAlive()) continue;
+            BotManager.AskResult result = BotManager.get().ask(r.entity, player, text);
+            if (result == BotManager.AskResult.ASKED) {
+                asked.add(r.name);
+            } else if (firstFailure == null) {
+                firstFailure = result;
+                failedRecord = r;
+            }
+        }
+        if (asked.isEmpty()) {
+            if (firstFailure != null && failedRecord != null) {
+                return switch (firstFailure) {
+                    case MODE_OFF -> throw new SimpleCommandExceptionType(
+                        Component.translatable("autisnautics_npc.msg.llm_mode_off_one", failedRecord.name, failedRecord.name)).create();
+                    case DOWN -> throw new SimpleCommandExceptionType(
+                        Component.translatable("autisnautics_npc.msg.llm_down")).create();
+                    case NOT_YOURS -> throw new SimpleCommandExceptionType(
+                        Component.translatable("autisnautics_npc.msg.not_yours", failedRecord.name, failedRecord.ownerName)).create();
+                    case ASKED -> 0;
+                };
+            }
+            throw NO_BOT.create();
+        }
+        c.getSource().sendSuccess(() -> Component.translatable("autisnautics_npc.msg.llm_asked", String.join(", ", asked)), false);
+        return asked.size();
     }
 
     /** /npc build <bot> <name> dry: list what the template needs, what the bot carries, and what is missing. */
