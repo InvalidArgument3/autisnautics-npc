@@ -115,14 +115,43 @@ public final class AnthropicClient implements LlmClient {
     }
 
     private JsonObject send(String body, int attempt, int requestChars) {
-        Answer answer;
-        try {
-            answer = sendOnce(body, attempt);
-        } catch (RateLimited e) {
-            answer = sendOnce(body, attempt + 1);
-        }
+        Answer answer = sendWithRetry(body, attempt, !chat);
         budget.addTokens(answer.tokens() > 0 ? answer.tokens() : Math.max(1, (requestChars + 1000) / 4));
         return answer.input();
+    }
+
+    private Answer sendWithRetry(String body, int attempt, boolean allowToolChoiceRetry) {
+        try {
+            return sendOnce(body, attempt, allowToolChoiceRetry);
+        } catch (ToolChoiceUnsupported e) {
+            return sendWithRetry(e.retryBody, attempt, false);
+        } catch (RateLimited e) {
+            return sendWithRetry(body, attempt + 1, allowToolChoiceRetry);
+        }
+    }
+
+    static boolean isToolChoiceUnsupported(int status, String responseBody) {
+        if (status != 400 || responseBody == null || responseBody.isEmpty()) return false;
+        String lower = responseBody.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("tool_choice_unsupported")
+            || (lower.contains("does not support") && lower.contains("tool_choice"));
+    }
+
+    static String withAutoToolChoice(String body) {
+        try {
+            JsonElement parsed = JsonParser.parseString(body);
+            if (!parsed.isJsonObject()) return null;
+            JsonObject obj = parsed.getAsJsonObject();
+            if (!obj.has("tool_choice") || !obj.get("tool_choice").isJsonObject()) return null;
+            JsonObject choice = obj.getAsJsonObject("tool_choice");
+            if (choice.has("type") && "auto".equals(choice.get("type").getAsString())) return null;
+            JsonObject auto = new JsonObject();
+            auto.addProperty("type", "auto");
+            obj.add("tool_choice", auto);
+            return obj.toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private static final class RateLimited extends RuntimeException {
@@ -131,7 +160,16 @@ public final class AnthropicClient implements LlmClient {
         }
     }
 
-    private Answer sendOnce(String body, int attempt) {
+    private static final class ToolChoiceUnsupported extends RuntimeException {
+        private final String retryBody;
+
+        private ToolChoiceUnsupported(String retryBody) {
+            super(null, null, false, false);
+            this.retryBody = retryBody;
+        }
+    }
+
+    private Answer sendOnce(String body, int attempt, boolean allowToolChoiceRetry) {
         var builder=HttpRequest.newBuilder(URI.create(url)).timeout(timeout);
         if(chat) {
             if(!key.isBlank()) builder.header("Authorization","Bearer "+key);
@@ -175,6 +213,10 @@ public final class AnthropicClient implements LlmClient {
                 throw new RateLimited();
             }
             throw new IllegalStateException("llm request failed with status " + status);
+        }
+        if (allowToolChoiceRetry && isToolChoiceUnsupported(status, text)) {
+            String retryBody = withAutoToolChoice(body);
+            if (retryBody != null) throw new ToolChoiceUnsupported(retryBody);
         }
         if (status != 200) throw new IllegalStateException("llm request failed with status " + status);
 
