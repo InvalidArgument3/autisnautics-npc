@@ -217,6 +217,10 @@ public class AnthropicClientTest {
         assertTrue(b.tryAcquire(p2), "other player unaffected");
         b.addTokens(100);
         assertFalse(b.tryAcquire(p2), "token budget used up");
+
+        LlmBudget unlimited = new LlmBudget(0, 20, 2, fixed);
+        unlimited.addTokens(1_000_000);
+        assertTrue(unlimited.tryAcquire(p1), "0 maxTokensPerDay means unlimited");
     }
 
     @Test

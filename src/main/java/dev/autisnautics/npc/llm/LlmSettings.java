@@ -16,7 +16,7 @@ import java.util.TreeMap;
 public record LlmSettings(boolean enabled, String url, String model, String routineModel,
                           int maxTokensPerDay, int maxRequestsPerMinute, int perPlayerPerMinute) {
     public static final String FILE = "autisnautics_npc-llm.toml";
-    public static final LlmSettings DEFAULTS = new LlmSettings(false, "", "", "", 200000, 20, 4);
+    public static final LlmSettings DEFAULTS = new LlmSettings(false, "", "", "", 0, 20, 4);
     public static final List<String> KEYS = List.of("enabled", "url", "model", "routineModel",
         "maxTokensPerDay", "maxRequestsPerMinute", "perPlayerPerMinute");
 
@@ -99,7 +99,7 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
             model = %s
             # Optional second model on the same endpoint for routine steps. Empty uses model.
             routineModel = %s
-            # Token budget per day, all players together.
+            # Token budget per day, all players together. 0 means unlimited.
             maxTokensPerDay = %d
             # Requests per minute, all players together.
             maxRequestsPerMinute = %d

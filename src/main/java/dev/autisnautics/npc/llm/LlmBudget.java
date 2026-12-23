@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * The spending limits: tokens per day (reset at midnight by the clock), requests per minute overall
+ * The spending limits: tokens per day (reset at midnight by the clock; 0 means unlimited), requests per minute overall
  * and per player (sliding one-minute windows). Acquisition is all-or-nothing: a refused request
  * consumes nothing.
  */
@@ -37,7 +37,7 @@ public final class LlmBudget {
     /** True when a request from this player may go out now; records it when true. */
     public synchronized boolean tryAcquire(UUID player) {
         rollDay();
-        if (tokensToday >= maxTokensPerDay) return false;
+        if (maxTokensPerDay > 0 && tokensToday >= maxTokensPerDay) return false;
         long now = clock.millis();
         prune(global, now);
         if (global.size() >= maxRequestsPerMinute) return false;
