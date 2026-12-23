@@ -73,6 +73,15 @@ public final class ClientMod {
         mc.setScreen(new SortFilterScreen(mc.screen, open));
     }
 
+    public static void showTodo(dev.autisnautics.npc.network.TodoOpenPayload open) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof TodoScreen existing && existing.botId().equals(open.botId())) {
+            existing.apply(open);
+        } else {
+            mc.setScreen(new TodoScreen(mc.screen, open));
+        }
+    }
+
     private static void tick(ClientTickEvent.Post e) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;

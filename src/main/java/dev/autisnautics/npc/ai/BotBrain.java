@@ -406,6 +406,7 @@ public final class BotBrain {
     public void tick(int elapsed) {
         practice.tick(elapsed);
         behavior.tick();
+        dev.autisnautics.npc.bot.TodoRunner.tick(bot, elapsed);
         workTeam();
         miner.releaseFinished(bot);
         ticks++;
