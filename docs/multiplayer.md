@@ -23,7 +23,7 @@ Credentials and endpoint settings stay on the player's machine and go directly t
 - **OpenRouter** accepts a key or browser authorization. Click **OpenRouter sign in**, authorize in the browser, paste the one-time code in the masked key box and click **Redeem code**. The resulting key stays in the session. Clearing the profile does not revoke it at OpenRouter. See [OpenRouter PKCE](https://openrouter.ai/docs/use-cases/oauth-pkce).
 - **Codex** uses [ChatGPT sign-in](https://developers.openai.com/codex/auth/) via `codex login` and the [local Astra bridge](astra.md). The bridge must run on the same computer with a supported account and model. The game reads only its loopback secret. The CLI manages its own login outside Minecraft. For PortableMC on Linux, make the bridge secret accessible at `$XDG_CONFIG_HOME/autisnautics_npc/astra-bridge.key` (default `~/.config/autisnautics_npc/astra-bridge.key`). A private symlink to the existing local bridge secret is sufficient. Never include it in the instance.
 - **OpenAI, Gemini, Anthropic, Mistral, xAI, DeepSeek and Groq** use API credentials. Chat subscriptions are separate from these integrations. Enter a model supporting JSON object output through Chat Completions or forced tool use through Anthropic Messages.
-- **Ollama and LM Studio** use local OpenAI-compatible endpoints. **Custom** accepts a complete HTTPS endpoint ending in `/chat/completions` or `/messages`. HTTP is limited to loopback. Query parameters and embedded credentials are rejected. Unusual auth schemes and providers requiring different schemas need a compatible gateway.
+- **Ollama and LM Studio** use local OpenAI-compatible endpoints. **Custom** accepts a complete HTTPS endpoint ending in `/chat/completions`, `/messages`, or `/models` (for inference, `/models` uses its sibling `/messages` endpoint). HTTP is limited to loopback. Query parameters and embedded credentials are rejected. Unusual auth schemes and providers requiring different schemas need a compatible gateway.
 
 ## Server setup
 
@@ -43,7 +43,7 @@ Editing the file does the same. The server reads it again every second. Operator
 | Setting | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Server inference on or off. |
-| `url` | empty | A complete endpoint ending in `/chat/completions` or `/messages`. HTTPS, or HTTP on loopback. No user name or query. |
+| `url` | empty | A complete endpoint ending in `/chat/completions`, `/messages`, or `/models` (using its sibling `/messages` endpoint for inference). HTTPS, or HTTP on loopback. No user name or query. |
 | `model` | empty | Model ID. |
 | `routineModel` | empty | Optional model for routine steps on the same endpoint. Empty uses `model`. |
 | `maxTokensPerDay` | `200000` | Token budget for all players together. |

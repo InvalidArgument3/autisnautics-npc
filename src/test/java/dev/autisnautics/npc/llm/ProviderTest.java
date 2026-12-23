@@ -27,8 +27,14 @@ class ProviderTest {
     }
     @Test void onlyEncryptedOrLoopback(){
         for(var p:Providers.values())if(p!=Providers.CUSTOM && !p.localAccount())assertEquals(p.endpoint,Providers.validate(p.endpoint));
-        for(String url:List.of("http://example.org/v1/chat/completions","https://key@host/messages",
-            "file:///messages","https://example.org/messages?key=test","http://localhost.evil/messages"))
+        assertEquals("https://api.nano-gpt.com/api/v1/models",Providers.validate("https://api.nano-gpt.com/api/v1/models"));
+        assertEquals("http://127.0.0.1:8080/v1/models",Providers.validate("http://127.0.0.1:8080/v1/models"));
+        assertEquals("https://api.nano-gpt.com/api/v1/messages",Providers.inferenceEndpoint("https://api.nano-gpt.com/api/v1/models"));
+        assertEquals("https://api.nano-gpt.com/api/v1/messages",Providers.inferenceEndpoint("https://api.nano-gpt.com/api/v1/messages"));
+        assertEquals("https://example.org/v1/chat/completions",Providers.inferenceEndpoint("https://example.org/v1/chat/completions"));
+        for(String url:List.of("http://example.org/v1/chat/completions","http://example.org/v1/models","https://key@host/messages",
+            "https://key@host/models","file:///messages","https://example.org/messages?key=test",
+            "https://example.org/models?key=test","http://localhost.evil/messages"))
             assertThrows(IllegalArgumentException.class,()->Providers.validate(url));
     }
     @Test void routerUsesFreshChallenges(){

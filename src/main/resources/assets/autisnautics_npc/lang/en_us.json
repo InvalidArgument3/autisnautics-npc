@@ -288,7 +288,7 @@
   "autisnautics_npc.screen.personal.provider.tooltip": "CUSTOM uses the endpoint below; the others have their own.",
   "autisnautics_npc.screen.personal.url": "Custom endpoint",
   "autisnautics_npc.screen.personal.url.tooltip": "Only used with the CUSTOM provider.",
-  "autisnautics_npc.screen.personal.url.error": "https (or http on this computer), ending in /chat/completions or /messages.",
+  "autisnautics_npc.screen.personal.url.error": "https (or http on this computer), ending in /chat/completions, /messages, or /models.",
   "autisnautics_npc.screen.personal.model": "Model",
   "autisnautics_npc.screen.personal.model.tooltip": "Model ID at that provider.",
   "autisnautics_npc.screen.personal.personality": "Personality",

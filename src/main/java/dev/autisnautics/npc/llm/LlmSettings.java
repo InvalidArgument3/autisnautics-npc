@@ -123,7 +123,7 @@ public record LlmSettings(boolean enabled, String url, String model, String rout
             try {
                 Providers.validate(url);
             } catch (IllegalArgumentException e) {
-                throw new Invalid("url must be https (or http on this machine), end in /chat/completions or /messages, "
+                throw new Invalid("url must be https (or http on this machine), end in /chat/completions, /messages, or /models, "
                     + "and have no user name or query");
             }
         }

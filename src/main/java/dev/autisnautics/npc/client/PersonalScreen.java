@@ -268,7 +268,7 @@ public final class PersonalScreen extends Screen {
             int tokens=Integer.parseInt(limit.getValue());
             if(tokens<100 || tokens>1000000) throw new IllegalArgumentException();
             var budget=new LlmBudget(tokens,6,6);
-            LlmClient client=provider.localAccount()?new AccountClient(provider,id,budget):new AnthropicClient(endpoint,id,secret,budget);
+            LlmClient client=provider.localAccount()?new AccountClient(provider,id,budget):new AnthropicClient(Providers.inferenceEndpoint(endpoint),id,secret,budget);
             if(test){
                 status="Testing...";
                 var uuid=minecraft.player.getUUID();

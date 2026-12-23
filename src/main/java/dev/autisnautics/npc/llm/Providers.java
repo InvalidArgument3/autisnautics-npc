@@ -34,8 +34,16 @@ public enum Providers {
         if(u.getHost()==null || u.getUserInfo()!=null || u.getQuery()!=null || u.getFragment()!=null ||
             !("https".equals(u.getScheme()) || ("http".equals(u.getScheme()) &&
                 Set.of("127.0.0.1","localhost","[::1]").contains(u.getHost()))) ||
-            !(u.getPath().endsWith("/chat/completions") || u.getPath().endsWith("/messages")))
+            !(u.getPath().endsWith("/chat/completions") || u.getPath().endsWith("/messages")
+                || u.getPath().endsWith("/models")))
             throw new IllegalArgumentException("Use HTTPS or loopback with a supported endpoint.");
         return url;
+    }
+    /** Resolves a validated endpoint to its inference URL, mapping trailing /models to /messages. */
+    public static String inferenceEndpoint(String url) {
+        String validated = validate(url);
+        return validated.endsWith("/models")
+            ? validated.substring(0, validated.length() - "/models".length()) + "/messages"
+            : validated;
     }
 }
