@@ -220,6 +220,8 @@
   "autisnautics_npc.cmd.none": "No bots.",
   "autisnautics_npc.cmd.awake": "awake",
   "autisnautics_npc.cmd.asleep": "asleep",
+  "autisnautics_npc.cmd.forget_one": "Cleared chat history and active goals for %s.",
+  "autisnautics_npc.cmd.forget_many": "Cleared chat history and active goals for %s bots.",
   "autisnautics_npc.cmd.llm.on": "llm: on",
   "autisnautics_npc.cmd.llm.off": "llm: off - %s",
   "autisnautics_npc.cmd.llm.rejected": "llm: off - the endpoint rejected the key (401). Replace the key or run /npc llm reload.",
