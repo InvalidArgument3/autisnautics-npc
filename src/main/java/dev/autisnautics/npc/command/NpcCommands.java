@@ -202,6 +202,15 @@ public final class NpcCommands {
             .then(Commands.literal("guide").executes(NpcCommands::guide))
             .then(Commands.literal("group").then(botArg()
                 .then(Commands.argument("group", IntegerArgumentType.integer(0, 9)).executes(c -> group(c, IntegerArgumentType.getInteger(c, "group"))))))
+            .then(Commands.literal("xray").requires(s -> s.hasPermission(2))
+                .executes(c -> reply(c, Component.literal("mineUnseenOre (xray): " + (NpcConfig.MINE_UNSEEN_ORE.get() ? "on" : "off"))))
+                .then(Commands.argument("enabled", BoolArgumentType.bool())
+                    .executes(c -> {
+                        boolean enabled = BoolArgumentType.getBool(c, "enabled");
+                        NpcConfig.MINE_UNSEEN_ORE.set(enabled);
+                        NpcConfig.MINE_UNSEEN_ORE.save();
+                        return reply(c, Component.literal("mineUnseenOre (xray): " + (enabled ? "on" : "off")));
+                    })))
             .then(Commands.literal("limit").requires(s -> s.hasPermission(2))
                 .then(Commands.literal("all")
                     .then(Commands.argument("max", IntegerArgumentType.integer(0, 256))

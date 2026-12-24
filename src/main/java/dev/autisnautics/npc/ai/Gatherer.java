@@ -398,7 +398,12 @@ public final class Gatherer {
                 if (current == null) {
                     if (mode == BlockFinder.Mode.MATERIAL && finder.hidden() != null && NpcConfig.ALLOW_BREAKING.get()) {
                         BlockState ore = finder.hidden();
-                        mine.start(anchor, radius, finder.level(), ore);
+                        String biomeId = bot.level().getBiome(anchor).unwrapKey()
+                            .map(k -> k.location().toString())
+                            .orElse(null);
+                        int targetY = OreDistribution.lookupBestY(ore.getBlock(), bot.getBlockY(), biomeId)
+                            .orElse(finder.level());
+                        mine.start(anchor, radius, targetY, ore);
                         brain.say(Component.translatable("autisnautics_npc.msg.mine", miningName(ore), mine.level()));
                         return Result.RUNNING;
                     }

@@ -90,6 +90,8 @@ public final class BotManager {
     public static void start(MinecraftServer server) {
         instance = new BotManager(server);
         instance.crafting.prepare(server);
+        var overworld = server.overworld();
+        dev.autisnautics.npc.ai.OreDistribution.rebuild(server.registryAccess(), overworld.getMinBuildHeight(), overworld.getMaxBuildHeight() - 1);
         dev.autisnautics.npc.llm.LlmService.start(server);
         LOG.info("[autisnautics_npc] {} bot(s) registered", instance.registry.all().size());
     }
@@ -101,6 +103,7 @@ public final class BotManager {
         instance.crafting.stop();
         dev.autisnautics.npc.llm.LlmService.stop();
         instance.thinking.stop();
+        dev.autisnautics.npc.ai.OreDistribution.clear();
         Teams.forget();
         instance = null;
     }
@@ -108,6 +111,8 @@ public final class BotManager {
     /** Tags and with them what the workers were told about blocks may be different now: start over. */
     public void reloaded() {
         Caster.reloaded();
+        var overworld = server.overworld();
+        dev.autisnautics.npc.ai.OreDistribution.rebuild(server.registryAccess(), overworld.getMinBuildHeight(), overworld.getMaxBuildHeight() - 1);
         thinking.stop();
         thinking = new Thinking(metrics);
         paths = thinking.paths;
