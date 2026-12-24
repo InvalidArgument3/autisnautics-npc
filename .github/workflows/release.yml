@@ -70,3 +70,79 @@ jobs:
           files: build/libs/autisnautics-npc-${{ steps.version.outputs.version }}.jar
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+  update-modpack:
+    name: Open PR in Autisnautics-1.21
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      MODPACK_PR_TOKEN: ${{ secrets.MODPACK_PR_TOKEN }}
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Check for MODPACK_PR_TOKEN secret
+        id: token
+        run: |
+          if [ -z "$MODPACK_PR_TOKEN" ]; then
+            echo "::warning::MODPACK_PR_TOKEN secret is not configured; skipping automatic PR to InvalidArgument3/Autisnautics-1.21."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release jar
+        if: steps.token.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${VERSION#v}"
+          mkdir -p /tmp/npc-release
+          gh release download "$VERSION" \
+            --repo "${{ github.repository }}" \
+            --pattern "autisnautics-npc-${ver}.jar" \
+            --dir /tmp/npc-release
+
+      - name: Checkout Autisnautics-1.21
+        if: steps.token.outputs.configured == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: InvalidArgument3/Autisnautics-1.21
+          token: ${{ secrets.MODPACK_PR_TOKEN }}
+          ref: main
+          lfs: false
+          path: modpack
+
+      - name: Update jar and open PR
+        if: steps.token.outputs.configured == 'true'
+        working-directory: modpack
+        env:
+          GH_TOKEN: ${{ secrets.MODPACK_PR_TOKEN }}
+        run: |
+          ver="${VERSION#v}"
+          branch="chore/update-autisnautics-npc-${VERSION}"
+          jar_name="autisnautics-npc-${ver}.jar"
+          target_dir=".pakku/overrides/mods"
+
+          git lfs install --local
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$branch"
+          rm -f "$target_dir"/autisnautics-npc-*.jar
+          cp "/tmp/npc-release/${jar_name}" "$target_dir/${jar_name}"
+          git add "$target_dir"
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit; modpack already has $jar_name."
+            exit 0
+          fi
+
+          git commit -m "chore(mods): update autisnautics-npc to ${VERSION}"
+          git push -u origin "$branch" --force-with-lease
+
+          gh pr create \
+            --repo InvalidArgument3/Autisnautics-1.21 \
+            --base main \
+            --head "$branch" \
+            --title "chore(mods): update autisnautics-npc to ${VERSION}" \
+            --body "Updates bundled \`autisnautics-npc\` jar to [${VERSION}](https://github.com/${{ github.repository }}/releases/tag/${VERSION})." \
+            || echo "PR may already exist for $branch"
