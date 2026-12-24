@@ -7,9 +7,12 @@ import java.util.List;
  *
  * @param missing what stands in the way; empty when the plan can be carried out
  */
-public record Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros, List<Material> materials) {
-    public Plan(Status status,String goal,List<Step> steps,List<Missing> missing,long micros) {
-        this(status,goal,steps,missing,micros,List.of());
+public record Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros, List<Material> materials, double estimatedSeconds) {
+    public Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros, List<Material> materials) {
+        this(status, goal, steps, missing, micros, materials, 0.0);
+    }
+    public Plan(Status status, String goal, List<Step> steps, List<Missing> missing, long micros) {
+        this(status, goal, steps, missing, micros, List.of(), 0.0);
     }
     public record Material(String item,int count) {}
     public enum Status { OK, MISSING, TOO_COMPLEX, PREPARING }

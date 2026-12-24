@@ -54,14 +54,20 @@ public final class Planner {
      * @param tools            usable tools at hand
      * @param near             stations standing nearby
      * @param stationDistances straight-line distance in blocks to the nearest known station of each kind
+     * @param stationPenalties temporary per-station penalties in estimated wall-clock seconds ({@link Double#POSITIVE_INFINITY} skips the station)
      * @param banned           recipes that were tried and did not work
      */
     public record Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
                           List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
-                          Set<String> banned, long maxMicros) {
+                          Map<Station, Double> stationPenalties, Set<String> banned, long maxMicros) {
+        public Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
+                       List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
+                       Set<String> banned, long maxMicros) {
+            this(book, goal, count, stock, tools, sources, toolSets, near, stationDistances, Map.of(), banned, maxMicros);
+        }
         public Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
                        List<int[]> toolSets, Set<Station> near, Set<String> banned, long maxMicros) {
-            this(book, goal, count, stock, tools, sources, toolSets, near, Map.of(), banned, maxMicros);
+            this(book, goal, count, stock, tools, sources, toolSets, near, Map.of(), Map.of(), banned, maxMicros);
         }
     }
 
@@ -195,7 +201,9 @@ public final class Planner {
     }
 
     private Plan result(Plan.Status s, int goal, List<Plan.Step> steps, List<Plan.Missing> missing) {
-        return new Plan(s, goal < 0 ? "" : book.items[goal], steps, missing, (System.nanoTime() - start) / 1000);
+        double est = goal >= 0 && cost != null && goal < cost.length && Double.isFinite(cost[goal]) && cost[goal] < MISSING
+                ? cost[goal] * Math.max(1, q.count) : 0.0;
+        return new Plan(s, goal < 0 ? "" : book.items[goal], steps, missing, (System.nanoTime() - start) / 1000, List.of(), est);
     }
 
     // ------------------------------------------------------------------ cheapest way to each item
@@ -230,6 +238,7 @@ public final class Planner {
             left[r] = book.recipes[r].sets().length + (st == Station.HAND ? 0 : 1) + (st.smelts() ? 1 : 0);
             if (st == Station.CUTTING_BOARD && hasBoardTool(book.recipes[r], q.tools)) left[r]--;
             if (!q.banned.isEmpty() && q.banned.contains(book.recipes[r].id())) left[r] = Integer.MAX_VALUE;
+            if (!q.stationPenalties.isEmpty() && Double.isInfinite(stationPenalty(st))) left[r] = Integer.MAX_VALUE;
         }
         for (Station st : q.near) done.add(stationBase + st.ordinal());
         for (int i = 0; i < q.toolSets.size(); i++) {
@@ -358,23 +367,22 @@ public final class Planner {
         return false;
     }
 
-    // Rank the actual operation. A mod can supply an ordinary grid recipe, and a
-    // vanilla blasting recipe can also run on a powered fan. Never amortize setup
-    // across a large batch. Keep machines below the cost of imaginary inputs.
+    // Unified station cost model in estimated wall-clock seconds.
+    // All stations (vanilla, Farmer's Delight, Create, etc.) use the same equation.
     private static double stationCost(@Nullable Station station) {
-        if (station == null) return 10_000;
-        return switch (station) {
-            case HAND -> 0;
-            case TABLE, STONECUTTER -> 0.1;
-            case FURNACE, SMOKER, BLAST_FURNACE, STOVE, SMITHING -> 1;
-            default -> 10_000;
-        };
+        return StationProfile.of(station).setupSeconds();
     }
 
     private double stationTravelCost(@Nullable Station station) {
         if (station == null || station == Station.HAND || q.stationDistances.isEmpty()) return 0;
         Double distance = q.stationDistances.get(station);
         return distance == null ? 0 : distance / WALK_SPEED;
+    }
+
+    private double stationPenalty(@Nullable Station station) {
+        if (station == null || q.stationPenalties.isEmpty()) return 0;
+        Double penalty = q.stationPenalties.get(station);
+        return penalty == null || penalty <= 0 ? 0 : penalty;
     }
 
     private int requested(int item) {
@@ -388,7 +396,8 @@ public final class Planner {
     private void ingredientReady(PriorityQueue<Entry> queue, int r) {
         if (left[r] == Integer.MAX_VALUE || --left[r] > 0) return;
         Recipe rec = book.recipes[r];
-        double c = 0.2;
+        StationProfile profile = StationProfile.of(rec.station());
+        double c = profile.processSeconds(rec.cookTicks());
         int depth = 1;
         for (int i = 0; i < rec.sets().length; i++) {
             int set = rec.sets()[i], input = setBest[set];
@@ -397,18 +406,19 @@ public final class Planner {
         }
         if (rec.station() != Station.HAND) c += 0.25 * setCost[stationBase + rec.station().ordinal()];
         if (rec.station().smelts()) {
-            double cookSeconds = rec.cookTicks() / 20.0;
             int fuelItem = setBest[fuelSet];
             double fuelValue = fuelItem >= 0 && fuelItem < book.fuel.length ? book.fuel[fuelItem] : 0;
-            double fuelUnits = fuelValue > 0 ? (double) (rec.cookTicks() * rec.station().burnRate) / fuelValue : 0;
-            c += cookSeconds + fuelUnits * setCost[fuelSet];
+            double fuelUnits = fuelValue > 0 ? (double) (rec.cookTicks() * profile.burnRate()) / fuelValue : 0;
+            c += fuelUnits * setCost[fuelSet];
         }
         // Only the final demand is known here. Price whole batches for it and
         // retain per-unit estimates for shared ingredients in the search graph.
         int n = requested(rec.output());
         double unit = q.goal.length == 1 && q.goal[0] == rec.output()
                 ? c * Math.ceilDiv(n, rec.count()) / n : c / rec.count();
-        offer(queue, rec.output(), unit + stationCost(rec.station()) + stationTravelCost(rec.station()), Way.RECIPE, r, depth);
+        double distance = rec.station() == null || rec.station() == Station.HAND ? 0 : q.stationDistances.getOrDefault(rec.station(), 0.0);
+        double overhead = profile.overheadSeconds(distance, WALK_SPEED, stationPenalty(rec.station()));
+        offer(queue, rec.output(), unit + overhead, Way.RECIPE, r, depth);
     }
 
     // ------------------------------------------------------------------ real amounts
