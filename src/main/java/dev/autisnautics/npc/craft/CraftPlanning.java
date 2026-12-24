@@ -46,6 +46,7 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -467,18 +468,35 @@ public final class CraftPlanning {
         List<int[]> toolSets = new ArrayList<>();
         List<Planner.Source> sources = sources(k, q, toolSets);
         Set<Station> near = EnumSet.noneOf(Station.class);
+        Map<Station, Double> stationDistances = new EnumMap<>(Station.class);
         near.addAll(q.near);
         for (BlockState s : q.around.keySet()) {
             Station st = station(s);
-            if (st != null && !q.avoid.contains(blockId(s.getBlock())) && !(st==Station.STOVE && q.avoid.contains(st.item))) near.add(st);
+            if (st != null && !q.avoid.contains(blockId(s.getBlock())) && !(st==Station.STOVE && q.avoid.contains(st.item))) {
+                near.add(st);
+                if (q.nearestSquared.containsKey(s)) {
+                    double dist = Math.sqrt(Math.max(0, q.nearestSquared.getInt(s)));
+                    stationDistances.merge(st, dist, Math::min);
+                }
+            }
         }
-        if (near.contains(Station.PRESS) && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:spout"))) near.add(Station.SPOUT);
+        if (near.contains(Station.PRESS) && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:spout"))) {
+            near.add(Station.SPOUT);
+            if (stationDistances.containsKey(Station.PRESS)) stationDistances.putIfAbsent(Station.SPOUT, stationDistances.get(Station.PRESS));
+        }
 
-        if (near.contains(Station.MIXER)) near.add(Station.COMPACTOR);
+        if (near.contains(Station.MIXER)) {
+            near.add(Station.COMPACTOR);
+            if (stationDistances.containsKey(Station.MIXER)) stationDistances.putIfAbsent(Station.COMPACTOR, stationDistances.get(Station.MIXER));
+        }
         if (near.contains(Station.DEPLOYER) && near.contains(Station.PRESS)
-                && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:mechanical_press")))
+                && q.around.keySet().stream().anyMatch(s -> blockId(s.getBlock()).equals("create:mechanical_press"))) {
             near.add(Station.DEPLOY_PRESS);
-        var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, q.bannedRecipes, q.maxMicros);
+            if (stationDistances.containsKey(Station.DEPLOYER) && stationDistances.containsKey(Station.PRESS)) {
+                stationDistances.putIfAbsent(Station.DEPLOY_PRESS, Math.max(stationDistances.get(Station.DEPLOYER), stationDistances.get(Station.PRESS)));
+            }
+        }
+        var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, stationDistances, q.bannedRecipes, q.maxMicros);
         Set<String> nativeOres = switch (q.dimension) {
                 case "minecraft:overworld" -> k.overworldOres;
                 case "minecraft:the_nether" -> k.netherOres;

@@ -32,7 +32,7 @@ import java.util.Set;
  */
 public final class Planner {
     private static final int MAX_ROUNDS = 24, MAX_STEPS = 400, MAX_DEPTH = 100;
-    private static final double MISSING = 1.0e6, IN_STOCK = 0.001;
+    private static final double MISSING = 1.0e6, IN_STOCK = 0.001, WALK_SPEED = 4.3;
 
     /**
      * A way to dig up an item.
@@ -48,14 +48,21 @@ public final class Planner {
     }
 
     /**
-     * @param goal     make any of these items
-     * @param stock    plain items at hand that may be used up
-     * @param tools    usable tools at hand
-     * @param near     stations standing nearby
-     * @param banned   recipes that were tried and did not work
+     * @param goal             make any of these items
+     * @param stock            plain items at hand that may be used up
+     * @param tools            usable tools at hand
+     * @param near             stations standing nearby
+     * @param stationDistances straight-line distance in blocks to the nearest known station of each kind
+     * @param banned           recipes that were tried and did not work
      */
     public record Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
-                          List<int[]> toolSets, Set<Station> near, Set<String> banned, long maxMicros) {}
+                          List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
+                          Set<String> banned, long maxMicros) {
+        public Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
+                       List<int[]> toolSets, Set<Station> near, Set<String> banned, long maxMicros) {
+            this(book, goal, count, stock, tools, sources, toolSets, near, Map.of(), banned, maxMicros);
+        }
+    }
 
     private enum Assume { NOTHING, LEAVES, ANYTHING, PREPARE }
     private enum Way { NONE, STOCK, MINE, RECIPE, MISSING }
@@ -363,6 +370,12 @@ public final class Planner {
         };
     }
 
+    private double stationTravelCost(@Nullable Station station) {
+        if (station == null || station == Station.HAND || q.stationDistances.isEmpty()) return 0;
+        Double distance = q.stationDistances.get(station);
+        return distance == null ? 0 : distance / WALK_SPEED;
+    }
+
     private int requested(int item) {
         return q.goal.length == 1 && q.goal[0] == item ? q.count : 1;
     }
@@ -388,7 +401,7 @@ public final class Planner {
         int n = requested(rec.output());
         double unit = q.goal.length == 1 && q.goal[0] == rec.output()
                 ? c * Math.ceilDiv(n, rec.count()) / n : c / rec.count();
-        offer(queue, rec.output(), unit + stationCost(rec.station()), Way.RECIPE, r, depth);
+        offer(queue, rec.output(), unit + stationCost(rec.station()) + stationTravelCost(rec.station()), Way.RECIPE, r, depth);
     }
 
     // ------------------------------------------------------------------ real amounts

@@ -47,6 +47,36 @@ class PlannerTest {
         assertEquals(List.of("minecraft:campfire_cooking"), w.prepare("brick", 2).missing().getFirst().from());
     }
 
+    @Test
+    void charcoalPrefersNearbyFurnaceOverDistantStove() {
+        var b = vanilla()
+                .recipe("utilitarian:utility/charcoal_from_campfire", Station.STOVE, "charcoal", 1, 200, slots(LOGS, 1));
+        var w = new World(b.build()).has("oak_log", 8).has("coal", 2);
+        w.near.addAll(List.of(Station.FURNACE, Station.STOVE));
+        w.stationDistances.put(Station.FURNACE, 3.0);
+        w.stationDistances.put(Station.STOVE, 150.0);
+        var p = w.plan("charcoal", 4);
+        assertTrue(p.ok(), p.toString());
+        assertInstanceOf(Plan.Smelt.class, p.steps().getLast(), p.toString());
+        assertEquals("charcoal", ((Plan.Smelt) p.steps().getLast()).recipe(), p.toString());
+        assertEquals(Station.FURNACE, ((Plan.Smelt) p.steps().getLast()).station(), p.toString());
+    }
+
+    @Test
+    void charcoalPrefersNearbyStoveOverDistantFurnace() {
+        var b = vanilla()
+                .recipe("utilitarian:utility/charcoal_from_campfire", Station.STOVE, "charcoal", 1, 200, slots(LOGS, 1));
+        var w = new World(b.build()).has("oak_log", 4);
+        w.near.addAll(List.of(Station.FURNACE, Station.STOVE));
+        w.stationDistances.put(Station.STOVE, 2.0);
+        w.stationDistances.put(Station.FURNACE, 100.0);
+        var p = w.plan("charcoal", 2);
+        assertTrue(p.ok(), p.toString());
+        assertInstanceOf(Plan.Craft.class, p.steps().getLast(), p.toString());
+        assertEquals("utilitarian:utility/charcoal_from_campfire", ((Plan.Craft) p.steps().getLast()).recipe(), p.toString());
+        assertEquals(Station.STOVE, ((Plan.Craft) p.steps().getLast()).station(), p.toString());
+    }
+
 
     @Test
     void simpleBlocksBeatInstalledProductionLinesInEitherOrder() {
@@ -259,6 +289,7 @@ class PlannerTest {
         final List<int[]> tools = new ArrayList<>();
         final Set<String> held = new java.util.HashSet<>(), banned = new java.util.HashSet<>();
         final Set<Station> near = new java.util.HashSet<>();
+        final Map<Station, Double> stationDistances = new HashMap<>();
 
         World(RecipeBook book) {
             this.book = book;
@@ -288,7 +319,7 @@ class PlannerTest {
             stock.forEach((k,v)->s.put(book.id(k),v.intValue()));
             var h=new IntOpenHashSet();
             held.forEach(t->h.add(book.id(t)));
-            return Planner.withPreparation(new Planner.Request(book,new int[]{book.id(goal)},n,s,h,sources,tools,near,banned,5_000_000),Set.of());
+            return Planner.withPreparation(new Planner.Request(book,new int[]{book.id(goal)},n,s,h,sources,tools,near,stationDistances,banned,5_000_000),Set.of());
         }
 
         Plan plan(String goal, int n) {
@@ -300,7 +331,7 @@ class PlannerTest {
             stock.forEach((k, v) -> s.put(book.id(k), v.intValue()));
             IntOpenHashSet h = new IntOpenHashSet();
             held.forEach(t -> h.add(book.id(t)));
-            return Planner.plan(new Planner.Request(book, new int[]{book.id(goal)}, n, s, h, sources, tools, near, banned, 5_000_000),ores);
+            return Planner.plan(new Planner.Request(book, new int[]{book.id(goal)}, n, s, h, sources, tools, near, stationDistances, banned, 5_000_000),ores);
         }
     }
 
