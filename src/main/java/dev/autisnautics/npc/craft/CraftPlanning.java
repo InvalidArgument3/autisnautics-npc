@@ -584,7 +584,7 @@ public final class CraftPlanning {
         sums.forEach((key, s) -> {
             double per = s.supply / s.count;
             // Ingredient sets already encode recipe tags. Charge for travel before preferring plentiful variants.
-            double cost = (4 + s.hardness + Math.sqrt(s.nearest) + 2 / (1 + s.count / 8)) / per;
+            double cost = (4 + s.hardness + Math.sqrt(Math.max(0, s.nearest)) / Planner.WALK_SPEED + 2 / (1 + s.count / 8)) / per;
             if (s.supply >= 1) out.add(new Planner.Source(key.item, List.copyOf(s.blocks), (int) Math.min(1_000_000, s.supply), cost, key.tools));
         });
         // A rule grants permission to try storage, not a guarantee that it has stock.

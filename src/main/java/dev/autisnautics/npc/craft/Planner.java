@@ -32,7 +32,8 @@ import java.util.Set;
  */
 public final class Planner {
     private static final int MAX_ROUNDS = 24, MAX_STEPS = 400, MAX_DEPTH = 100;
-    private static final double MISSING = 1.0e6, IN_STOCK = 0.001, WALK_SPEED = 4.3;
+    static final double WALK_SPEED = 4.3;
+    private static final double MISSING = 1.0e6, IN_STOCK = 0.001;
 
     /**
      * A way to dig up an item.
@@ -395,7 +396,13 @@ public final class Planner {
             if (input >= 0 && input < craftDepth.length) depth = Math.max(depth, 1 + craftDepth[input]);
         }
         if (rec.station() != Station.HAND) c += 0.25 * setCost[stationBase + rec.station().ordinal()];
-        if (rec.station().smelts()) c += 1 + 0.2 * Math.min(setCost[fuelSet], 50);
+        if (rec.station().smelts()) {
+            double cookSeconds = rec.cookTicks() / 20.0;
+            int fuelItem = setBest[fuelSet];
+            double fuelValue = fuelItem >= 0 && fuelItem < book.fuel.length ? book.fuel[fuelItem] : 0;
+            double fuelUnits = fuelValue > 0 ? (double) (rec.cookTicks() * rec.station().burnRate) / fuelValue : 0;
+            c += cookSeconds + fuelUnits * setCost[fuelSet];
+        }
         // Only the final demand is known here. Price whole batches for it and
         // retain per-unit estimates for shared ingredients in the search graph.
         int n = requested(rec.output());
@@ -649,12 +656,20 @@ public final class Planner {
             return null;
         }
 
-        /** The best fuel of which enough is at hand, -1 if none. */
+        /** The fuel with least wasted burn ticks of which enough is at hand, -1 if none. */
         int fuel(int ticks) {
             int best = -1;
+            long bestWaste = Long.MAX_VALUE;
             for (Int2IntMap.Entry e : stock.int2IntEntrySet()) {
                 int f = book.fuel[e.getIntKey()];
-                if (f > 0 && (long) f * e.getIntValue() >= ticks && (best < 0 || f > book.fuel[best] || f == book.fuel[best] && e.getIntKey() < best)) best = e.getIntKey();
+                if (f <= 0 || (long) f * e.getIntValue() < ticks) continue;
+                long used = ((long) ticks + f - 1) / f;
+                long waste = used * f - ticks;
+                if (best < 0 || waste < bestWaste || waste == bestWaste && f < book.fuel[best]
+                        || waste == bestWaste && f == book.fuel[best] && e.getIntKey() < best) {
+                    best = e.getIntKey();
+                    bestWaste = waste;
+                }
             }
             return best;
         }
