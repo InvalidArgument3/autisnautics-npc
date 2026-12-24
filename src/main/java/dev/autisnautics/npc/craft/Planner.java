@@ -358,7 +358,8 @@ public final class Planner {
         return switch (station) {
             case HAND -> 0;
             case TABLE, STONECUTTER -> 0.1;
-            case FURNACE, SMOKER, BLAST_FURNACE, STOVE, SMITHING -> 1;
+            case FURNACE, SMOKER, BLAST_FURNACE, SMITHING -> 1;
+            case STOVE -> 50;
             default -> 10_000;
         };
     }

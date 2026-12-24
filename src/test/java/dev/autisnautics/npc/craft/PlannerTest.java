@@ -47,6 +47,32 @@ class PlannerTest {
         assertEquals(List.of("minecraft:campfire_cooking"), w.prepare("brick", 2).missing().getFirst().from());
     }
 
+    @Test
+    void charcoalPrefersFurnaceOverStoveWhenFurnaceIsNearby() {
+        var b = vanilla()
+                .recipe("utilitarian:utility/charcoal_from_campfire", Station.STOVE, "charcoal", 1, 200, slots(LOGS, 1));
+        var w = new World(b.build()).has("oak_log", 8).has("coal", 2);
+        w.near.addAll(List.of(Station.FURNACE, Station.STOVE));
+        var p = w.plan("charcoal", 4);
+        assertTrue(p.ok(), p.toString());
+        assertInstanceOf(Plan.Smelt.class, p.steps().getLast(), p.toString());
+        assertEquals("charcoal", ((Plan.Smelt) p.steps().getLast()).recipe(), p.toString());
+        assertEquals(Station.FURNACE, ((Plan.Smelt) p.steps().getLast()).station(), p.toString());
+    }
+
+    @Test
+    void charcoalUsesStoveWhenFurnaceIsUnavailable() {
+        var b = vanilla()
+                .recipe("utilitarian:utility/charcoal_from_campfire", Station.STOVE, "charcoal", 1, 200, slots(LOGS, 1));
+        var w = new World(b.build()).has("oak_log", 4);
+        w.near.add(Station.STOVE);
+        var p = w.plan("charcoal", 2);
+        assertTrue(p.ok(), p.toString());
+        assertInstanceOf(Plan.Craft.class, p.steps().getLast(), p.toString());
+        assertEquals("utilitarian:utility/charcoal_from_campfire", ((Plan.Craft) p.steps().getLast()).recipe(), p.toString());
+        assertEquals(Station.STOVE, ((Plan.Craft) p.steps().getLast()).station(), p.toString());
+    }
+
 
     @Test
     void simpleBlocksBeatInstalledProductionLinesInEitherOrder() {
