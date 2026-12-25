@@ -1268,7 +1268,7 @@ public final class NpcGameTests {
         return owner(h,x,y,z,creative,null);
     }
 
-    private static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative,
+    static ServerPlayer owner(GameTestHelper h, int x, int y, int z, boolean creative,
                                       java.util.List<net.minecraft.network.chat.Component> inbox) {
         // Vanilla's deprecated helper skips configuration, so login payloads fail channel validation.
         // Model a matching NeoForge peer while retaining the ordinary server listener and login events.
