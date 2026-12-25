@@ -32,6 +32,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -86,6 +87,8 @@ public final class Crafter {
     @Nullable private Component report; // said once everything is tidied up
     private boolean reportFailed;
     private final Set<String> bannedRecipes = new HashSet<>(), avoid = new HashSet<>();
+    /** Stations it has none of, found no free one of, and may not put down here: making one would not help. */
+    private final Set<String> unplaceable = new HashSet<>();
 
     // the step at hand
     private int target = -1;       // gather: how many to have in the end
@@ -103,6 +106,8 @@ public final class Crafter {
     private int processed, washAttempts, washRetries;
     private int loaded, smelted;   // smelt: in the furnace now, taken out so far
     private int smeltTicks;
+    private int foundFuel;         // smelt: fuel that was in the furnace already and is not the bot's to take
+    private boolean placeRefused;  // the last putDown had room, but only where the bot may not build
     private dev.autisnautics.npc.craft.KegDrink drink;
     private boolean pouring;
     private int fillsLeft;
@@ -147,6 +152,7 @@ public final class Crafter {
         reportFailed = false;
         bannedRecipes.clear();
         avoid.clear();
+        unplaceable.clear();
         beginStep();
     }
 
@@ -174,6 +180,8 @@ public final class Crafter {
         loaded = 0;
         smelted = 0;
         smeltTicks = 0;
+        foundFuel = 0;
+        placeRefused = false;
         gatherer.reset();
         stations.reset();
     }
@@ -262,6 +270,12 @@ public final class Crafter {
                     }
                     conclude(plan.status() == Plan.Status.TOO_COMPLEX ? Component.translatable("autisnautics_npc.msg.craft_complex", goalName(o)) : explain(o, plan));
                     return;
+                }
+                for (Plan.Step s : plan.steps()) {
+                    if (s instanceof Plan.Craft c && unplaceable.contains(c.item()) && !c.item().equals(o.blocks)) {
+                        conclude(Component.translatable("autisnautics_npc.msg.no_place_protected", name(c.item())));
+                        return;
+                    }
                 }
                 if (!announced) announce(o, plan);
                 announced = true;
@@ -681,11 +695,11 @@ public final class Crafter {
         Predicate<BlockState> matches = s==Station.STOVE ? st -> CraftPlanning.station(st)==Station.STOVE : st -> st.is(b);
         if (station != null && !matches.test(bot.level().getBlockState(station))) station = null;
         if (station == null) {
-            for (BlockPos p : o.placed) if (bot.level().isLoaded(p) && matches.test(bot.level().getBlockState(p))) station = p;
+            for (BlockPos p : o.placed) if (!stations.blacklist.contains(p.asLong()) && bot.level().isLoaded(p) && matches.test(bot.level().getBlockState(p))) station = p;
         }
         if (station == null && !searched) { // one that stands here already?
             boolean own = have(b.asItem()) > 0;
-            if (!stations.running()) stations.start(matches, Ships.nativeBlock(bot), own && s!=Station.STOVE ? 6 : Math.max(STATION_SEARCH, o.radius), BlockFinder.Mode.STATION);
+            if (!stations.running()) stations.start(matches, Ships.nativeBlock(bot), own && s!=Station.STOVE ? STATION_SEARCH : Math.max(STATION_SEARCH, o.radius), BlockFinder.Mode.STATION);
             if (!stations.step()) return false;
             searched = true;
             BlockPos p = stations.result();
@@ -761,7 +775,12 @@ public final class Crafter {
                 searched = false;
                 return false;
             }
-            if (p != null && Protection.canUse(bot, p) && (!s.smelts() || empty(p))) station = p;
+            if (s.smelts() && p != null && !free(p)) { // in use: the next one may not be
+                stations.blacklist.add(p.asLong());
+                searched = false;
+                return false;
+            }
+            if (p != null && Protection.canUse(bot, p)) station = p;
             if(s==Station.KEG && station==null) {
                 conclude(Component.literal("I need an empty keg at the right fermentation temperature."),false);
                 return false;
@@ -794,12 +813,13 @@ public final class Crafter {
                 station = putDown(o, b);
                 if (station == null && ++stalls > 3) {
                     if (have(b.asItem()) == 0) {
+                        if (placeRefused && !Protection.canPlace(bot, o.pos)) unplaceable.add(id(b.asItem()));
                         avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString()); // the one that was counted on is of no use
                         replan("no " + b.asItem() + " to use");
                     } else if (!wentBack) {
                         goingBack = wentBack = true;
                     } else {
-                        conclude(Component.translatable("autisnautics_npc.msg.no_room", b.getName()));
+                        conclude(Component.translatable(placeRefused ? "autisnautics_npc.msg.no_place_protected" : "autisnautics_npc.msg.no_room", b.getName()));
                     }
                 }
             }
@@ -831,6 +851,11 @@ public final class Crafter {
                 searched = false;
                 nav.stop();
                 if (++stalls > 4) {
+                    if (have(b.asItem()) > 0) { // none of those here can be reached: use its own
+                        searched = true;
+                        stalls = 0;
+                        return false;
+                    }
                     avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString());
                     replan("cannot get to a " + b.asItem());
                 }
@@ -857,15 +882,19 @@ public final class Crafter {
         if (--wait > 0) return false;
         wait = bot.brain.practice.work().choose(5,4,7);
         if (Clicks.open(bot, station)) return false; // next tick, like a screen coming up
-        if (++stalls > 4) {
-            avoid.add(BuiltInRegistries.BLOCK.getKey(b).toString());
-            replan("cannot open the " + b.asItem());
+        if (++stalls > 4) { // it will not open for the bot: another one, or else its own
+            stations.blacklist.add(station.asLong());
+            station = null;
+            searched = false;
+            stalls = 0;
         }
         return false;
     }
 
-    private boolean empty(BlockPos furnace) {
-        return bot.level().getBlockEntity(furnace) instanceof Container c && c.isEmpty();
+    /** Nothing in it to smelt or to take out. Fuel left in it does not matter: a player would smelt with that too. */
+    private boolean free(BlockPos furnace) {
+        return bot.level().getBlockEntity(furnace) instanceof Container c && c.getItem(0).isEmpty() && c.getItem(2).isEmpty()
+            && (c.getItem(1).isEmpty() || c.getItem(1).getBurnTime(RecipeType.SMELTING) > 0); // not an empty lava bucket
     }
 
     @Nullable
@@ -873,7 +902,7 @@ public final class Crafter {
         Item i = b.asItem();
         int slot = slotOf(s -> s.is(i));
         if (slot < 0 && Packs.fetch(bot, s -> s.is(i), 1) > 0) slot = slotOf(s -> s.is(i));
-        if (slot < 0) return null;
+        placeRefused = false;
         ServerLevel level = bot.serverLevel();
         BlockPos feet = Ships.nativeBlock(bot), best = null;
         double bd = Double.MAX_VALUE;
@@ -882,12 +911,17 @@ public final class Crafter {
             if (p.getY() != feet.getY()) d += 4; // prefer adjacent, level supports
             if (d < 1 || d >= bd || !level.getBlockState(p).canBeReplaced() || !level.getFluidState(p).isEmpty()
                 || !level.getBlockState(p.below()).isFaceSturdy(level, p.below(), Direction.UP)
-                || !bot.canInteractWithBlock(p.below(), -0.5) || !Protection.canPlace(bot, p)) continue;
+                || !bot.canInteractWithBlock(p.below(), -0.5)) continue;
+            if (!Protection.canPlace(bot, p)) {
+                placeRefused = true;
+                continue;
+            }
             if (Ships.at(level, feet) == null && !level.getEntities((net.minecraft.world.entity.Entity) null, new AABB(p), e -> e.blocksBuilding).isEmpty()) continue;
             bd = d;
             best = p.immutable();
         }
-        if (best == null) return null;
+        if (best != null) placeRefused = false;
+        if (best == null || slot < 0) return null;
         InventoryHelper.select(bot, slot);
         bot.setShiftKeyDown(true); // so that a chest below is not opened instead
         BlockPos on = level.getBlockState(best).isAir() ? best.below() : best;
@@ -1594,21 +1628,20 @@ public final class Crafter {
             int got = have(want) - before;
             progress(o, want, got);
             smelted += Math.max(got / Math.max(1, m.made() / m.times()), 0);
-            for (int i = 0; i < 2; i++) Clicks.shift(bot, menu, menu.getSlot(i)); // what was not used
+            Clicks.shift(bot, menu, menu.getSlot(0)); // what was not used
+            Slot rest = menu.getSlot(1);
+            if (foundFuel == 0) Clicks.shift(bot, menu, rest);
+            else if (rest.getItem().getCount() > foundFuel) giveBack(menu, rest, rest.getItem().getCount() - foundFuel);
             Clicks.close(bot);
             loaded = 0;
             if (got == 0 && ++stalls > 2) replan("nothing came out of the furnace");
             return false;
         }
-        if (menu.getSlot(0).hasItem() || menu.getSlot(2).hasItem()) { // somebody else's
+        if (!free(station)) { // somebody else's
             stations.blacklist.add(station.asLong());
             station = null;
-            searched = true; // put down its own
+            searched = false; // another one, or else its own
             Clicks.close(bot);
-            if (++stalls > 3) {
-                avoid.add(BuiltInRegistries.BLOCK.getKey(block(m.station())).toString());
-                replan("the furnace is in use");
-            }
             return false;
         }
         RecipeHolder<?> h = bot.serverLevel().getRecipeManager().byKey(ResourceLocation.parse(m.recipe())).orElse(null);
@@ -1623,6 +1656,8 @@ public final class Crafter {
             return false;
         }
         int n = Math.min(todo, from.getItem().getCount());
+        ItemStack there = menu.getSlot(1).getItem().copy();
+        foundFuel = there.getCount();
         loaded = Clicks.move(bot, menu, from, menu.getSlot(0), n);
         int burn = (m.fuelCount() * loaded + m.times() - 1) / m.times();
         Item planned = fuel;
@@ -1633,12 +1668,21 @@ public final class Crafter {
         Item burning = fuel;
         for (int tries = 0; tries < 4 && burn > 0; tries++) {
             Slot f = Clicks.find(bot, menu, s -> RecipeSupplies.plain(s) && s.is(burning));
-            if (f == null) break;
+            // a click with another fuel would swap the two: burn what is there first
+            if (f == null || !there.isEmpty() && !ItemStack.isSameItemSameComponents(there, f.getItem())) break;
             burn -= Clicks.move(bot, menu, f, menu.getSlot(1), burn);
         }
         smeltTicks = 0;
         Clicks.close(bot);
         return false;
+    }
+
+    /** Takes n of what is in the slot into the inventory and leaves the rest. */
+    private void giveBack(AbstractFurnaceMenu menu, Slot from, int n) {
+        ItemStack mine = from.getItem().copyWithCount(n);
+        bot.getInventory().add(mine);
+        from.remove(n - mine.getCount());
+        from.setChanged();
     }
 
     private static boolean anyFuel(ItemStack s) {

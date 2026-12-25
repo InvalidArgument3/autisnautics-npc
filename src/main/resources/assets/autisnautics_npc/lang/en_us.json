@@ -179,6 +179,7 @@
   "autisnautics_npc.msg.craft_planning": "planning it hit an error, see the server log",
   "autisnautics_npc.msg.craft_full": "My inventory is too full to make %s.",
   "autisnautics_npc.msg.no_room": "I see no place to put down the %s.",
+  "autisnautics_npc.msg.no_place_protected": "I found no free %s I can get to, and this area is protected, so I can't put one down here.",
   "autisnautics_npc.msg.left_station": "I had to leave a %s at %s.",
   "autisnautics_npc.msg.container_claimed": "I'm not allowed to use the container at %s.",
   "autisnautics_npc.msg.cant_open": "I can't open the %s.",

@@ -233,6 +233,7 @@ public final class NpcMod {
         e.register(dev.autisnautics.npc.gametest.SortTests.class);
         e.register(dev.autisnautics.npc.gametest.WheelTests.class);
         e.register(dev.autisnautics.npc.gametest.IssueTests.class);
+        e.register(dev.autisnautics.npc.gametest.StationTests.class);
         if(net.neoforged.fml.ModList.get().isLoaded("openpartiesandclaims")) e.register(dev.autisnautics.npc.gametest.OpacClaimTests.class);
         if(net.neoforged.fml.ModList.get().isLoaded("cobblemon")) e.register(dev.autisnautics.npc.gametest.TrainerTests.class);
         e.register(dev.autisnautics.npc.gametest.RecallAndLeashTests.class);
