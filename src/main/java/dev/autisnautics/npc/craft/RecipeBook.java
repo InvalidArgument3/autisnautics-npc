@@ -58,6 +58,14 @@ public final class RecipeBook {
         }
     }
 
+    /** Same item with wear per use (zero means unchanged), or a different container. */
+    public record Remainder(int item, int durability, int wear) {
+        int uses() {
+            return wear == 0 ? Integer.MAX_VALUE : Math.max(1, Math.ceilDiv(durability, wear));
+        }
+    }
+    final Map<String, Map<Integer, Remainder>> returns;
+
     public record Recipe(String id, Station station, int output, int count, int[] sets, int[] counts, int cookTicks) {}
 
     /**
@@ -84,6 +92,7 @@ public final class RecipeBook {
     private final Map<String, List<Drop>> dropsFrom;
 
     private RecipeBook(Builder b) {
+        returns = Map.copyOf(b.returns);
         items = b.items.toArray(new String[0]);
         ids = Map.copyOf(b.ids);
         sets = b.sets.toArray(new int[0][]);
@@ -193,6 +202,14 @@ public final class RecipeBook {
     }
 
     public static final class Builder {
+        private final Map<String, Map<Integer, Remainder>> returns = new HashMap<>();
+
+        Builder remainder(String recipe, String input, String result, int durability, int wear) {
+            returns.computeIfAbsent(recipe, k -> new HashMap<>())
+                    .put(item(input), new Remainder(item(result), durability, wear));
+            return this;
+        }
+
         private final List<String> items = new ArrayList<>();
         private final Map<String, Integer> ids = new HashMap<>();
         private final List<int[]> sets = new ArrayList<>();

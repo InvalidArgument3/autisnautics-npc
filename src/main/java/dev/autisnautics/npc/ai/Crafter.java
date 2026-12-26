@@ -339,11 +339,12 @@ public final class Crafter {
 
     private CraftPlanning.Question question(Order o) {
         Map<String, Integer> stock = new HashMap<>();
+        Map<String, List<Integer>> life = new HashMap<>();
         Set<String> tools = new HashSet<>();
         Inventory inv = bot.getInventory();
-        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) count(inv.getItem(i), stock, tools);
+        for (int i = 0; i < Inventory.INVENTORY_SIZE; i++) count(inv.getItem(i), stock, tools, life);
         var packed = Packs.contents(bot);
-        for (ItemStack s : packed) count(s, stock, tools);
+        for (ItemStack s : packed) count(s, stock, tools, life);
         // Only immutable block states cross to the recipe worker. Recheck gear before gathering.
         var tier = clawTransferFailed ? dev.autisnautics.npc.compat.DiggingClaws.snapshot(bot)
             : Wearables.miningTier(bot,packed);
@@ -368,13 +369,17 @@ public final class Crafter {
         }
         return new CraftPlanning.Question(o.blocks, amount, stock, tools, survey.counts(), survey.nearestSquared(),
             near,
-            Set.copyOf(bannedRecipes), Set.copyOf(avoid), pool.sources(o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L);
+            Set.copyOf(bannedRecipes), Set.copyOf(avoid), pool.sources(o), handHarvest, bot.level().dimension().location().toString(), NpcConfig.CRAFT_MAX_PLAN_MILLIS.get() * 1000L, life);
     }
 
-    private void count(ItemStack s, Map<String, Integer> stock, Set<String> tools) {
+    private void count(ItemStack s, Map<String, Integer> stock, Set<String> tools, Map<String, List<Integer>> life) {
         if (s.isEmpty()) return;
         // used up only if there is nothing special about it: not worn, named, enchanted or filled
         if (s.getComponentsPatch().isEmpty()) stock.merge(id(s.getItem()), s.getCount(), Integer::sum);
+        else if (RecipeSupplies.wornTool(s) && InventoryHelper.usable(bot, s)) {
+            life.computeIfAbsent(id(s.getItem()), k -> new java.util.ArrayList<>()).add(
+                    s.has(DataComponents.UNBREAKABLE) ? Integer.MAX_VALUE : s.getMaxDamage() - s.getDamageValue());
+        }
         if (s.get(DataComponents.TOOL) != null && InventoryHelper.usable(bot, s)) tools.add(id(s.getItem()));
     }
 
@@ -1146,7 +1151,10 @@ public final class Crafter {
             cook(o, c, h);
             return false;
         }
-        var selected = RecipeSupplies.prepare(bot, h, false, true);
+        boolean grid = (c.station() == Station.HAND || c.station() == Station.TABLE)
+                && h.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe crafting
+                && RecipeSupplies.needsPlacement(bot, crafting);
+        List<Item> selected = grid ? List.of() : RecipeSupplies.prepare(bot, h, false, true);
         if (selected == null) {
             replan("missing usable ingredients for " + c.recipe());
             return false;
@@ -1206,7 +1214,13 @@ public final class Crafter {
         RecipeBookMenu<?, ?> menu = (RecipeBookMenu<?, ?>) bot.containerMenu;
         Slot result = menu.getSlot(menu.getResultSlotIndex());
         bot.getRecipeBook().add(h); // a player looks it up
-        menu.handlePlacement(false, h, bot);
+        if (grid && h.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe recipe) {
+            if (!RecipeSupplies.place(bot, menu, recipe)) {
+                clearGrid(menu);
+                replan("missing usable ingredients for " + c.recipe());
+                return false;
+            }
+        } else menu.handlePlacement(false, h, bot);
         Item want = item(c.item());
         if (result.hasItem() && !result.getItem().is(want))
             dev.autisnautics.npc.compat.Polymorph.select(bot,menu,h);
@@ -1214,10 +1228,7 @@ public final class Crafter {
         int before = have(want);
         if (out.is(want)) menu.clicked(result.index, 0, ClickType.QUICK_MOVE, bot);
         int got = have(want) - before;
-        for (int i = 0; i < menu.getGridWidth() * menu.getGridHeight() + 1; i++) { // take back what is left in the grid
-            Slot s = menu.getSlot(i);
-            if (i != menu.getResultSlotIndex() && s.hasItem()) menu.clicked(s.index, 0, ClickType.QUICK_MOVE, bot);
-        }
+        clearGrid(menu);
         if (got <= 0) {
             if (InventoryHelper.isFull(bot) && !Packs.stowExtra(bot)) {
                 conclude(Component.translatable("autisnautics_npc.msg.craft_full", goalName(o)));
@@ -1232,6 +1243,13 @@ public final class Crafter {
         made++;
         progress(o, want, got);
         return false;
+    }
+
+    private void clearGrid(RecipeBookMenu<?, ?> menu) {
+        for (int i = 0; i < menu.getGridWidth() * menu.getGridHeight() + 1; i++) { // take back what is left in the grid
+            Slot s = menu.getSlot(i);
+            if (i != menu.getResultSlotIndex() && s.hasItem()) menu.clicked(s.index, 0, ClickType.QUICK_MOVE, bot);
+        }
     }
 
     /** Counts what was asked for as soon as it exists, so a restart does not make it twice. */

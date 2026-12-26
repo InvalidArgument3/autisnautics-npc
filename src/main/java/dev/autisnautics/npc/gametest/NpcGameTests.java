@@ -1922,6 +1922,52 @@ public final class NpcGameTests {
         return false;
     }
 
+    private static java.util.List<net.minecraft.world.item.crafting.RecipeHolder<?>> beforeToolTest;
+
+    @net.minecraft.gametest.framework.AfterBatch(batch = "npc_craft_remainder")
+    public static void restoreToolRecipes(net.minecraft.server.level.ServerLevel level) {
+        if (beforeToolTest != null) level.getRecipeManager().replaceRecipes(beforeToolTest);
+        beforeToolTest = null;
+    }
+
+    @GameTest(template = "arena", timeoutTicks = 600, batch = "npc_craft_remainder")
+    public static void craftsWithWornTool(GameTestHelper h) {
+        var manager = h.getLevel().getRecipeManager();
+        beforeToolTest = java.util.List.copyOf(manager.getRecipes());
+        var recipes = new java.util.ArrayList<>(beforeToolTest);
+        var recipe = new net.minecraft.world.item.crafting.ShapelessRecipe("",
+                net.minecraft.world.item.crafting.CraftingBookCategory.MISC, new ItemStack(Items.ECHO_SHARD),
+                net.minecraft.core.NonNullList.of(net.minecraft.world.item.crafting.Ingredient.EMPTY,
+                        net.minecraft.world.item.crafting.Ingredient.of(Items.SHEARS),
+                        net.minecraft.world.item.crafting.Ingredient.of(Items.IRON_INGOT))) {
+            @Override public net.minecraft.core.NonNullList<ItemStack> getRemainingItems(
+                    net.minecraft.world.item.crafting.CraftingInput input) {
+                var result = net.minecraft.core.NonNullList.withSize(input.size(), ItemStack.EMPTY);
+                for (int i = 0; i < input.size(); i++) {
+                    var tool = input.getItem(i).copy();
+                    if (!tool.is(Items.SHEARS) || tool.getDamageValue() + 1 >= tool.getMaxDamage()) continue;
+                    tool.setDamageValue(tool.getDamageValue() + 1);
+                    result.set(i, tool);
+                }
+                return result;
+            }
+        };
+        recipes.add(new net.minecraft.world.item.crafting.RecipeHolder<>(
+                net.minecraft.resources.ResourceLocation.parse("autisnautics_npc:test_plate"), recipe));
+        manager.replaceRecipes(recipes);
+        BotPlayer bot = spawn(h, 8, 1, 8);
+        var tool = new ItemStack(Items.SHEARS);
+        tool.setDamageValue(tool.getMaxDamage() - 4);
+        bot.getInventory().add(tool);
+        bot.getInventory().add(new ItemStack(Items.IRON_INGOT, 4));
+        bot.brain.accept(craft(h, "echo_shard", 4, Order.stay(bot.blockPosition())));
+        h.succeedWhen(() -> {
+            h.assertTrue(count(bot, Items.ECHO_SHARD) == 4, bot.record.order.describe().getString());
+            h.assertTrue(count(bot, Items.SHEARS) == 0 && count(bot, Items.IRON_INGOT) == 0, "last use");
+            done(bot);
+        });
+    }
+
     @GameTest(template = "arena", timeoutTicks = 2400, batch = "npc_craft_chest")
     public static void craftsChestFromTrees(GameTestHelper h) {
         wilderness(h, false);
