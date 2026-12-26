@@ -89,7 +89,8 @@ final class Hauler {
             brain.finish(Component.translatable("autisnautics_npc.msg.unknown_block", o.blocks), true);
             return;
         }
-        if (o.supply) which = which.and(s -> RecipeSupplies.plain(s) && !device(s)
+        if (o.supply) which = which.and(s -> (RecipeSupplies.plain(s) || o.resume != null && o.resume.type == Order.Type.CRAFT
+                && RecipeSupplies.wornTool(s) && InventoryHelper.usable(bot, s)) && !device(s)
             && bot.record.supplies.permitsSupply(bot, o, s));
         if (o.ender) {
             ender(o,which,in);

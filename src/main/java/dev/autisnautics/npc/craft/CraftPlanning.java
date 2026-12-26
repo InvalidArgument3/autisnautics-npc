@@ -71,7 +71,7 @@ public final class CraftPlanning {
      * @param avoid  blocks that were looked for and could not be had
      */
     public record Question(String goal, int count, Map<String, Integer> stock, Set<String> tools, Reference2IntOpenHashMap<BlockState> around, Reference2IntOpenHashMap<BlockState> nearestSquared,
-                           Set<Station> near, Set<String> bannedRecipes, Set<String> avoid, Set<String> supplies, Set<BlockState> handHarvest, String dimension, long maxMicros) {}
+                           Set<Station> near, Set<String> bannedRecipes, Set<String> avoid, Set<String> supplies, Set<BlockState> handHarvest, String dimension, long maxMicros, Map<String, List<Integer>> toolLife) {}
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "NPC craft planner");
@@ -353,6 +353,42 @@ public final class CraftPlanning {
             b.recipeInfo(id,typeId,st==Station.SMOKER?Station.SMOKING:Station.BLASTING,item,out.getCount(),0,slots);
         }
         b.recipeInfo(id, typeId, special ? null : st, item, st==Station.CHANCE_WASH?1:out.getCount(), ticks, slots);
+        if (!special && r instanceof CraftingRecipe grid && (st == Station.HAND || st == Station.TABLE)) {
+            var ingredients = grid.getIngredients();
+            for (int i = 0; i < ingredients.size(); i++) {
+                if (ingredients.get(i).isEmpty()) continue;
+                for (var sample : ingredients.get(i).getItems()) {
+                    if (sample.isEmpty() || !sample.getComponentsPatch().isEmpty()) continue;
+                    var returned = remainder(grid, i, sample);
+                    if (!returned.isEmpty()) b.remainder(id, id(sample.getItem()), id(returned.getItem()),
+                            sample.getMaxDamage(), Math.max(0, returned.getDamageValue() - sample.getDamageValue()));
+                }
+            }
+        }
+    }
+
+    /** Probe a complete grid, including holes, on copies because some recipes mutate their input. */
+    public static ItemStack remainder(CraftingRecipe recipe, int slot, ItemStack actual) {
+        try {
+            var inputs = recipe.getIngredients();
+            int width = gridWidth(recipe);
+            int height = Math.ceilDiv(inputs.size(), width);
+            List<ItemStack> grid = new ArrayList<>();
+            for (int i = 0; i < width * height; i++) {
+                if (i == slot) grid.add(actual.copyWithCount(1));
+                else if (i >= inputs.size() || inputs.get(i).isEmpty()) grid.add(ItemStack.EMPTY);
+                else grid.add(inputs.get(i).getItems()[0].copyWithCount(1));
+            }
+            var input = net.minecraft.world.item.crafting.CraftingInput.of(width, height, grid);
+            return recipe.getRemainingItems(input).get(slot);
+        } catch (RuntimeException | LinkageError unsupported) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    public static int gridWidth(CraftingRecipe recipe) {
+        return recipe instanceof ShapedRecipe shaped ? shaped.getWidth()
+                : Math.min(recipe.getIngredients().size(), fitsHand(recipe) ? 2 : 3);
     }
 
     /** Item ids this ingredient accepts that are plain items (no extra data), tag entries included. */
@@ -496,7 +532,13 @@ public final class CraftPlanning {
                 stationDistances.putIfAbsent(Station.DEPLOY_PRESS, Math.max(stationDistances.get(Station.DEPLOYER), stationDistances.get(Station.PRESS)));
             }
         }
-        var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near, stationDistances, q.bannedRecipes, q.maxMicros);
+        Map<Integer, List<Integer>> life = new java.util.HashMap<>();
+        q.toolLife.forEach((name, values) -> {
+            int index = book.id(name);
+            if (index >= 0) life.put(index, values);
+        });
+        var request = new Planner.Request(book, goal, q.count, stock, tools, sources, toolSets, near,
+                stationDistances, Map.of(), q.bannedRecipes, q.maxMicros, life);
         Set<String> nativeOres = switch (q.dimension) {
                 case "minecraft:overworld" -> k.overworldOres;
                 case "minecraft:the_nether" -> k.netherOres;

@@ -52,7 +52,7 @@ public final class StorageRoutes {
         if(items==null) return false;
         for(int i=0;i<items.getSlots();i++) {
             var s=items.getStackInSlot(i);
-            if(!s.isEmpty() && RecipeSupplies.plain(s) && !Packs.isPack(s) && visit.test(s)) return true;
+            if(!s.isEmpty() && RecipeSupplies.supplyCandidate(s) && !Packs.isPack(s) && visit.test(s)) return true;
         }
         return false;
     }

@@ -232,7 +232,7 @@ public final class StorageIndex {
         long posLong = pos.asLong();
         for (int i = 0; i < handler.getSlots(); i++) {
             ItemStack s = handler.getStackInSlot(i);
-            if (!s.isEmpty() && RecipeSupplies.plain(s) && !Packs.isPack(s)) {
+            if (!s.isEmpty() && RecipeSupplies.supplyCandidate(s) && !Packs.isPack(s)) {
                 String id = BuiltInRegistries.ITEM.getKey(s.getItem()).toString();
                 if (!supplyAttempts.contains(id + "@" + posLong)) out.add(id);
             }

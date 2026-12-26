@@ -59,7 +59,14 @@ public final class Planner {
      */
     public record Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
                           List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
-                          Map<Station, Double> stationPenalties, Set<String> banned, long maxMicros) {
+                          Map<Station, Double> stationPenalties, Set<String> banned, long maxMicros,
+                          Map<Integer, List<Integer>> toolLife) {
+        public Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
+                       List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
+                       Map<Station, Double> stationPenalties, Set<String> banned, long maxMicros) {
+            this(book, goal, count, stock, tools, sources, toolSets, near, stationDistances, stationPenalties, banned, maxMicros, Map.of());
+        }
+
         public Request(RecipeBook book, int[] goal, int count, Int2IntMap stock, IntSet tools, List<Source> sources,
                        List<int[]> toolSets, Set<Station> near, Map<Station, Double> stationDistances,
                        Set<String> banned, long maxMicros) {
@@ -244,6 +251,9 @@ public final class Planner {
         for (int i = 0; i < q.toolSets.size(); i++) {
             for (int t : q.toolSets.get(i)) if (q.tools.contains(t)) { done.add(toolBase + i); break; }
         }
+        q.toolLife.forEach((item, life) -> {
+            if (!life.isEmpty() && !noStock.contains(item.intValue())) offer(queue, item, IN_STOCK, Way.STOCK, 0);
+        });
         for (Int2IntMap.Entry e : q.stock.int2IntEntrySet()) {
             if (e.getIntValue() > 0 && !noStock.contains(e.getIntKey())) offer(queue, e.getIntKey(), IN_STOCK, Way.STOCK, 0);
         }
@@ -401,7 +411,13 @@ public final class Planner {
         int depth = 1;
         for (int i = 0; i < rec.sets().length; i++) {
             int set = rec.sets()[i], input = setBest[set];
-            c += setCost[set] * rec.counts()[i];
+            double price = setCost[set] * rec.counts()[i];
+            var result = book.returns.getOrDefault(rec.id(), Map.of()).get(input);
+            if (result != null && result.item() == input && q.goal.length == 1 && q.goal[0] == rec.output()) {
+                int batches = Math.ceilDiv(q.count, rec.count());
+                price *= (double) Math.ceilDiv(batches, result.uses()) / batches;
+            }
+            c += price;
             if (input >= 0 && input < craftDepth.length) depth = Math.max(depth, 1 + craftDepth[input]);
         }
         if (rec.station() != Station.HAND) c += 0.25 * setCost[stationBase + rec.station().ordinal()];
@@ -426,6 +442,7 @@ public final class Planner {
     private final class Build {
         final boolean last;
         final Int2IntOpenHashMap stock = new Int2IntOpenHashMap(q.stock);
+        final Map<Integer, List<Integer>> life = new LinkedHashMap<>();
         final int[] supply = new int[q.sources.size()];
         final IntSet held = new IntOpenHashSet(q.tools);
         final EnumSet<Station> stations = q.near.isEmpty() ? EnumSet.noneOf(Station.class) : EnumSet.copyOf(q.near);
@@ -440,6 +457,7 @@ public final class Planner {
 
         Build(boolean last) {
             this.last = last;
+            q.toolLife.forEach((item, values) -> life.put(item, new ArrayList<>(values)));
             for (int i = 0; i < supply.length; i++) supply[i] = q.sources.get(i).supply;
         }
 
@@ -602,6 +620,9 @@ public final class Planner {
             int before=failures;
             int times = (n + r.count() - 1) / r.count();
             station(r.station(), depth);
+            var returns = book.returns.getOrDefault(r.id(), Map.of());
+            Map<Integer, List<Integer>> survivors = new LinkedHashMap<>();
+            Map<Integer, Integer> containers = new LinkedHashMap<>();
             if (r.station() == Station.CUTTING_BOARD) {
                 needSet(r.sets()[0], times, depth);
                 if (!hasBoardTool(r, held)) {
@@ -610,7 +631,21 @@ public final class Planner {
                     held.add(tool);
                 }
             } else {
-                for (int i = 0; i < r.sets().length; i++) needSet(r.sets()[i], r.counts()[i] * times, depth);
+                for (int i = 0; i < r.sets().length && !stop(); i++) {
+                    int set = r.sets()[i], input = setBest[set];
+                    var result = returns.get(input);
+                    if (result == null) {
+                        needSet(set, r.counts()[i] * times, depth);
+                    } else if (result.item() != input) {
+                        int amount = r.counts()[i] * times;
+                        need(input, amount, depth + 1);
+                        containers.merge(result.item(), amount, Integer::sum);
+                    } else {
+                        // Slots in the same grid cannot share a tool.
+                        for (int j = 0; j < r.counts()[i] && !stop(); j++)
+                            reuse(input, result, times, depth, survivors);
+                    }
+                }
             }
             if (stop() || preparing && failures!=before) return;
             String out = book.items[r.output()];
@@ -626,7 +661,31 @@ public final class Planner {
                 int attempts=r.station()==Station.CHANCE_WASH ? times*r.counts()[0] : times;
                 steps.add(new Plan.Craft(r.id(), r.station(), attempts, out, times * r.count()));
             }
+            containers.forEach((item, amount) -> stock.addTo(item, amount));
+            survivors.forEach((item, values) -> life.computeIfAbsent(item, k -> new ArrayList<>()).addAll(values));
             stock.addTo(r.output(), times * r.count() - n);
+        }
+
+        void reuse(int item, RecipeBook.Remainder result, int times, int depth,
+                   Map<Integer, List<Integer>> survivors) {
+            var carried = life.get(item);
+            int wear = result.wear();
+            while (times > 0 && carried != null && !carried.isEmpty()) {
+                int remaining = carried.removeFirst();
+                if (wear == 0 || remaining == Integer.MAX_VALUE || (long) times * wear < remaining) {
+                    int after = remaining == Integer.MAX_VALUE ? remaining : remaining - times * wear;
+                    survivors.computeIfAbsent(item, k -> new ArrayList<>()).add(after);
+                    return;
+                }
+                times -= Math.ceilDiv(remaining, wear);
+            }
+            if (times <= 0) return;
+            int uses = result.uses();
+            int count = Math.ceilDiv(times, uses);
+            need(item, count, depth + 1);
+            int after = result.durability() - (times - (count - 1) * uses) * wear;
+            if (wear == 0 || after > 0)
+                survivors.computeIfAbsent(item, k -> new ArrayList<>()).add(after);
         }
 
         /**
